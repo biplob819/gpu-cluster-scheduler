@@ -1,0 +1,542 @@
+{
+  "context_restricted_baseline": {
+    "note": "not comparable, context only: the N2.1 default-scheduler baseline ran the full trace, so these same train and exp jobs also queued behind 11 inference jobs on the same 16 SIMULATED GPUs. Only job-level metrics are shown; cluster-wide ones would drop the inference load they ran under.",
+    "rows": {
+      "fairness_jain_team": {
+        "median": 0.985504,
+        "per_repeat": [
+          0.98484,
+          0.987534,
+          0.985504
+        ]
+      },
+      "jct_p50_s": {
+        "median": 1174.666,
+        "per_repeat": [
+          1174.666,
+          1211.41,
+          1167.366
+        ]
+      },
+      "jct_p50_s_exp": {
+        "median": 895.457,
+        "per_repeat": [
+          901.873,
+          895.457,
+          892.105
+        ]
+      },
+      "jct_p50_s_train": {
+        "median": 1551.255,
+        "per_repeat": [
+          1551.133,
+          1557.418,
+          1551.255
+        ]
+      },
+      "jct_p95_s": {
+        "median": 6339.594,
+        "per_repeat": [
+          6321.545,
+          6525.238,
+          6339.594
+        ]
+      },
+      "jct_p95_s_exp": {
+        "median": 1228.296,
+        "per_repeat": [
+          1228.296,
+          1313.859,
+          1220.73
+        ]
+      },
+      "jct_p95_s_train": {
+        "median": 7249.173,
+        "per_repeat": [
+          7231.4,
+          7434.824,
+          7249.173
+        ]
+      },
+      "wait_p50_s": {
+        "median": 0.492,
+        "per_repeat": [
+          0.492,
+          0.63,
+          0.416
+        ]
+      },
+      "wait_p50_s_exp": {
+        "median": 0.321,
+        "per_repeat": [
+          0.355,
+          0.321,
+          0.274
+        ]
+      },
+      "wait_p50_s_train": {
+        "median": 211.408,
+        "per_repeat": [
+          211.408,
+          200.582,
+          219.661
+        ]
+      },
+      "wait_p95_s": {
+        "median": 4595.743,
+        "per_repeat": [
+          4577.17,
+          4780.715,
+          4595.743
+        ]
+      },
+      "wait_p95_s_exp": {
+        "median": 99.257,
+        "per_repeat": [
+          99.257,
+          269.077,
+          98.142
+        ]
+      },
+      "wait_p95_s_train": {
+        "median": 5542.604,
+        "per_repeat": [
+          5524.646,
+          5728.035,
+          5542.604
+        ]
+      }
+    },
+    "runs": [
+      "default-synthetic-v1-seed42-20261205T190829Z-r0",
+      "default-synthetic-v1-seed42-20261205T190829Z-r1",
+      "default-synthetic-v1-seed42-20261205T190829Z-r2"
+    ]
+  },
+  "how": "median of 3 repeats on each side; diff = slurm - kube; diff_pct = diff / kube median x 100",
+  "n_jobs": 29,
+  "note": "SIMULATED GPUs on both sides (kind node-status patch; SLURM gres placeholders); SYNTHETIC trace",
+  "parent_trace_id": "synthetic-v1-seed42",
+  "repeatability": {
+    "kube": "fail (2 of 3 prereg metrics; inference p95 not evaluable, no inference jobs in this trace)",
+    "slurm": "pass (2 of 3 prereg metrics; inference p95 not evaluable, no inference jobs in this trace)"
+  },
+  "rows": {
+    "fairness_jain_team": {
+      "diff": 0.005391,
+      "diff_pct": 0.54,
+      "kube": {
+        "median": 0.992149,
+        "per_repeat": [
+          0.986789,
+          0.992397,
+          0.992149
+        ]
+      },
+      "slurm": {
+        "median": 0.99754,
+        "per_repeat": [
+          0.997649,
+          0.997063,
+          0.99754
+        ]
+      }
+    },
+    "frag_blocked_s": {
+      "diff": -2009.677,
+      "diff_pct": -89.18,
+      "kube": {
+        "median": 2253.405,
+        "per_repeat": [
+          1468.194,
+          2925.551,
+          2253.405
+        ]
+      },
+      "slurm": {
+        "median": 243.728,
+        "per_repeat": [
+          236.199,
+          243.728,
+          259.211
+        ]
+      }
+    },
+    "fragmentation_mean": {
+      "diff": -0.137672,
+      "diff_pct": -38.6,
+      "kube": {
+        "median": 0.356641,
+        "per_repeat": [
+          0.306519,
+          0.356641,
+          0.373159
+        ]
+      },
+      "slurm": {
+        "median": 0.218969,
+        "per_repeat": [
+          0.219275,
+          0.218969,
+          0.211106
+        ]
+      }
+    },
+    "idle_gpu_h": {
+      "diff": -6.652948,
+      "diff_pct": -30.05,
+      "kube": {
+        "median": 22.141171,
+        "per_repeat": [
+          51.322423,
+          22.141171,
+          19.455545
+        ]
+      },
+      "slurm": {
+        "median": 15.488223,
+        "per_repeat": [
+          15.488223,
+          15.593075,
+          15.40788
+        ]
+      }
+    },
+    "jct_p50_s": {
+      "diff": -134.377,
+      "diff_pct": -10.66,
+      "kube": {
+        "median": 1260.454,
+        "per_repeat": [
+          1685.954,
+          1231.877,
+          1260.454
+        ]
+      },
+      "slurm": {
+        "median": 1126.077,
+        "per_repeat": [
+          1113.565,
+          1126.077,
+          1147.679
+        ]
+      }
+    },
+    "jct_p95_s": {
+      "diff": -432.842,
+      "diff_pct": -10.2,
+      "kube": {
+        "median": 4243.557,
+        "per_repeat": [
+          13937.052,
+          4243.557,
+          3948.145
+        ]
+      },
+      "slurm": {
+        "median": 3810.715,
+        "per_repeat": [
+          3783.127,
+          3810.715,
+          3851.364
+        ]
+      }
+    },
+    "jct_p95_s_train": {
+      "diff": -1539.508,
+      "diff_pct": -25.96,
+      "kube": {
+        "median": 5931.213,
+        "per_repeat": [
+          14394.477,
+          5931.213,
+          5405.247
+        ]
+      },
+      "slurm": {
+        "median": 4391.705,
+        "per_repeat": [
+          4352.104,
+          4391.705,
+          4419.946
+        ]
+      }
+    },
+    "makespan_s": {
+      "diff": -2150.056,
+      "diff_pct": -17.17,
+      "kube": {
+        "median": 12520.412,
+        "per_repeat": [
+          20402.559,
+          12520.412,
+          11834.908
+        ]
+      },
+      "slurm": {
+        "median": 10370.356,
+        "per_repeat": [
+          10310.873,
+          10370.356,
+          10395.21
+        ]
+      }
+    },
+    "partial_gang_gpu_h": {
+      "diff": -2.319361,
+      "diff_pct": -100.0,
+      "kube": {
+        "median": 2.319361,
+        "per_repeat": [
+          4.425047,
+          2.319361,
+          1.147569
+        ]
+      },
+      "slurm": {
+        "median": 0.0,
+        "per_repeat": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    "partial_gang_jobs": {
+      "diff": -5,
+      "diff_pct": -100.0,
+      "kube": {
+        "median": 5,
+        "per_repeat": [
+          6,
+          5,
+          5
+        ]
+      },
+      "slurm": {
+        "median": 0,
+        "per_repeat": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "start_overhead_p50_s": {
+      "diff": -42.141,
+      "diff_pct": -100.77,
+      "kube": {
+        "median": 41.821,
+        "per_repeat": [
+          156.774,
+          34.016,
+          41.821
+        ]
+      },
+      "slurm": {
+        "median": -0.32,
+        "per_repeat": [
+          -0.32,
+          -0.566,
+          0.43
+        ]
+      }
+    },
+    "submit_lag_max_s": {
+      "diff": -4.272,
+      "diff_pct": -54.91,
+      "kube": {
+        "median": 7.78,
+        "per_repeat": [
+          150.832,
+          3.093,
+          7.78
+        ]
+      },
+      "slurm": {
+        "median": 3.508,
+        "per_repeat": [
+          0.304,
+          3.508,
+          20.489
+        ]
+      }
+    },
+    "utilisation": {
+      "diff": 0.059913,
+      "diff_pct": 9.95,
+      "kube": {
+        "median": 0.602109,
+        "per_repeat": [
+          0.434015,
+          0.602109,
+          0.63012
+        ]
+      },
+      "slurm": {
+        "median": 0.662022,
+        "per_repeat": [
+          0.662022,
+          0.661685,
+          0.666503
+        ]
+      }
+    },
+    "wait_p50_s": {
+      "diff": 17.43,
+      "diff_pct": 331.12,
+      "kube": {
+        "median": 5.264,
+        "per_repeat": [
+          115.687,
+          5.156,
+          5.264
+        ]
+      },
+      "slurm": {
+        "median": 22.694,
+        "per_repeat": [
+          22.694,
+          21.111,
+          32.93
+        ]
+      }
+    },
+    "wait_p50_s_exp": {
+      "diff": 14.241,
+      "diff_pct": 400.25,
+      "kube": {
+        "median": 3.558,
+        "per_repeat": [
+          38.387,
+          2.975,
+          3.558
+        ]
+      },
+      "slurm": {
+        "median": 17.799,
+        "per_repeat": [
+          17.799,
+          14.92,
+          32.018
+        ]
+      }
+    },
+    "wait_p50_s_train": {
+      "diff": 39.695,
+      "diff_pct": 243.02,
+      "kube": {
+        "median": 16.334,
+        "per_repeat": [
+          539.443,
+          16.334,
+          9.14
+        ]
+      },
+      "slurm": {
+        "median": 56.029,
+        "per_repeat": [
+          45.802,
+          56.029,
+          65.876
+        ]
+      }
+    },
+    "wait_p95_s": {
+      "diff": -350.655,
+      "diff_pct": -14.01,
+      "kube": {
+        "median": 2502.215,
+        "per_repeat": [
+          11816.62,
+          2502.215,
+          2220.943
+        ]
+      },
+      "slurm": {
+        "median": 2151.56,
+        "per_repeat": [
+          2132.806,
+          2151.56,
+          2170.478
+        ]
+      }
+    },
+    "wait_p95_s_exp": {
+      "diff": -147.61,
+      "diff_pct": -63.65,
+      "kube": {
+        "median": 231.925,
+        "per_repeat": [
+          10508.232,
+          186.51,
+          231.925
+        ]
+      },
+      "slurm": {
+        "median": 84.315,
+        "per_repeat": [
+          84.315,
+          80.103,
+          121.614
+        ]
+      }
+    },
+    "wait_p95_s_train": {
+      "diff": -1439.796,
+      "diff_pct": -34.87,
+      "kube": {
+        "median": 4129.105,
+        "per_repeat": [
+          12215.341,
+          4129.105,
+          3680.399
+        ]
+      },
+      "slurm": {
+        "median": 2689.309,
+        "per_repeat": [
+          2661.136,
+          2689.309,
+          2722.468
+        ]
+      }
+    }
+  },
+  "sets": {
+    "kube": {
+      "gpu_mix": "gcs-worker=4,gcs-worker2=4,gcs-worker3=8",
+      "policy": "default",
+      "repeatability": "fail (2 of 3 prereg metrics; inference p95 not evaluable, no inference jobs in this trace)",
+      "runs": [
+        "default-trainexp-synthetic-v1-seed42-20261205T211746Z-r0",
+        "default-trainexp-synthetic-v1-seed42-20261205T211746Z-r1",
+        "default-trainexp-synthetic-v1-seed42-20261205T211746Z-r2"
+      ],
+      "scheduler": "kubernetes",
+      "set_id": "20261205T211746Z",
+      "speedup": 30.0
+    },
+    "slurm": {
+      "gpu_mix": "c1=4,c2=4,c3=8",
+      "policy": "slurm-backfill",
+      "repeatability": "pass (2 of 3 prereg metrics; inference p95 not evaluable, no inference jobs in this trace)",
+      "runs": [
+        "slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r0",
+        "slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r1",
+        "slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r2"
+      ],
+      "scheduler": "slurm",
+      "set_id": "20261205T202629Z",
+      "speedup": 30.0
+    }
+  },
+  "simulated": true,
+  "subset_kinds": [
+    "train",
+    "exp"
+  ],
+  "synthetic": true,
+  "trace_id": "trainexp-synthetic-v1-seed42",
+  "verdict": "descriptive: docs/prereg.md sets no SLURM threshold, so differences are reported, not judged as a pass or fail"
+}
