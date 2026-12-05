@@ -178,11 +178,14 @@ def load_catalog(cfg: Config) -> list[Cap]:
 
 
 def write_catalog(caps: list[Cap], path: Path) -> None:
-    with path.open("w", encoding="utf-8", newline="") as fh:
-        writer = csv.writer(fh, delimiter="\t", lineterminator="\n")
-        writer.writerow(CATALOG_FIELDS)
-        for c in caps:
-            writer.writerow([c.cap_id, c.node, c.status, c.proof, c.note])
+    """Plain TSV, no CSV quoting: proof cells contain double quotes, and csv.writer would wrap and double them."""
+    lines = ["\t".join(CATALOG_FIELDS)]
+    for c in caps:
+        fields = [c.cap_id, c.node, c.status, c.proof, c.note]
+        if any("\t" in f or "\n" in f for f in fields):
+            raise HarnessError(f"{c.cap_id}: a catalog field contains a tab or newline")
+        lines.append("\t".join(fields))
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def node_status(node_id: str, caps: list[Cap]) -> str:

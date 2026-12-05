@@ -105,6 +105,12 @@ def self_test() -> int:
         ok = any("tasks.md" in p for p in problems)
         failures += not ok
         print(f"  [{'ok' if ok else 'WRONG'}] missing tasks.md detected")
+        cat_path = Path(tmp) / "catalog.tsv"
+        row = 'H-1\tW0.1\tgreen\tlogical=tests/t.py›"test_a"; contract=n/a: none here at all\tnote\n'
+        write_catalog(parse_catalog(hdr + row), cat_path)
+        ok = cat_path.read_text(encoding="utf-8") == hdr + row
+        failures += not ok
+        print(f"  [{'ok' if ok else 'WRONG'}] catalog round-trips without CSV quoting")
     print("self-test", "PASSED" if failures == 0 else f"FAILED ({failures})")
     return 0 if failures == 0 else 1
 
