@@ -7,3 +7,22 @@
 **What happened:** A row flipped green while its proof test carried a skip marker.
 **Why:** Nothing checked that a cited test actually runs.
 **Control:** `node_converge.py` gate `proofs` fails any skipped test it is pointed at.
+
+## L-2: A guard test passed because its condition was never true (carried over from inference-bench W0.1)
+
+**What happened:** In W0.1 the only prereg check asserted only when `results/raw/` had files, so putting `[X]` back into prereg still passed every test. The test cited as its safety proof checked the helpers, not the guard. Two more tests (hook installed, CI triggers) passed on a hidden `return` in CI and on substring matches that a commented-out line still satisfied. The verifier caught all four by breaking the guarded thing and re-running.
+**Why:** The tests were written to pass, not run against a broken input to see them fail.
+**Control:** Every proof test is checked against a deliberate break before its row flips green: break the guarded thing, confirm the test fails, restore. Conditional guards get an unconditional twin (`test_prereg_has_no_placeholders_now`), and environment exits use `pytest.skip` so they show as skipped, never as passed.
+
+## L-4: The hook test accepted a hook that could never run, and the proof gate missed runtime skips
+
+**What happened:** The gpu-cluster-scheduler W0.1 verifier found two gaps.
+- The pre-push hook test passed for a hook whose command was commented out (`exit 0` after it), and for a hook that was not executable, which git never runs.
+- The `proofs` gate only read decorators, so a cited proof that called `pytest.skip()` at runtime still counted as "proven".
+- Smaller gaps: `[XX]`, `[n]` and `___` slipped past the prereg check; `shell:` overrides and `PYTEST_ADDOPTS` in CI could stop pytest from really running; and the PRDs still showed `[X]` where the prereg had values.
+**Why:** The tests checked that the right words were present, not that the thing would work.
+**Control:**
+- The hook test requires an executable hook whose last live line is the `exec python3 ... node_converge.py --pre-push` command.
+- A new closing gate, `proofs-run`, runs every cited proof test with `-rs` and fails on any runtime skip.
+- The prereg pattern is widened, and CI lines are checked for `shell:` and `PYTEST_ADDOPTS`.
+- The PRDs quote the prereg values.

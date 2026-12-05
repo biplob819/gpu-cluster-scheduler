@@ -24,9 +24,9 @@ Several teams share a small pool of GPUs. Some run large training jobs that need
 6. **One real machine, set up by hand.** On a rented GPU VM: install the NVIDIA driver, CUDA, the container toolkit and the DCGM exporter yourself, run one training and one inference job, and write it all up as a runbook (commands, failures, fixes). This is the honest answer to "Linux systems administration".
 
 ## Success thresholds (written in docs/prereg.md before the first run)
-- The best policy raises GPU utilisation by at least [X] points over the baseline on the replayed trace.
-- p95 wait time for multi-GPU training jobs falls by at least [Y]% with gang scheduling.
-- Inference p95 latency stays under [Z] ms with preemption on.
+- The best policy raises GPU utilisation by at least 10 points (prereg) over the baseline on the replayed trace.
+- p95 wait time for multi-GPU training jobs falls by at least 30% (prereg) with gang scheduling.
+- Inference p95 latency stays under 1000 ms (prereg) with preemption on.
 - If a threshold fails, the page says so.
 
 ## Scope
@@ -65,7 +65,7 @@ Stack: kind or k3d, Kubernetes, a fake GPU device plugin or KWOK, Kueue / Volcan
   - the real-VM run: GPU metrics captured with the DCGM exporter.
 
 ## Evals
-- Every policy runs on the identical trace with a fixed seed; results reproduce within the stated spread.
+- Every policy runs on the identical trace with a fixed seed; results reproduce within 5% (prereg).
 - Fairness measured per team (share of GPU-hours vs quota).
 - The simulator is checked against the one real-VM run for the jobs that fit on it.
 

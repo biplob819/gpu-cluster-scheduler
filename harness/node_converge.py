@@ -27,6 +27,7 @@ import ast
 import csv
 import datetime as dt
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -274,7 +275,58 @@ STRUCTURAL: list[tuple[str, Callable[[Ctx], Result]]] = [
     ("proofs", gate_proofs),
     ("secrets", gate_secrets),
 ]
+_SUMMARY_SKIP = re.compile(r"\b(\d+) skipped\b")
+
+
+def skipped_in_summary(output: str) -> int:
+    """Number of skipped tests in a pytest run's output (0 when none)."""
+    m = _SUMMARY_SKIP.search(output)
+    return int(m.group(1)) if m else 0
+
+
+_SUMMARY_PASS = re.compile(r"\b(\d+) passed\b")
+
+
+def passed_in_summary(output: str) -> int:
+    m = _SUMMARY_PASS.search(output)
+    return int(m.group(1)) if m else 0
+
+
+def gate_proofs_run(ctx: Ctx) -> Result:
+    """Run every cited Python proof test and fail if any was skipped at runtime (pytest.skip inside the test).
+
+    The static proofs gate only sees skip decorators; a test that skips itself proves nothing on this run.
+    Uses the project's own `tests` command from gates.tsv so the same environment runs it.
+    """
+    rows = [c for c in ctx.caps if c.node == ctx.node and c.status == "green"]
+    ids = []
+    for c in rows:
+        for part in (p.strip() for p in c.proof.split(";")):
+            if "=" not in part:
+                continue
+            m = PROOF_RE.match(part.split("=", 1)[1].strip())
+            if m and m["path"].strip().endswith(".py"):
+                ids.append(f"{m['path'].strip()}::{m['test'].strip()}")
+    if not ids:
+        return Result("SKIP", "no green rows with Python proof tests")
+    tests_cmd = next((c for n, _, c in load_command_gates(ctx.cfg.gates) if n == "tests"), None)
+    if tests_cmd is None:
+        return Result("FAIL", "gates.tsv has no 'tests' command to run the proof tests with")
+    command = f"{tests_cmd} -rs " + " ".join(shlex.quote(i) for i in sorted(set(ids)))
+    code, out = _run(command, ctx.cfg.root)
+    if code != 0:
+        return Result("FAIL", f"proof tests failed\n{_tail(out)}")
+    passed = passed_in_summary(out)
+    if passed < len(set(ids)):
+        return Result("FAIL", f"{len(set(ids))} proof tests cited but the run reports {passed} passed\n{_tail(out)}")
+    skipped = skipped_in_summary(out)
+    if skipped:
+        return Result("FAIL", f"{skipped} proof test(s) skipped at runtime; a skipped proof proves nothing\n{_tail(out)}")
+    return Result("PASS", f"{len(set(ids))} proof tests ran, none skipped")
+
+
 CLOSING: list[tuple[str, Callable[[Ctx], Result]]] = [
+    ("proofs-run", gate_proofs_run),
     ("changed-tests", gate_changed_tests),
     ("records", gate_records),
 ]
@@ -421,6 +473,10 @@ def self_test() -> int:
             check("command gates: bad 'when' rejected", False)
         except HarnessError:
             check("command gates: bad 'when' rejected", True)
+        check("proofs-run: runtime skip detected", skipped_in_summary("1 passed, 1 skipped in 0.1s") == 1)
+        check("proofs-run: clean run passes", skipped_in_summary("3 passed in 0.2s") == 0)
+        check("proofs-run: a command that ran nothing is caught", passed_in_summary("") == 0)
+        check("proofs-run: passed count read", passed_in_summary("3 passed, 1 skipped in 0.2s") == 3)
     print("self-test", "PASSED" if failures == 0 else f"FAILED ({failures})")
     return 0 if failures == 0 else 1
 

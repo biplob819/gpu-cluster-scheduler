@@ -1,0 +1,63 @@
+"""W0.1 checks: harness self-tests pass, the pre-push hook can really run the gates, CI runs ruff and pytest."""
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.mark.parametrize("script", ["node_start.py", "node_converge.py", "secret_scan.py"])
+def test_harness_self_tests_pass(script):
+    proc = subprocess.run([sys.executable, str(ROOT / "harness" / script), "--self-test"],
+                          check=False, cwd=ROOT, capture_output=True, text=True, timeout=300)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "self-test PASSED" in proc.stdout
+
+
+def test_pre_push_hook_runs_the_gates():
+    hook = ROOT / ".git" / "hooks" / "pre-push"
+    if os.environ.get("CI") == "true" and not hook.exists():
+        pytest.skip("a CI checkout never has local hooks; the same gates run as CI steps")
+    assert hook.is_file(), "pre-push hook is not installed"
+    assert os.access(hook, os.X_OK), "pre-push hook is not executable, so git would never run it"
+    live = [ln.strip() for ln in hook.read_text().splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    assert len(live) == 1, f"the hook must do nothing but run the gates, found {live}"
+    assert re.fullmatch(r'exec python3 "?\$\(git rev-parse --show-toplevel\)/harness/node_converge\.py"? --pre-push',
+                        live[0]), live
+
+
+def test_secret_scan_finds_nothing_in_the_repo():
+    proc = subprocess.run([sys.executable, str(ROOT / "harness" / "secret_scan.py")],
+                          check=False, cwd=ROOT, capture_output=True, text=True, timeout=300)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def _live_lines(text: str) -> list[str]:
+    """Workflow lines with comments removed (whole-line and trailing)."""
+    out = []
+    for line in text.splitlines():
+        code = line.split(" #", 1)[0].rstrip()
+        if code.strip() and not code.lstrip().startswith("#"):
+            out.append(code)
+    return out
+
+
+def test_ci_runs_ruff_and_pytest_on_every_push():
+    lines = _live_lines((ROOT / ".github" / "workflows" / "ci.yml").read_text())
+    on = [ln for ln in lines if ln.startswith("on:")]
+    assert len(on) == 1, "ci.yml needs a single top-level on: line"
+    triggers = on[0].split(":", 1)[1].strip()
+    assert triggers.startswith("[") and "push" in [t.strip() for t in triggers.strip("[]").split(",")], \
+        f"push must be an unfiltered trigger, got {triggers!r}"
+    assert not any(ln.strip().startswith(("branches", "paths", "branches-ignore", "paths-ignore"))
+                   for ln in lines), "push must not be filtered by branch or path"
+    assert not any(ln.strip().startswith(("continue-on-error", "if:", "- if:", "shell:")) for ln in lines), \
+        "no step or job may be allowed to fail, be switched off, or run under another shell"
+    assert not any("PYTEST_ADDOPTS" in ln for ln in lines), "PYTEST_ADDOPTS could stop pytest from running tests"
+    runs = [ln.strip() for ln in lines if ln.strip().startswith("- run:")]
+    assert "- run: uv run ruff check ." in runs
+    assert "- run: uv run pytest -q" in runs
