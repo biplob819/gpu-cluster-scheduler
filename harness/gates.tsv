@@ -1,4 +1,4 @@
 name	when	command
 # when: converge | pre-push | both
 lint	both	uv run ruff check .
-tests	both	uv run pytest -q -c pyproject.toml -o addopts=
+tests	both	PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 uv run pytest -q -c pyproject.toml -o addopts=

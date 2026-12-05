@@ -59,12 +59,16 @@ def _live_lines(text: str) -> list[str]:
     return out
 
 
+# Plugins never autoload (an installed pytest11 plugin could rewrite outcomes); needed ones are named with -p.
+PLUGINS = " -p pytest_asyncio.plugin" if "pytest-asyncio" in (ROOT / "pyproject.toml").read_text() else ""
+TEST_CMD = f"PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 uv run pytest -q -c pyproject.toml -o addopts={PLUGINS}"
+
 ALLOWED_CI_STEPS = [
     "- uses: actions/checkout@v4",
     "- uses: astral-sh/setup-uv@v3",
     "- run: uv sync",
     "- run: uv run ruff check .",
-    "- run: uv run pytest -q -c pyproject.toml -o addopts=",
+    f"- run: {TEST_CMD}",
     ("- run: python3 harness/node_start.py --self-test && python3 harness/node_converge.py --self-test && "
      "python3 harness/secret_scan.py --self-test"),
 ]
@@ -94,10 +98,11 @@ ALLOWED_PYTEST_OPTIONS = {"testpaths", "asyncio_mode", "asyncio_default_fixture_
 
 
 def test_the_test_command_ignores_other_pytest_config_files():
-    """`-c pyproject.toml -o addopts=`: a pytest.ini, tox.ini or setup.cfg, or addopts, cannot make the run a no-op."""
+    """Plugins off, `-c pyproject.toml -o addopts=`: a plugin, a pytest.ini, tox.ini or setup.cfg, or addopts, cannot make the run a no-op."""
     gates = (ROOT / "harness" / "gates.tsv").read_text().splitlines()
-    assert "tests\tboth\tuv run pytest -q -c pyproject.toml -o addopts=" in gates
-    assert "- run: uv run pytest -q -c pyproject.toml -o addopts=" in ALLOWED_CI_STEPS
+    assert f"tests\tboth\t{TEST_CMD}" in gates
+    assert f"- run: {TEST_CMD}" in ALLOWED_CI_STEPS
+    assert "pytest11" not in (ROOT / "pyproject.toml").read_text(), "a pytest11 entry point is a plugin in disguise"
     cfg = (ROOT / "pyproject.toml").read_text().split("[tool.pytest.ini_options]", 1)[1].split("\n[", 1)[0]
     keys = [ln.split("=", 1)[0].strip() for ln in cfg.splitlines() if "=" in ln and not ln.lstrip().startswith("#")]
     assert set(keys) <= ALLOWED_PYTEST_OPTIONS, f"unexpected pytest options in pyproject: {keys}"

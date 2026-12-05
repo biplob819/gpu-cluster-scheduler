@@ -71,3 +71,11 @@
 - A new structural gate, `conftest`, requires every conftest.py to be pinned by sha256 in `harness/conftest.sha256`, so a new or changed conftest fails converge until its pin changes in review.
 - The CI test pins `runs-on: ubuntu-latest`.
 - Licence cells allow only a link, "HF metadata" or the Llama notice inside parentheses, and need at least one real licence.
+
+## L-8: Installed pytest plugins load themselves; turn autoload off
+
+**What happened:** In the fourth train-to-serve round, the same outcome-forcing hook, registered as a `pytest11` entry point, passed every gate.
+**Control:**
+- Every test command (gates.tsv, CI, and so proofs-run) runs with `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` and names any needed plugin with `-p` (inference-bench: `-p pytest_asyncio.plugin`).
+- The `conftest` gate and the harness test fail on any `pytest11` in pyproject.toml.
+- The bar for the gates is honest mistakes and cheap shortcuts. Code written to forge results is for diff review, which every push gets from the owner.

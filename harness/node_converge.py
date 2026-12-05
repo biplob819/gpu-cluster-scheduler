@@ -294,6 +294,9 @@ def conftest_problems(root: Path) -> list[str]:
     problems = [f"{rel} is not pinned in {CONFTEST_PINS}" for rel in sorted(set(found) - set(pins))]
     problems += [f"{rel} changed since it was pinned" for rel in sorted(found) if rel in pins and pins[rel] != found[rel]]
     problems += [f"{CONFTEST_PINS} pins {rel}, which does not exist" for rel in sorted(set(pins) - set(found))]
+    pyproject = root / "pyproject.toml"
+    if pyproject.is_file() and "pytest11" in pyproject.read_text(encoding="utf-8"):
+        problems.append("pyproject.toml registers a pytest11 plugin; plugins can rewrite test outcomes")
     return problems
 
 

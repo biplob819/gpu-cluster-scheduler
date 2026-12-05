@@ -8,5 +8,5 @@ jobs:
       - uses: astral-sh/setup-uv@v3
       - run: uv sync
       - run: uv run ruff check .
-      - run: uv run pytest -q -c pyproject.toml -o addopts=
+      - run: PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 uv run pytest -q -c pyproject.toml -o addopts=
       - run: python3 harness/node_start.py --self-test && python3 harness/node_converge.py --self-test && python3 harness/secret_scan.py --self-test
