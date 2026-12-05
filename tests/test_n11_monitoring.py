@@ -95,11 +95,13 @@ def test_integration_tests_live_outside_the_default_suite():
     cfg = (ROOT / "pyproject.toml").read_text().split("[tool.pytest.ini_options]", 1)[1].split("\n[", 1)[0]
     assert 'testpaths = ["tests"]' in cfg
     it = ROOT / "tests_integration"
-    assert sorted(p.name for p in it.glob("test_*.py")) == ["test_n11_live_cluster.py"]
+    files = sorted(p.name for p in it.glob("test_*.py"))
+    assert files == ["test_n11_live_cluster.py", "test_n21_replay_live.py"]
     assert not any(p.name == "conftest.py" for p in it.rglob("*"))
-    text = (it / "test_n11_live_cluster.py").read_text()
-    assert not re.search(r"pytest\.(skip|importorskip|xfail)|mark\.(skip|skipif|xfail)", text), \
-        "a missing cluster must fail, not skip"
+    for name in files:
+        text = (it / name).read_text()
+        assert not re.search(r"pytest\.(skip|importorskip|xfail)|mark\.(skip|skipif|xfail)", text), \
+            f"{name}: a missing cluster must fail, not skip"
     make = (ROOT / "Makefile").read_text()
     assert ("test-integration:\n\tGCS_CLUSTER=$(CLUSTER) PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 uv run pytest -q "
             "-c pyproject.toml -o addopts= tests_integration") in make

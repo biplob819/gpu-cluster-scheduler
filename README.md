@@ -29,6 +29,24 @@ Grafana: `kubectl --context kind-gcs -n monitoring port-forward svc/grafana 3000
 http://localhost:3000 (anonymous, read-only), dashboard "Simulated GPUs". The integration tests are not
 part of the normal suite and fail, rather than skip, when no cluster is running (docs/decisions.md D-3).
 
+## Replay a trace (N2.1)
+
+The replayer submits each job of a trace to the cluster as a Kubernetes Job at its arrival time, compressed by
+`SPEEDUP` (30 trace seconds per real second by default). The collector records every pod's events (submit,
+pending with the scheduler's reason, scheduled, started, finished) and the GPU allocation per node over time.
+The first trace, `traces/synthetic-v1-seed42`, is **SYNTHETIC**: 40 generated jobs (multi-GPU training gangs,
+inference services, short experiments), not recorded ones. The real inference-bench and train-to-serve traces
+replace it when they exist. Every row of it, and of every result, says `synthetic: true` and `simulated: true`.
+
+```bash
+make trace     # regenerate the SYNTHETIC trace from its seed (byte-identical)
+make replay    # default scheduler, 3 repeats -> results/raw/<run_id>/ (refuses without the prereg)
+make report    # re-derive every number from the events; rebuild results/summaries and the manifest
+```
+
+The metric formulas (queue wait, completion time, allocation share, fragmentation, makespan) are in
+[specs/N2.1-replay/spec.md](specs/N2.1-replay/spec.md).
+
 Small-scale and hands-on by design: single node, one or two small GPUs, synthetic load. Anything simulated is labelled simulated.
 
 Licence: Apache-2.0.

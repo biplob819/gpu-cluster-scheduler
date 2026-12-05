@@ -44,6 +44,8 @@
 **Why it loses:** No push happens until the owner's go, so a CI job added now could not be watched running before N2.1 anyway. Adding it means relaxing the single-`runs-on` and no-`with:` rules, which deserves its own review rather than riding along with the cluster node.
 **Reopen if:** The owner or engineering-manager wants the live tests in CI before N2.1.
 
+*Amended 2026-12-06: the plan to add the kind job at N2.1 is superseded by D-10 (no CI job at N2.1).*
+
 ## D-5: Monitoring as plain manifests; the exporter runs the repo module from a ConfigMap
 
 **Date:** 2026-12-05 · **Decided by:** builder (N1.1), for engineering-manager review
@@ -53,6 +55,69 @@
 **Strongest argument against:** kube-prometheus-stack is what a real cluster runs, and its ServiceMonitor pattern is closer to production.
 **Why it loses:** N1.1 needs one scrape target and one dashboard. The plain manifests start in seconds, need no Helm, and every line is checked by a test. The dashboard JSON carries over to any Prometheus.
 **Reopen if:** A later node needs kube-state-metrics (queue depth, pods per team in N2.1/N3.1), or the real-VM run (N5.1) wants the same stack as the laptop.
+
+## D-6: Trace schema gcs-trace-1 and a seeded synthetic trace until the real traces exist
+
+**Date:** 2026-12-06 · **Decided by:** builder (N2.1), for engineering-manager review
+
+**Context:** The Tech Spec's trace v1 mixes train-to-serve training jobs, inference-bench request bursts and synthetic experiments. Neither upstream trace exists yet, and N3.1 needs a fixed trace to compare policies on.
+**Decision:** A trace is `traces/<trace_id>/trace.json` + `jobs.jsonl`, one job per row with job_id, kind (train | infer | exp), team, queue, priority, gpus_per_pod, gang_size, submit_s, duration_s, service_ms (infer only), source (synthetic | ibench | t2s), source_ref, synthetic and simulated. Field types are checked with ibench's `check_raw_row`. The mapping from an ibench run and a train-to-serve job record is written in specs/N2.1-replay/spec.md, so the real traces convert with no schema change. Until then the baseline uses `synthetic-v1-seed42` from `gcs.traces.synthetic` (40 jobs over 2 trace hours, Poisson arrivals conditioned on n, about 1.2x the 16 simulated GPUs). Every synthetic row says `synthetic: true` and `simulated: true`, the loader refuses a synthetic row that drops either flag, and every result made from it carries both.
+**Strongest argument against:** A synthetic trace can be tuned, knowingly or not, to flatter one policy, and N3.1 will compare policies on it.
+**Why it loses:** The generator and its parameters are committed before any policy is run, and the seed is fixed. The prereg thresholds are relative to the baseline on the same trace. When the real traces land they get their own trace_id, and every policy is rerun on them.
+**Reopen if:** inference-bench or train-to-serve publish job-level results (then add the converters and a `v1` trace built from them), or N3.1 needs fields the schema lacks (preemptible flag, deadlines).
+
+## D-7: Results follow ibench's raw-result conventions, with scheduler tables; ibench pinned at v0.2.0
+
+**Date:** 2026-12-06 · **Decided by:** builder (N2.1), for engineering-manager review
+
+**Context:** CLAUDE.md says results use the ibench result-schema conventions, with ibench pinned by git tag. ibench's tables (runs, requests, gpu_samples, quality, cost) describe inference benchmarks. Engine, model, ttft and the rest have no meaning for a scheduler run.
+**Decision:** `ibench @ git+https://github.com/biplob819/inference-bench@v0.2.0` is a runtime dependency (uv.lock pins commit 0b5b9cd). gcs reuses ibench's conventions and code rather than its inference tables: `results/raw/<run_id>/` holds run.json plus JSONL tables, every row is checked with `ibench.results.check_raw_row` against a field list, a run is never overwritten, `config_hash` comes from ibench, `prereg_unfilled` guards the run, and `manifest.json` has schema_version, ibench_version, runs, simulated_runs (plus synthetic_runs) and file hashes. The tables are the Tech Spec's own: events (primary), jobs, nodes, summary. They are JSON, not parquet, so the committed numbers can be read and diffed in review. Schema version is `gcs-results-1`.
+**Strongest argument against:** Adding the scheduler tables to ibench's pandera schemas would give one schema registry for all four repos.
+**Why it loses:** That changes another repo and needs a new ibench tag for tables only this repo uses. The field lists here are checked with ibench's own checker, so moving them into ibench later is a copy and a pin bump.
+**Reopen if:** N6.1's dashboard components (from ibench) need these tables in ibench's schema, or another repo starts reading scheduler results.
+
+## D-8: How the replay runs: one Job per trace job, sleep containers, kubectl proxy, default policy without priorities
+
+**Date:** 2026-12-06 · **Decided by:** builder (N2.1), for engineering-manager review
+
+**Context:** The replayer must submit jobs at trace times, and the collector must time events finely enough that time compression does not drown the result.
+**Decision:**
+- Each trace job is one `batch/v1` Job, with `parallelism = completions = gang_size` and `backoffLimit: 0`. Each pod requests `gpus_per_pod` nvidia.com/gpu and runs `sleep duration_s/speedup` in `busybox:1.37.0`, which `make images` pre-pulls on every node. Kueue and Volcano (N3.1) act on Jobs, so the same manifests carry over.
+- A gang's pods are independent under the default scheduler. The partial-gang metric measures the GPUs a gang holds while incomplete; the containers do not wait for each other.
+- The client is `kubectl --context kind-<cluster> proxy` plus HTTP. A create takes about 7 ms, against about 150 ms for a kubectl process. Watch events are newline JSON, stamped with `time.monotonic()` on receipt, because API timestamps have 1 s resolution (x30 under compression).
+- Under the default policy the trace's priority and queue are labels only, with no PriorityClass, so kube-scheduler never preempts. Preemption is the N3.1 quota policy.
+- Speedup is 30. Measured live, a pod reaches its terminal phase about 2.4 s after its sleep ends. That is about 72 trace seconds per pod at x30, and it shows in JCT and allocation for every policy alike. Start overhead and submit lag are reported so the overhead stays visible. A higher speedup would multiply it.
+- Repeats run on one cluster per policy, each in a fresh namespace that is deleted and waited for. A repeat refuses to start while any simulated GPU is allocated. The Tech Spec's "fresh cluster" is met per policy.
+**Strongest argument against:** A fresh cluster per repeat would also reset scheduler caches and kubelet state.
+**Why it loses:** The scheduler keeps no cross-run state that affects placement beyond the pods themselves, and the run checks for zero allocation first. A cluster rebuild costs about 3 minutes of start-up per repeat.
+**Reopen if:** The repeats disagree in a way traced to leftover state, or N3.1's policies install components (Kueue, Volcano) that keep state between runs.
+
+## D-9: Metric definitions; inference latency is not modelled until N3.1
+
+**Date:** 2026-12-06 · **Decided by:** builder (N2.1), for engineering-manager review
+
+**Context:** The Tech Spec names the metrics but not the formulas. The prereg's 3-repeat rule names utilisation, p95 wait and inference p95.
+**Decision:** The formulas in specs/N2.1-replay/spec.md ("Metrics") are binding:
+- Queue wait runs from submit until the whole gang is bound. Container start is reported separately as start overhead.
+- Utilisation is the time-weighted allocated share of the 16 simulated GPUs over the makespan.
+- Fragmentation is 1 - largest free block / total free, time-weighted, plus the time a pending pod was blocked by fragmentation alone.
+- Percentiles use linear interpolation.
+- Repeatability is checked for utilisation, wait_p95_s and wait_p95_s_train.
+
+Inference p95 latency is reported as not evaluable at N2.1. A latency model (ibench service time plus queueing) is defined with the preemption policy in N3.1, and the synthetic trace carries the per-job `service_ms` it will need.
+**Strongest argument against:** Without the inference metric, the baseline cannot show the third clause of the repeat rule, and N3.1 will have no baseline value for the 1000 ms threshold.
+**Why it loses:** A latency model invented now would fix the N3.1 result by construction. Queueing is in trace seconds and service time in ms, and the way they combine (a service that is up versus a burst waiting for its pod) decides whether 1000 ms is reachable. That is a modelling choice for the engineering-manager or the owner. The baseline's raw events keep everything needed to compute it later, without rerunning.
+**Reopen if:** The engineering-manager or the owner defines the inference latency model, at which point `make report` adds it to these runs.
+
+## D-10: No kind job in CI at N2.1 (supersedes D-4's plan to add it here)
+
+**Date:** 2026-12-06 · **Decided by:** engineering-manager direction, recorded by the builder (N2.1)
+
+**Context:** D-4 deferred the Tech Spec section 7 kind job to "N2.1/N3.1, with the replay test it exists for".
+**Decision:** N2.1 adds no CI job. `ci.yml` and `ALLOWED_CI_STEPS` are unchanged. The live tests (`tests_integration/`, N1.1 and the N2.1 replay test) run locally against kind with `make test-integration`, and their output is recorded in the node's RUN-STATE.md (D-3).
+**Strongest argument against:** The Tech Spec plans a CI integration test, and without it the replay is proven by a recorded run, not on every push.
+**Why it loses:** This is the engineering-manager's direction for this node. A kind job needs Docker on the runner and relaxes the exact-steps allowlist, and nothing is pushed without the owner's go. The unit suite covers the replayer end to end against a fake cluster on every run.
+**Reopen if:** The engineering-manager or owner asks for the CI job (N3.1 is the natural point, with the gang-policy assertion).
 
 ## Owner-written decisions
 

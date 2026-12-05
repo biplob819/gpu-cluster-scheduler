@@ -1,0 +1,364 @@
+"""Collector: pod watch events -> per-pod events -> ibench-style raw results, manifest and cross-repeat summaries.
+
+Raw layout (ibench conventions, D-7):  results/raw/<run_id>/run.json, events.jsonl, jobs.jsonl, nodes.jsonl,
+summary.json. Every row is type-checked with `ibench.results.check_raw_row` against the field lists below, carries
+`run_id`, `simulated` and `synthetic`, and a run is never overwritten. events.jsonl is the primary record; jobs,
+nodes and summary are derived from it by `gcs.metrics`, and `report` re-derives and compares them.
+
+    uv run python -m gcs.collect report --results results --traces traces          # rebuild summaries + manifest
+    uv run python -m gcs.collect report --results results --traces traces --check  # verify, write nothing
+
+Everything here comes from SIMULATED GPUs on a laptop kind cluster; a run from a synthetic trace is SYNTHETIC.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import statistics
+import sys
+from pathlib import Path
+
+import ibench
+from ibench.results import ResultsError, check_raw_row
+
+from gcs import metrics, traces
+from gcs.simgpu import pod_gpus
+
+RESULTS_SCHEMA = "gcs-results-1"
+REPEAT_KEYS = ["utilisation", "wait_p95_s", "wait_p95_s_train"]
+REPEAT_RULE = ("Across 3 repeats of the same policy on the same trace, utilisation, p95 wait and inference p95 "
+               "agree within 5% ((max - min) / median).")
+HEADLINE = ["utilisation", "wait_p50_s", "wait_p95_s", "wait_p95_s_train", "jct_p50_s", "jct_p95_s", "makespan_s",
+            "fragmentation_mean", "frag_blocked_s", "partial_gang_gpu_h", "idle_gpu_h"]
+FLAGS = {"simulated": "bool", "synthetic": "bool"}
+
+RUN_FIELDS: dict[str, str] = {
+    "schema_version": "str", "run_id": "str", "set_id": "str", "project": "str", "started_at": "str",
+    "git_sha": "str", "git_dirty": "bool", "policy": "str", "trace_id": "str", "trace_sha256": "str", "seed": "int",
+    "repeat": "int", "speedup": "num", "cluster": "str", "namespace": "str", "k8s_version": "str",
+    "gpu_mix": "str", "gpus_total": "int", "image": "str", "prereg_sha": "str", "ibench_version": "str",
+    "timed_out": "bool", "wall_s": "num", "watch_reconnects": "int", "config_hash": "str", "note": "str", **FLAGS,
+}
+EVENT_FIELDS: dict[str, str] = {
+    "run_id": "str", "t_s": "num", "t_real_s": "num", "job_id": "str", "pod": "str?", "event": "str",
+    "node": "str?", "gpus": "int", "detail": "str?", **FLAGS,
+}
+JOB_FIELDS: dict[str, str] = {
+    "run_id": "str", "policy": "str", "job_id": "str", "kind": "str", "team": "str", "queue": "str",
+    "priority": "int", "gpus_per_pod": "int", "gang_size": "int", "gpus_req": "int", "duration_s": "num",
+    "submit_s": "num?", "admit_s": "num?", "first_bind_s": "num?", "bind_s": "num?", "first_start_s": "num?",
+    "start_s": "num?", "end_s": "num?", "wait_s": "num?", "jct_s": "num?", "partial_gang_gpu_s": "num",
+    "preempted": "int", "nodes": "str?", "pending_reasons": "str?", "completed": "bool", **FLAGS,
+}
+NODE_FIELDS: dict[str, str] = {
+    "run_id": "str", "policy": "str", "t_s": "num", "node": "str", "gpus_total": "int", "gpus_allocated": "int",
+    **FLAGS,
+}
+SUMMARY_FIELDS: dict[str, str] = {
+    "run_id": "str", "policy": "str", "trace_id": "str", "gpus_total": "int", "n_jobs": "int",
+    "n_completed": "int", "n_pods": "int", "utilisation": "num", "idle_gpu_h": "num", "makespan_s": "num",
+    **{f"{m}_{q}_s{k}": "num?" for m in ("wait", "jct") for q in ("p50", "p95")
+       for k in ("", *(f"_{kind}" for kind in traces.KINDS))},
+    "fragmentation_mean": "num", "frag_blocked_s": "num", "partial_gang_gpu_h": "num", "partial_gang_jobs": "int",
+    "start_overhead_p50_s": "num?", "submit_lag_max_s": "num", "preemptions": "int", "gpu_h_by_team": "str",
+    "inference_p95_ms": "num?", "inference_p95_note": "str", **FLAGS,
+}
+
+
+class CollectError(ResultsError):
+    """Raw results are missing, inconsistent, unflagged, or do not follow from their events."""
+
+
+# ---------- watch events -> pod events ----------
+
+
+class PodTracker:
+    """Turns pod watch events into one row per transition: created, pending (each new scheduler reason),
+    scheduled, started, preempted, finished | failed | deleted. Times are receive times; t_s = t_real_s * speedup."""
+
+    def __init__(self, speedup: float):
+        self.speedup = speedup
+        self.rows: list[dict] = []
+        self.reconnects = 0
+        self._seen: dict[str, set[str]] = {}
+        self._reason: dict[str, str | None] = {}
+        self._job: dict[str, str] = {}
+
+    def observe(self, t_real: float, ev: dict) -> None:
+        typ = ev.get("type")
+        if typ == "ERROR":
+            raise CollectError(f"watch error: {ev.get('object', {}).get('message', ev)}")
+        if typ == "RECONNECT":
+            self.reconnects += 1
+            return
+        pod = ev["object"]
+        md, spec, st = pod["metadata"], pod.get("spec", {}), pod.get("status", {})
+        uid = md["uid"]
+        seen = self._seen.setdefault(uid, set())
+        job = self._job.setdefault(uid, (md.get("labels") or {}).get("gcs.job-id", ""))
+        node = spec.get("nodeName")
+        gpus = pod_gpus(pod)
+
+        def emit(kind: str, detail: str | None = None, where: str | None = None) -> None:
+            seen.add(kind)
+            self.rows.append({"t_s": round(t_real * self.speedup, 3), "t_real_s": round(t_real, 4), "job_id": job,
+                              "pod": md["name"], "event": kind, "node": where, "gpus": gpus, "detail": detail})
+
+        if "created" not in seen:
+            emit("created")
+        conds = {c.get("type"): c for c in st.get("conditions") or []}
+        sched = conds.get("PodScheduled", {})
+        if not node and sched.get("status") == "False" and sched.get("reason") == "Unschedulable":
+            msg = sched.get("message", "")
+            if msg != self._reason.get(uid):
+                self._reason[uid] = msg
+                emit("pending", msg)
+        if node and "scheduled" not in seen:
+            emit("scheduled", where=node)
+        states = {k for c in st.get("containerStatuses") or [] for k in (c.get("state") or {})}
+        if node and "started" not in seen and states & {"running", "terminated"}:
+            emit("started", where=node)
+        dt = conds.get("DisruptionTarget", {})
+        if dt.get("status") == "True" and "preempted" not in seen:
+            emit("preempted", dt.get("reason"), node)
+        ended = seen & set(metrics.END_EVENTS)
+        if not ended and st.get("phase") == "Succeeded":
+            emit("finished", where=node)
+        elif not ended and st.get("phase") == "Failed":
+            emit("failed", st.get("reason"), node)
+        elif not ended and typ == "DELETED":
+            emit("deleted", where=node)
+
+    def done(self, expected: dict[str, int]) -> bool:
+        """Every job has as many ended pods as its gang size."""
+        ended: dict[str, int] = {}
+        for uid, seen in self._seen.items():
+            if seen & set(metrics.END_EVENTS):
+                ended[self._job[uid]] = ended.get(self._job[uid], 0) + 1
+        return all(ended.get(j, 0) >= n for j, n in expected.items())
+
+
+# ---------- raw results ----------
+
+
+def _check(row: dict, fields: dict[str, str], where: str) -> None:
+    try:
+        check_raw_row(row, fields, where)
+    except ResultsError as exc:
+        raise CollectError(str(exc)) from exc
+
+
+def gpu_mix(capacities: dict[str, int]) -> str:
+    return ",".join(f"{n}={g}" for n, g in sorted(capacities.items()))
+
+
+def parse_gpu_mix(text: str) -> dict[str, int]:
+    return {n: int(g) for n, g in (part.split("=") for part in text.split(","))}
+
+
+def derived_rows(run: dict, events: list[dict], trace: traces.Trace, capacities: dict[str, int]) -> dict:
+    """events.jsonl rows plus the jobs, nodes and summary they imply, each row tagged with run id and flags."""
+    flags = {"simulated": run["simulated"], "synthetic": run["synthetic"]}
+    tag = {"run_id": run["run_id"], "policy": run["policy"]}
+    plain = [{k: e[k] for k in ("t_s", "t_real_s", "job_id", "pod", "event", "node", "gpus", "detail")}
+             for e in events]
+    d = metrics.derive(plain, list(trace.jobs), capacities)
+    return {
+        "events": [{"run_id": run["run_id"], **e, **flags} for e in plain],
+        "jobs": [{**tag, **j, **flags} for j in d.jobs],
+        "nodes": [{**tag, **n, **flags} for n in d.nodes],
+        "summary": {**tag, "trace_id": run["trace_id"], **d.summary, **flags},
+    }
+
+
+def _flag_problems(run: dict, trace: traces.Trace) -> list[str]:
+    p = []
+    if run.get("simulated") is not True:
+        p.append("every laptop run is on SIMULATED GPUs and must say simulated: true")
+    if run.get("synthetic") is not trace.meta["synthetic"]:
+        p.append(f"run says synthetic: {run.get('synthetic')} but its trace says {trace.meta['synthetic']}")
+    if run.get("synthetic") and "SYNTHETIC" not in run.get("note", ""):
+        p.append("a synthetic run's note must say SYNTHETIC")
+    if "SIMULATED" not in run.get("note", ""):
+        p.append("the run's note must say SIMULATED")
+    return p
+
+
+def _dump(obj: dict) -> str:
+    return json.dumps(obj, indent=2, sort_keys=True) + "\n"
+
+
+def _jsonl(rows: list[dict]) -> str:
+    return "".join(json.dumps(r, sort_keys=True) + "\n" for r in rows)
+
+
+def write_run(results_dir: Path, run: dict, events: list[dict], trace: traces.Trace,
+              capacities: dict[str, int]) -> Path:
+    """Write one run's raw files. Refuses an unflagged run and never overwrites an existing one."""
+    run = {**run, "schema_version": RESULTS_SCHEMA, "ibench_version": ibench.__version__}
+    problems = _flag_problems(run, trace)
+    if problems:
+        raise CollectError(f"{run.get('run_id')}: " + "; ".join(problems))
+    _check(run, RUN_FIELDS, "run.json")
+    d = Path(results_dir) / "raw" / run["run_id"]
+    if d.exists():
+        raise CollectError(f"raw run {run['run_id']} already exists")
+    rows = derived_rows(run, events, trace, capacities)
+    for name, fields in (("events", EVENT_FIELDS), ("jobs", JOB_FIELDS), ("nodes", NODE_FIELDS)):
+        for i, r in enumerate(rows[name], 1):
+            _check(r, fields, f"{name}.jsonl:{i}")
+    _check(rows["summary"], SUMMARY_FIELDS, "summary.json")
+    d.mkdir(parents=True)
+    (d / "run.json").write_text(_dump(run))
+    for name in ("events", "jobs", "nodes"):
+        (d / f"{name}.jsonl").write_text(_jsonl(rows[name]))
+    (d / "summary.json").write_text(_dump(rows["summary"]))
+    return d
+
+
+def read_run(d: Path) -> dict:
+    d = Path(d)
+    try:
+        out = {"run": json.loads((d / "run.json").read_text()),
+               "summary": json.loads((d / "summary.json").read_text())}
+        for name in ("events", "jobs", "nodes"):
+            out[name] = [json.loads(ln) for ln in (d / f"{name}.jsonl").read_text().splitlines() if ln.strip()]
+    except (OSError, json.JSONDecodeError) as exc:
+        raise CollectError(f"{d}: unreadable raw run: {exc}") from exc
+    _check(out["run"], RUN_FIELDS, f"{d.name}/run.json")
+    _check(out["summary"], SUMMARY_FIELDS, f"{d.name}/summary.json")
+    for name, fields in (("events", EVENT_FIELDS), ("jobs", JOB_FIELDS), ("nodes", NODE_FIELDS)):
+        for i, r in enumerate(out[name], 1):
+            _check(r, fields, f"{d.name}/{name}.jsonl:{i}")
+            if r["run_id"] != d.name:
+                raise CollectError(f"{d.name}/{name}.jsonl:{i} belongs to run {r['run_id']!r}")
+    if out["run"]["run_id"] != d.name:
+        raise CollectError(f"{d}/run.json run_id does not match its folder")
+    return out
+
+
+# ---------- report: re-derive, summarise, manifest ----------
+
+
+def _first_difference(name: str, stored, derived) -> str:
+    if isinstance(stored, dict) and isinstance(derived, dict):
+        for k in sorted(set(stored) | set(derived)):
+            if stored.get(k) != derived.get(k):
+                return f"{name}: {k} is {stored.get(k)!r}, the events give {derived.get(k)!r}"
+    if isinstance(stored, list) and isinstance(derived, list):
+        if len(stored) != len(derived):
+            return f"{name}: {len(stored)} rows, the events give {len(derived)}"
+        for i, (a, b) in enumerate(zip(stored, derived, strict=True), 1):
+            if a != b:
+                return _first_difference(f"{name}:{i}", a, b)
+    return f"{name} differs from what the events give"
+
+
+def verify_run(d: Path, traces_dir: Path) -> dict:
+    r = read_run(d)
+    run = r["run"]
+    tdir = Path(traces_dir) / run["trace_id"]
+    trace = traces.read_trace(tdir)
+    if run["trace_sha256"] != traces.sha256_file(tdir / "jobs.jsonl"):
+        raise CollectError(f"{run['run_id']}: trace_sha256 does not match {tdir}/jobs.jsonl")
+    problems = _flag_problems(run, trace)
+    if problems:
+        raise CollectError(f"{run['run_id']}: " + "; ".join(problems))
+    want = derived_rows(run, r["events"], trace, parse_gpu_mix(run["gpu_mix"]))
+    if want["events"] != r["events"]:
+        raise CollectError(_first_difference(f"{d.name}/events.jsonl", r["events"], want["events"]))
+    for name in ("jobs", "nodes"):
+        if want[name] != r[name]:
+            raise CollectError(_first_difference(f"{d.name}/{name}.jsonl", r[name], want[name]))
+    if want["summary"] != r["summary"]:
+        raise CollectError(_first_difference(f"{d.name}/summary.json", r["summary"], want["summary"]))
+    return r
+
+
+def set_summary(runs: list[dict]) -> dict:
+    """Cross-repeat summary of one set (one `replay run --repeats N` invocation) with the prereg 5% verdict."""
+    runs = sorted(runs, key=lambda r: r["run"]["repeat"])
+    first = runs[0]["run"]
+    per = [r["summary"] for r in runs]
+    rep = metrics.repeatability(per, REPEAT_KEYS)
+    verdict = ("incomplete" if len(runs) < 3
+               else "pass" if all(v["within_5pct"] for v in rep.values()) else "fail")
+    return {
+        "policy": first["policy"], "trace_id": first["trace_id"], "set_id": first["set_id"],
+        "runs": [r["run"]["run_id"] for r in runs], "speedup": first["speedup"], "prereg_sha": first["prereg_sha"],
+        "prereg_rule": REPEAT_RULE, "repeatability": rep, "verdict": verdict,
+        "medians": {k: (statistics.median(v) if None not in (v := [s[k] for s in per]) else None) for k in HEADLINE},
+        "per_repeat": {k: [s[k] for s in per] for k in HEADLINE},
+        "not_evaluable": {"inference_p95_ms": metrics.INFERENCE_NOTE},
+        "note": "SIMULATED GPUs on a laptop kind cluster" + ("; SYNTHETIC trace" if first["synthetic"] else ""),
+        "simulated": all(r["run"]["simulated"] for r in runs),
+        "synthetic": any(r["run"]["synthetic"] for r in runs),
+    }
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def report(results_dir: Path, traces_dir: Path, write: bool = True) -> dict:
+    """Re-derive every run from its events, (re)write the set summaries and the manifest; with write=False,
+    compare against what is on disk instead and write nothing."""
+    raw = Path(results_dir) / "raw"
+    dirs = sorted(p for p in raw.iterdir() if p.is_dir()) if raw.is_dir() else []
+    if not dirs:
+        raise CollectError(f"no raw runs under {raw}")
+    return summarise(results_dir, [verify_run(d, traces_dir) for d in dirs], write=write)
+
+
+def summarise(results_dir: Path, runs: list[dict], write: bool = True) -> dict:
+    """Set summaries (one per policy, trace and set) and the manifest over every file under raw/ and summaries/."""
+    results_dir = Path(results_dir)
+    sets: dict[tuple, list[dict]] = {}
+    for r in runs:
+        sets.setdefault((r["run"]["policy"], r["run"]["trace_id"], r["run"]["set_id"]), []).append(r)
+    sdir = results_dir / "summaries"
+    for (policy, trace_id, set_id), members in sorted(sets.items()):
+        path = sdir / f"{policy}-{trace_id}-{set_id}.json"
+        text = _dump(set_summary(members))
+        if write:
+            sdir.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        elif not path.is_file() or path.read_text() != text:
+            raise CollectError(f"{path} does not match its runs (run `make report`)")
+    raw = results_dir / "raw"
+    files = sorted(p for p in list(raw.rglob("*")) + list(sdir.glob("*.json")) if p.is_file())
+    manifest = {
+        "schema_version": RESULTS_SCHEMA, "ibench_version": ibench.__version__,
+        "runs": sorted(r["run"]["run_id"] for r in runs),
+        "simulated_runs": sorted(r["run"]["run_id"] for r in runs if r["run"]["simulated"]),
+        "synthetic_runs": sorted(r["run"]["run_id"] for r in runs if r["run"]["synthetic"]),
+        "files": {p.relative_to(results_dir).as_posix(): _sha(p) for p in files},
+    }
+    if write:
+        (results_dir / "manifest.json").write_text(_dump(manifest))
+    return manifest
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("report", help="re-derive every run, rebuild summaries and manifest")
+    r.add_argument("--results", default="results")
+    r.add_argument("--traces", default="traces")
+    r.add_argument("--check", action="store_true", help="verify only; write nothing")
+    args = ap.parse_args(argv)
+    m = report(Path(args.results), Path(args.traces), write=not args.check)
+    print(f"{len(m['runs'])} runs re-derived from their events (SIMULATED GPUs; "
+          f"{len(m['synthetic_runs'])} from SYNTHETIC traces); {'checked' if args.check else 'wrote'} "
+          f"{args.results}/manifest.json")
+    for s in sorted(Path(args.results, "summaries").glob("*.json")):
+        d = json.loads(s.read_text())
+        print(f"  {s.name}: verdict {d['verdict']}, medians " +
+              ", ".join(f"{k}={d['medians'][k]}" for k in ("utilisation", "wait_p50_s", "wait_p95_s", "makespan_s")))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

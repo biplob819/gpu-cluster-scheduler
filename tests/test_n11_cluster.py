@@ -33,6 +33,19 @@ class FakeKube:
                             if self.allocatable and n.name in self.patched else {})}} for n in self.nodes]}
 
 
+class FakeClock:
+    """Stands in for the time module in gcs.cluster: sleep advances monotonic instead of waiting."""
+
+    def __init__(self):
+        self.t = 0.0
+
+    def monotonic(self):
+        return self.t
+
+    def sleep(self, s):
+        self.t += s
+
+
 def make_targets():
     """Makefile rules as {target: (prerequisites, [recipe lines])}."""
     rules, cur = {}, None
@@ -70,6 +83,7 @@ def test_nodes_advertise_the_simulated_gpu_mix(monkeypatch):
     fake = FakeKube(cluster.SIM_NODES)
     monkeypatch.setattr(cluster.subprocess, "run", fake.run)
     monkeypatch.setattr(cluster, "get_nodes", fake.get_nodes)
+    monkeypatch.setattr(cluster, "time", FakeClock())  # a broken patch fails at once, not after the 90 s wait
     assert cluster.main(["patch-gpus", "--cluster", "gcs"]) == 0
     patches = [(c, kw) for c, kw in fake.calls if "patch" in c]
     assert [c for c, _ in patches] == [
@@ -78,7 +92,7 @@ def test_nodes_advertise_the_simulated_gpu_mix(monkeypatch):
         for n in cluster.SIM_NODES]
     assert all(kw.get("check") is True for _, kw in patches), "a failed patch must stop make cluster"
     rules = make_targets()
-    assert rules["cluster"][0] == ["docker-info", "kind-up", "gpus", "monitoring"]
+    assert rules["cluster"][0] == ["docker-info", "kind-up", "gpus", "images", "monitoring"]
     assert rules["gpus"][1] == ["$(PY) -m gcs.cluster patch-gpus --cluster $(CLUSTER)"]
     # the exporter reads back the same nodes from what the cluster advertises
     as_api = {"items": [{"metadata": {"name": w.name, "labels": cluster.node_labels(w)},

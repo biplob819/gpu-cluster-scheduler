@@ -21,3 +21,13 @@
 - 2026-12-05: Prometheus and Grafana as plain manifests with a provisioned "Simulated GPUs" dashboard (D-5).
 - 2026-12-05: unit tests in `tests/`; live-cluster tests in `tests_integration/` via `make test-integration`, outside the default suite (D-3); no CI kind job yet (D-4).
 - 2026-12-06: verifier fixes: sticky per-pod GPU indices in the exporter; unit tests for the real patch call, the `make cluster` recipe, exact RBAC, service account and config mount paths; one cluster name from `CLUSTER=` to kind, kubectl, patch-gpus and the integration tests; sidecar init containers counted; D-2 KWOK reasoning corrected.
+
+## [N2.1] Replayer, collector, baseline
+
+- 2026-12-06: `gcs.traces`: trace schema `gcs-trace-1` (types checked with ibench's `check_raw_row`) and a seeded SYNTHETIC generator; `traces/synthetic-v1-seed42` committed. Every synthetic row says `synthetic: true` and `simulated: true` (D-6).
+- 2026-12-06: `gcs.replay` + `gcs.kube`: each trace job becomes a `batch/v1` Job (gang = parallelism) of `sleep` pods requesting simulated GPUs, submitted at `submit_s / speedup` through a context-pinned `kubectl proxy`; prereg, clean-tree and idle-cluster checks before a run (D-8).
+- 2026-12-06: `gcs.collect`: pod watch events -> per-pod events (created, pending + reason, scheduled, started, finished, preempted); `results/raw/<run_id>/` in the ibench conventions, manifest, cross-repeat summaries with the prereg 5% verdict; `make report` re-derives every number from the events (D-7).
+- 2026-12-06: `gcs.metrics`: queue wait p50/p95, JCT, allocation share over time, utilisation, idle GPU-hours, fragmentation, makespan, partial-gang waste, with formulas in the spec (D-9).
+- 2026-12-06: ibench pinned at v0.2.0 (PEP 508 git tag). Make targets `trace`, `images`, `replay`, `report`; `make cluster` now pre-pulls the replay image.
+- 2026-12-06: N1.1 nit: the GC-01 contract proof runs on a fake clock, so a broken patch fails at once instead of after the 90 s wait.
+- 2026-12-06: no CI kind job (D-10, supersedes D-4's plan).

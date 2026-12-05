@@ -1,0 +1,12 @@
+{
+  "generator": "gcs.traces.synthetic v1",
+  "jobs_sha256": "f4792249892c565b638b590cc97be29c68961c13bdb97061a0b10e9ed7f3e416",
+  "n_jobs": 40,
+  "note": "SYNTHETIC trace: jobs are generated from a seed, not recorded; replayed on SIMULATED GPUs.",
+  "params": "{\"horizon_s\": 7200, \"kinds\": {\"exp\": {\"duration_s\": [300, 1200], \"priority\": 10, \"queue\": \"experiments\", \"shapes\": [[1, 1, 0.7], [2, 1, 0.3]], \"teams\": [\"research-a\", \"research-b\", \"product\"], \"weight\": 0.4}, \"infer\": {\"duration_s\": [900, 2700], \"priority\": 1000, \"queue\": \"inference\", \"service_ms\": [150, 600], \"shapes\": [[1, 1, 0.7], [2, 1, 0.3]], \"teams\": [\"product\"], \"weight\": 0.25}, \"train\": {\"duration_s\": [600, 1800], \"priority\": 100, \"queue\": \"training\", \"shapes\": [[1, 2, 0.4], [2, 2, 0.3], [4, 2, 0.15], [8, 1, 0.15]], \"teams\": [\"research-a\", \"research-b\"], \"weight\": 0.35}}, \"n_jobs\": 40, \"version\": 1}",
+  "schema_version": "gcs-trace-1",
+  "seed": 42,
+  "simulated": true,
+  "synthetic": true,
+  "trace_id": "synthetic-v1-seed42"
+}
