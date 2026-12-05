@@ -32,3 +32,11 @@
 - 2026-12-06: N1.1 nit: the GC-01 contract proof runs on a fake clock, so a broken patch fails at once instead of after the 90 s wait.
 - 2026-12-06: no CI kind job (D-10, supersedes D-4's plan).
 - 2026-12-06: verifier fixes: the cause of the spread (kube-scheduler's random tie-break between equally scored nodes) and the fragile pass (a verifier re-run makes 2 of 4 triples fail) are stated in RUN-STATE, README and the summary; tests for the prereg fail path, a missing or NaN metric, watch timestamps and the CLI guards; the verdict reads "pass (2 of 3 prereg metrics; inference p95 not evaluable, D-9)"; D-8 overhead corrected to ~49 trace s (4%); D-7 says the results are not readable by ibench's loader; `fairness_jain_team` added (D-11) and the runs rebuilt with `report --rederive`.
+
+## [N4.1] SLURM comparison
+
+- 2026-12-06: `slurm/`: SLURM 24.11.5 in containers on the colima-gcs daemon (Debian trixie packages, base image pinned by digest, packages by version): munge, slurmctld and slurmd nodes c1, c2, c3 with 4, 4 and 8 SIMULATED GPUs (gres.conf over placeholder devices); configs generated from `GPU_MIX` by `python -m gcs.slurm conf`; `make slurm-up`, `make slurm-down` (D-12).
+- 2026-12-06: `traces/trainexp-synthetic-v1-seed42`: the 29 train + exp jobs of `synthetic-v1-seed42`, unchanged (`python -m gcs.traces subset`, `make trace-subset`).
+- 2026-12-06: `gcs.slurm` + `gcs.slurm_agent`: trace job -> sbatch (tasks as the gang, GPUs per task, partition per queue carrying its priority, whole-minute time limit); a stdlib agent in the controller submits at `submit_s / speedup` and polls `squeue`; observations become N2.1 events per virtual pod; SLURM's jobcomp log is kept as a cross-check (D-13).
+- 2026-12-06: `gcs.collect`: scheduler-aware field lists (`scheduler: slurm` on every SLURM row), set summaries name the scheduler and say when a trace has no inference jobs; `gcs.compare` writes `results/comparisons/` from `make report` (D-14).
+- 2026-12-06: runs: SLURM backfill and the default kube-scheduler on the subset, 3 repeats each at speedup 30; the comparison is descriptive (no SLURM threshold in the prereg). Live tests in `tests_integration_slurm/` (`make test-integration-slurm`).
