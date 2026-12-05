@@ -1,4 +1,5 @@
 {
+  "fairness_jain_team": 0.985502,
   "frag_blocked_s": 4678.265,
   "fragmentation_mean": 0.32736,
   "gpu_h_by_team": "{\"product\": 9.707957, \"research-a\": 14.459078, \"research-b\": 15.527234}",

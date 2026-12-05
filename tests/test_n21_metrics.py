@@ -81,11 +81,19 @@ def test_metrics_on_a_hand_made_event_log():
     assert s["frag_blocked_s"] == 0
     assert s["start_overhead_p50_s"] == 1 and s["preemptions"] == 0 and s["submit_lag_max_s"] == 0
     assert (s["n_jobs"], s["n_completed"], s["n_pods"]) == (3, 3, 5)
+    # Jain's fairness over teams of x_team = mean(duration / JCT) of the team's completed jobs
+    x = [(100 / 104 + 40 / 86) / 2, 30 / 33]
+    assert s["fairness_jain_team"] == pytest.approx(sum(x) ** 2 / (len(x) * sum(v * v for v in x)), abs=1e-6)
 
     # bind jitter alone (no member waited) is partial GPU time but not a partially started gang
     d3 = metrics.derive([ev(0, "g", "submit")] + pod_life("g", "g-0", 2, "n1", 1, 2.0, 3, 50)
                         + pod_life("g", "g-1", 2, "n1", 1, 2.5, 3, 50), [job("g", "train", 2, 2, 0, 40)], CAP)
     assert d3.jobs[0]["partial_gang_gpu_s"] == 1 and d3.summary["partial_gang_jobs"] == 0
+
+    # wait and JCT run from the observed submit, not the trace's arrival; the lag is reported on its own
+    d4 = metrics.derive([ev(3, "g", "submit")] + pod_life("g", "g-0", 1, "n1", 4, 5, 6, 20),
+                        [job("g", "exp", 1, 1, 0, 10)], CAP)
+    assert d4.jobs[0]["wait_s"] == 2 and d4.jobs[0]["jct_s"] == 17 and d4.summary["submit_lag_max_s"] == 3
 
     d2 = metrics.derive(EVENTS2, JOBS2, CAP)
     assert d2.summary["frag_blocked_s"] == 47
@@ -157,3 +165,11 @@ def test_repeatability_uses_max_minus_min_over_median():
     assert out["wait_p95_s"]["spread"] == pytest.approx(20 / 104) and out["wait_p95_s"]["within_5pct"] is False
     none = metrics.repeatability([{"k": None}, {"k": 1.0}, {"k": 1.0}], ["k"])
     assert none["k"]["within_5pct"] is None and "missing" in none["k"]["note"]
+    nan = metrics.repeatability([{"k": float("nan")}, {"k": 1.0}, {"k": 1.0}], ["k"])
+    assert nan["k"]["within_5pct"] is None and nan["k"]["median"] is None and "missing" in nan["k"]["note"]
+
+
+def test_jain_index_is_one_for_equal_shares_and_falls_with_inequality():
+    assert metrics.jain([0.5, 0.5, 0.5]) == pytest.approx(1.0)
+    assert metrics.jain([1.0, 0.0]) == pytest.approx(0.5)
+    assert metrics.jain([]) is None

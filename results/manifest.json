@@ -1,21 +1,22 @@
 {
   "files": {
+    "annotations.json": "e3664fe5f676e3dc87dd560edbaa16c637f1e8ffd22424c4ef4904fc923f830b",
     "raw/default-synthetic-v1-seed42-20261205T190829Z-r0/events.jsonl": "82bf64188d3977efe4e20f51140d3eb55b25ea901975450b54cd3254270ba865",
     "raw/default-synthetic-v1-seed42-20261205T190829Z-r0/jobs.jsonl": "24cde95623283b4dfbc9733e551ef717816bdc3cfb4366ffbd35f14951ebc8fd",
     "raw/default-synthetic-v1-seed42-20261205T190829Z-r0/nodes.jsonl": "28d0ed8ea6d47d0f1b311534bb9c62a85cedc7f1c426ffc78a6334b66edbd6f3",
     "raw/default-synthetic-v1-seed42-20261205T190829Z-r0/run.json": "7ab15fa80b58119c9b4d3d6f17dca1628ee70f45cd38d21aafce8b26d722d355",
-    "raw/default-synthetic-v1-seed42-20261205T190829Z-r0/summary.json": "43448497147c2d76de2c26ea29845ab76a80e2e5bd699542a5ec3ba253789fe9",
+    "raw/default-synthetic-v1-seed42-20261205T190829Z-r0/summary.json": "81b1fe3914e1b7a21f0fe27f01ee8c7458aa64225c6e3ca25eb44ec264553208",
     "raw/default-synthetic-v1-seed42-20261205T190829Z-r1/events.jsonl": "cc34656cf773c5e39acb8e973979329cc72e38b0376b7090ad4fc4223d77d9fa",
     "raw/default-synthetic-v1-seed42-20261205T190829Z-r1/jobs.jsonl": "8df3b99be8dad8ab871460c64e7e00a855077bc9c2a445d81a521271c782f89a",
     "raw/default-synthetic-v1-seed42-20261205T190829Z-r1/nodes.jsonl": "15449230b9680b009de8c8c304b30503f38e91246d3891023d2f519ba8399a74",
     "raw/default-synthetic-v1-seed42-20261205T190829Z-r1/run.json": "e1237d53d5b96292c21c26a1df9a263d6fdc7de77b33672886c626ef7c771e76",
-    "raw/default-synthetic-v1-seed42-20261205T190829Z-r1/summary.json": "9e798805ca0dacbf35e3de15947878867ae1e82e12905e0650083947f63b2b1f",
+    "raw/default-synthetic-v1-seed42-20261205T190829Z-r1/summary.json": "f19bc63d8b2a14335069fc4bf54b61ae6ff838155269c4941fc1d066993e831e",
     "raw/default-synthetic-v1-seed42-20261205T190829Z-r2/events.jsonl": "c00d92ff29ec0abb48021a9da2c408f6e73ff3b9513730dc4f4634cefc8de240",
     "raw/default-synthetic-v1-seed42-20261205T190829Z-r2/jobs.jsonl": "5fd909d0f71a223485fe78bac9dfe21a00a234b0d0d630d73f07e9a55d0ae1d0",
     "raw/default-synthetic-v1-seed42-20261205T190829Z-r2/nodes.jsonl": "7e05aa5d24f00656db35751626a2fc3dbf4b1499295b3b1c349cd5f939f0d1ee",
     "raw/default-synthetic-v1-seed42-20261205T190829Z-r2/run.json": "7ff0751247cdb2326ee9aefd659992fb49002eac6e41e568c7db2e98efcf9b3b",
-    "raw/default-synthetic-v1-seed42-20261205T190829Z-r2/summary.json": "e7c9035f1fd2550c731eb1a5be2a0916501f1d79ad57aa7f438b56634e053856",
-    "summaries/default-synthetic-v1-seed42-20261205T190829Z.json": "499a0459264d3ed7427b34860de96948fdd9d62f81650787c2a439aa164d1d1e"
+    "raw/default-synthetic-v1-seed42-20261205T190829Z-r2/summary.json": "0a1a068c0b9ba74590024a42cc706fa8951e9074ebeaf4a3f0a88df38ae7c194",
+    "summaries/default-synthetic-v1-seed42-20261205T190829Z.json": "bb2fc035c1d72588d836b983e8cf375995d62a349b0531c8f140c1e676388e21"
   },
   "ibench_version": "0.2.0",
   "runs": [

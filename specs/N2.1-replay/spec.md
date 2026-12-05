@@ -60,12 +60,15 @@ Real traces convert later without a schema change:
 Synthetic generator v1 (`gcs.traces.synthetic`, seeded `random.Random(seed)`): Poisson arrivals over
 `horizon_s`, kind by weight, shape and duration by kind (table in `SYNTHETIC_V1`). Same seed, same bytes.
 
-## Results (ibench conventions, D-7)
+## Results (ibench file conventions, D-7; not readable by ibench's load_manifest/build)
 `results/raw/<run_id>/`: run.json (flat typed fields, schema_version `gcs-results-1`), events.jsonl, jobs.jsonl,
 nodes.jsonl, summary.json. Every row of every file carries `simulated` and `synthetic`; a run from a synthetic
 trace must say `synthetic: true` (the writer refuses otherwise) and every laptop run says `simulated: true`.
 `results/manifest.json` lists runs, simulated_runs, synthetic_runs and the sha256 of every file.
-`results/summaries/<policy>-<trace_id>.json` holds the per-repeat values, median and the prereg 5% verdict.
+`results/summaries/<policy>-<trace_id>-<set_id>.json` holds the per-repeat values, median and the prereg 5% verdict,
+plus any hand-written context from `results/annotations.json`, labelled as such (it never changes a number).
+`python -m gcs.collect report --rederive` rebuilds jobs, nodes and summary from events.jsonl after a metric is
+added; run.json and events.jsonl are never rewritten.
 
 ## Metrics (trace seconds unless stated; computed by `gcs.metrics` from events.jsonl)
 For pod p: g_p = GPUs requested, n_p = node, b_p = time it was bound (first `scheduled` event), e_p = time it
@@ -94,10 +97,15 @@ s_j = submit time (replayer clock, just before the create call).
   `partial_gang_gpu_h` sums it; `partial_gang_jobs` counts gang jobs in which a member was bound before another
   member that had to wait (one with a `pending` event).
 - **Start overhead** = start - bind per pod (container start; compression multiplies it by the speedup), p50.
+- **Fairness** `fairness_jain_team` = Jain's index (sum x)^2 / (n sum x^2) over teams with a completed job, where
+  x_team = mean over the team's completed jobs of duration_s / C_j (1 = never waited); null if no team qualifies
+  (D-11).
 - **Preemptions** = pods with a `preempted` event (0 expected under the default policy, which runs no priorities).
 - **Repeatability** (prereg): for each metric over the 3 repeats, (max - min) / median <= 0.05.
   Checked for utilisation, wait_p95_s and wait_p95_s_train. Inference p95 latency has no model until N3.1 (D-9),
-  so it is reported as not evaluable.
+  so it is reported as not evaluable. A metric missing or NaN in any repeat fails the set. The verdict is a
+  sentence naming how many of the prereg's 3 metrics were checked and which were not, e.g. "pass (2 of 3 prereg
+  metrics; inference p95 not evaluable, D-9)"; `verdict_status` carries the bare pass | fail | incomplete (D-11).
 
 ## Design
 - Jobs, not bare pods: Kueue and Volcano (N3.1) act on Jobs. A gang is one Job with `gang_size` pods, so the

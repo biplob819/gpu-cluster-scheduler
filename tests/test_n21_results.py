@@ -53,8 +53,27 @@ def test_cross_repeat_summary_states_the_prereg_verdict():
         assert set(s["repeatability"]) == {"utilisation", "wait_p95_s", "wait_p95_s_train"}
         assert s["prereg_rule"] == REPEAT_RULE
         verdicts = [v["within_5pct"] for v in s["repeatability"].values()]
-        assert s["verdict"] == ("incomplete" if len(s["runs"]) < 3 else "pass" if all(verdicts) else "fail")
+        status = "incomplete" if len(s["runs"]) < 3 else "pass" if all(verdicts) else "fail"
+        assert s["verdict_status"] == status
+        assert s["verdict"] == f"{status} (2 of 3 prereg metrics; inference p95 not evaluable, D-9)"
         assert "inference_p95_ms" in s["not_evaluable"]
+
+
+def test_baseline_states_why_repeats_differ_and_that_the_pass_is_fragile():
+    """The planned 3 repeats are the prereg verdict; the verifier's extra repeat is quoted, not committed."""
+    [s] = [json.loads(p.read_text()) for p in (RES / "summaries").glob(f"default-{TRACE_ID}-*.json")]
+    a = s["annotations"]
+    assert "random" in a["spread_cause"] and "equally" in a["spread_cause"]
+    v = a["verification_repeat"]
+    assert v["part_of_prereg_set"] is False and v["wait_p95_s"] == 4077
+    assert "2 of 4" in v["effect"]
+    assert len(s["runs"]) == 3 and len(baseline_runs()) == 3, "the verifier's run is not a committed result"
+    readme = (ROOT / "README.md").read_text()
+    assert "pass (2 of 3 prereg metrics; inference p95 not evaluable, D-9)" in readme
+    assert "verifier re-run, not part of the prereg set" in readme and "2 of 4" in readme
+    run_state = (ROOT / "specs" / "N2.1-replay" / "RUN-STATE.md").read_text()
+    for text in (readme, run_state):
+        assert "at random among equally" in text, "the cause of the spread is the scheduler's random tie-break"
 
 
 def test_runs_name_a_prereg_commit_that_holds_the_thresholds():

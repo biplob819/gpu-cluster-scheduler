@@ -60,6 +60,17 @@ def percentile(values: Iterable[float], q: float) -> float | None:
     return xs[lo] + (h - lo) * (xs[hi] - xs[lo])
 
 
+def jain(values: list[float]) -> float | None:
+    """Jain's fairness index (sum x)^2 / (n * sum x^2): 1 when all equal, 1/n when one takes everything."""
+    xs = list(values)
+    sq = sum(x * x for x in xs)
+    return (sum(xs) ** 2) / (len(xs) * sq) if xs and sq > 0 else None
+
+
+def _missing(v: object) -> bool:
+    return v is None or (isinstance(v, float) and math.isnan(v))
+
+
 def _r(x: float | None, nd: int = 3) -> float | None:
     return None if x is None else round(x, nd)
 
@@ -166,7 +177,11 @@ def derive(events: list[dict], jobs: list[TraceJob], capacities: dict[str, int])
             for kind in KINDS:
                 summary[f"{metric}_{name}_s_{kind}"] = _r(
                     percentile([r[f"{metric}_s"] for r in done if r["kind"] == kind], q))
+    team_x: dict[str, list[float]] = {}
+    for r in done:
+        team_x.setdefault(r["team"], []).append(r["duration_s"] / r["jct_s"] if r["jct_s"] else 1.0)
     summary.update({
+        "fairness_jain_team": _r(jain([sum(v) / len(v) for _, v in sorted(team_x.items())]), 6),
         "fragmentation_mean": _r(frag_integral / makespan, 6) if makespan > 0 else 0.0,
         "frag_blocked_s": _r(blocked),
         "partial_gang_gpu_h": _r(sum(r["partial_gang_gpu_s"] for r in job_rows) / 3600, 6),
@@ -221,7 +236,8 @@ def repeatability(summaries: list[dict], keys: list[str], limit: float = REPEAT_
     out = {}
     for k in keys:
         vals = [s.get(k) for s in summaries]
-        if any(v is None for v in vals) or not vals:
+        if not vals or any(_missing(v) for v in vals):
+            vals = [None if _missing(v) else v for v in vals]
             out[k] = {"values": vals, "median": None, "spread": None, "within_5pct": None,
                       "note": "a repeat is missing this metric"}
             continue

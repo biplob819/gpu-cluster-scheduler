@@ -157,3 +157,80 @@ def test_report_refuses_a_run_whose_trace_changed(tmp_path):
     traces.write_trace(trace, tmp_path / "traces" / trace.meta["trace_id"])
     with pytest.raises(collect.CollectError, match="trace_sha256"):
         collect.report(tmp_path, tmp_path / "traces")
+
+
+def fake_set(values, key="wait_p95_s"):
+    """Three runs of one set whose summaries are equal except `key`, which takes `values`."""
+    base = {k: 1.0 for k in collect.HEADLINE}
+    runs = []
+    for i, v in enumerate(values):
+        run = {"run_id": f"r{i}", "set_id": "s", "repeat": i, "policy": "default", "trace_id": "t", "speedup": 30,
+               "prereg_sha": "p", "simulated": True, "synthetic": True}
+        runs.append({"run": run, "summary": {**base, key: v}})
+    return runs
+
+
+BASELINE_VERDICT = "({n} of 3 prereg metrics; inference p95 not evaluable, D-9)"
+
+
+def test_set_summary_fails_when_a_metric_spreads_more_than_five_percent():
+    ok = collect.set_summary(fake_set([100.0, 104.0, 102.0]))
+    assert ok["verdict_status"] == "pass" and ok["verdict"] == "pass " + BASELINE_VERDICT.format(n=2)
+    bad = collect.set_summary(fake_set([100.0, 106.0, 102.0]))      # (106 - 100) / 102 = 5.9%
+    assert bad["repeatability"]["wait_p95_s"]["within_5pct"] is False
+    assert bad["verdict_status"] == "fail" and bad["verdict"] == "fail " + BASELINE_VERDICT.format(n=2)
+    train = collect.set_summary(fake_set([1.0, 1.0, 1.06], key="wait_p95_s_train"))
+    assert train["verdict_status"] == "fail"
+    two = collect.set_summary(fake_set([100.0, 101.0]))
+    assert two["verdict_status"] == "incomplete" and two["verdict"].startswith("incomplete (")
+
+
+@pytest.mark.parametrize("gap", [None, float("nan")])
+def test_set_summary_fails_when_a_repeat_lacks_a_prereg_metric(gap):
+    s = collect.set_summary(fake_set([1.0, gap, 1.0], key="utilisation"))
+    assert s["verdict_status"] == "fail"
+    assert "utilisation missing in a repeat" in s["verdict"]
+    assert s["medians"]["utilisation"] is None
+    json.dumps(s, allow_nan=False)  # NaN never reaches the committed JSON
+
+
+def test_the_verdict_names_every_metric_it_could_not_evaluate():
+    s = collect.set_summary(fake_set([1.0, 1.0, 1.0]))
+    assert set(s["not_evaluable"]) == {"inference_p95_ms"}
+    for name in s["not_evaluable"]:
+        assert collect.PREREG_LABELS[name] + " not evaluable" in s["verdict"]
+    assert s["verdict"] != s["verdict_status"], "a bare pass/fail overstates a partial check"
+
+
+def test_hand_written_annotations_are_embedded_and_labelled(tmp_path):
+    runs = fake_set([1.0, 1.0, 1.0])
+    (tmp_path / "raw").mkdir()
+    (tmp_path / "annotations.json").write_text(json.dumps({"default-t-s": {"spread_cause": "random ties"}}))
+    collect.summarise(tmp_path, runs)
+    s = json.loads((tmp_path / "summaries" / "default-t-s.json").read_text())
+    assert s["annotations"]["spread_cause"] == "random ties"
+    assert "hand-written" in s["annotations"]["_about"]
+    m = json.loads((tmp_path / "manifest.json").read_text())
+    assert "annotations.json" in m["files"]
+
+
+def test_rederive_rewrites_only_the_derived_files_from_the_events(tmp_path):
+    d, trace = run_once(tmp_path)
+    tdir = traces.write_trace(trace, tmp_path / "traces" / trace.meta["trace_id"])
+    run = json.loads((d / "run.json").read_text())
+    run["trace_sha256"] = traces.sha256_file(tdir / "jobs.jsonl")
+    (d / "run.json").write_text(json.dumps(run, indent=2, sort_keys=True) + "\n")
+    good = (d / "summary.json").read_text()
+    events = (d / "events.jsonl").read_text()
+    s = json.loads(good)
+    del s["fairness_jain_team"]
+    (d / "summary.json").write_text(json.dumps(s))
+    with pytest.raises(collect.CollectError, match="fairness_jain_team"):
+        collect.report(tmp_path, tmp_path / "traces")
+    collect.report(tmp_path, tmp_path / "traces", rederive=True)
+    assert (d / "summary.json").read_text() == good and (d / "events.jsonl").read_text() == events
+    lines = events.splitlines()
+    lines[0] = lines[0].replace('"simulated": true', '"simulated": false')
+    (d / "events.jsonl").write_text("\n".join(lines) + "\n")
+    with pytest.raises(collect.CollectError, match="events.jsonl"):
+        collect.report(tmp_path, tmp_path / "traces", rederive=True)

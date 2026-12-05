@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import statistics
 import sys
 from pathlib import Path
@@ -31,7 +32,12 @@ REPEAT_KEYS = ["utilisation", "wait_p95_s", "wait_p95_s_train"]
 REPEAT_RULE = ("Across 3 repeats of the same policy on the same trace, utilisation, p95 wait and inference p95 "
                "agree within 5% ((max - min) / median).")
 HEADLINE = ["utilisation", "wait_p50_s", "wait_p95_s", "wait_p95_s_train", "jct_p50_s", "jct_p95_s", "makespan_s",
-            "fragmentation_mean", "frag_blocked_s", "partial_gang_gpu_h", "idle_gpu_h"]
+            "fragmentation_mean", "frag_blocked_s", "partial_gang_gpu_h", "idle_gpu_h", "fairness_jain_team"]
+# The prereg's 3-repeat rule names three metrics; repeat keys map onto them.
+PREREG_LABELS = {"utilisation": "utilisation", "wait_p95_s": "p95 wait", "wait_p95_s_train": "p95 wait",
+                 "inference_p95_ms": "inference p95"}
+ANNOTATION_ABOUT = ("hand-written context from results/annotations.json, not derived from the runs; it never "
+                    "changes a number or the verdict")
 FLAGS = {"simulated": "bool", "synthetic": "bool"}
 
 RUN_FIELDS: dict[str, str] = {
@@ -61,7 +67,7 @@ SUMMARY_FIELDS: dict[str, str] = {
     "n_completed": "int", "n_pods": "int", "utilisation": "num", "idle_gpu_h": "num", "makespan_s": "num",
     **{f"{m}_{q}_s{k}": "num?" for m in ("wait", "jct") for q in ("p50", "p95")
        for k in ("", *(f"_{kind}" for kind in traces.KINDS))},
-    "fragmentation_mean": "num", "frag_blocked_s": "num", "partial_gang_gpu_h": "num", "partial_gang_jobs": "int",
+    "fairness_jain_team": "num?", "fragmentation_mean": "num", "frag_blocked_s": "num", "partial_gang_gpu_h": "num", "partial_gang_jobs": "int",
     "start_overhead_p50_s": "num?", "submit_lag_max_s": "num", "preemptions": "int", "gpu_h_by_team": "str",
     "inference_p95_ms": "num?", "inference_p95_note": "str", **FLAGS,
 }
@@ -218,6 +224,20 @@ def write_run(results_dir: Path, run: dict, events: list[dict], trace: traces.Tr
     return d
 
 
+def read_primary(d: Path) -> dict:
+    """run.json and events.jsonl only, type-checked: the record the derived files are rebuilt from."""
+    d = Path(d)
+    try:
+        out = {"run": json.loads((d / "run.json").read_text()),
+               "events": [json.loads(ln) for ln in (d / "events.jsonl").read_text().splitlines() if ln.strip()]}
+    except (OSError, json.JSONDecodeError) as exc:
+        raise CollectError(f"{d}: unreadable raw run: {exc}") from exc
+    _check(out["run"], RUN_FIELDS, f"{d.name}/run.json")
+    for i, r in enumerate(out["events"], 1):
+        _check(r, EVENT_FIELDS, f"{d.name}/events.jsonl:{i}")
+    return out
+
+
 def read_run(d: Path) -> dict:
     d = Path(d)
     try:
@@ -256,8 +276,10 @@ def _first_difference(name: str, stored, derived) -> str:
     return f"{name} differs from what the events give"
 
 
-def verify_run(d: Path, traces_dir: Path) -> dict:
-    r = read_run(d)
+def verify_run(d: Path, traces_dir: Path, rederive: bool = False) -> dict:
+    """Check one run against its trace and its events. With rederive, rewrite jobs, nodes and summary from the
+    events (run.json and events.jsonl, the primary record, are never rewritten and must still check out)."""
+    r = read_primary(d) if rederive else read_run(d)
     run = r["run"]
     tdir = Path(traces_dir) / run["trace_id"]
     trace = traces.read_trace(tdir)
@@ -269,6 +291,11 @@ def verify_run(d: Path, traces_dir: Path) -> dict:
     want = derived_rows(run, r["events"], trace, parse_gpu_mix(run["gpu_mix"]))
     if want["events"] != r["events"]:
         raise CollectError(_first_difference(f"{d.name}/events.jsonl", r["events"], want["events"]))
+    if rederive:
+        for name in ("jobs", "nodes"):
+            (Path(d) / f"{name}.jsonl").write_text(_jsonl(want[name]))
+        (Path(d) / "summary.json").write_text(_dump(want["summary"]))
+        r = read_run(d)
     for name in ("jobs", "nodes"):
         if want[name] != r[name]:
             raise CollectError(_first_difference(f"{d.name}/{name}.jsonl", r[name], want[name]))
@@ -277,39 +304,65 @@ def verify_run(d: Path, traces_dir: Path) -> dict:
     return r
 
 
-def set_summary(runs: list[dict]) -> dict:
+def prereg_verdict(rep: dict, not_evaluable: dict, n_runs: int) -> tuple[str, str]:
+    """(status, verdict text). The text always says how many of the prereg's metrics were checked and names the
+    ones that were not, so a partial check never reads as a bare pass."""
+    missing = sorted(k for k, v in rep.items() if v["median"] is None and v["note"] and "missing" in v["note"])
+    if n_runs < 3:
+        status = "incomplete"
+    elif missing or not all(v["within_5pct"] is True for v in rep.values()):
+        status = "fail"
+    else:
+        status = "pass"
+    labels = list(dict.fromkeys(PREREG_LABELS.values()))
+    skipped = list(dict.fromkeys(PREREG_LABELS[k] for k in not_evaluable))
+    parts = [f"{len(labels) - len(skipped)} of {len(labels)} prereg metrics"]
+    parts += [f"{name} not evaluable, D-9" for name in skipped]
+    parts += [f"{k} missing in a repeat" for k in missing]
+    return status, f"{status} ({'; '.join(parts)})"
+
+
+def _clean(v: object) -> object:
+    return None if isinstance(v, float) and math.isnan(v) else v
+
+
+def set_summary(runs: list[dict], annotations: dict | None = None) -> dict:
     """Cross-repeat summary of one set (one `replay run --repeats N` invocation) with the prereg 5% verdict."""
     runs = sorted(runs, key=lambda r: r["run"]["repeat"])
     first = runs[0]["run"]
-    per = [r["summary"] for r in runs]
+    per = [{k: _clean(v) for k, v in r["summary"].items()} for r in runs]
     rep = metrics.repeatability(per, REPEAT_KEYS)
-    verdict = ("incomplete" if len(runs) < 3
-               else "pass" if all(v["within_5pct"] for v in rep.values()) else "fail")
-    return {
+    not_evaluable = {"inference_p95_ms": metrics.INFERENCE_NOTE}
+    status, verdict = prereg_verdict(rep, not_evaluable, len(runs))
+    out = {
         "policy": first["policy"], "trace_id": first["trace_id"], "set_id": first["set_id"],
         "runs": [r["run"]["run_id"] for r in runs], "speedup": first["speedup"], "prereg_sha": first["prereg_sha"],
-        "prereg_rule": REPEAT_RULE, "repeatability": rep, "verdict": verdict,
-        "medians": {k: (statistics.median(v) if None not in (v := [s[k] for s in per]) else None) for k in HEADLINE},
-        "per_repeat": {k: [s[k] for s in per] for k in HEADLINE},
-        "not_evaluable": {"inference_p95_ms": metrics.INFERENCE_NOTE},
+        "prereg_rule": REPEAT_RULE, "repeatability": rep, "verdict": verdict, "verdict_status": status,
+        "medians": {k: (statistics.median(v) if None not in (v := [s.get(k) for s in per]) else None)
+                    for k in HEADLINE},
+        "per_repeat": {k: [s.get(k) for s in per] for k in HEADLINE},
+        "not_evaluable": not_evaluable,
         "note": "SIMULATED GPUs on a laptop kind cluster" + ("; SYNTHETIC trace" if first["synthetic"] else ""),
         "simulated": all(r["run"]["simulated"] for r in runs),
         "synthetic": any(r["run"]["synthetic"] for r in runs),
     }
+    if annotations:
+        out["annotations"] = {"_about": ANNOTATION_ABOUT, **annotations}
+    return out
 
 
 def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def report(results_dir: Path, traces_dir: Path, write: bool = True) -> dict:
+def report(results_dir: Path, traces_dir: Path, write: bool = True, rederive: bool = False) -> dict:
     """Re-derive every run from its events, (re)write the set summaries and the manifest; with write=False,
     compare against what is on disk instead and write nothing."""
     raw = Path(results_dir) / "raw"
     dirs = sorted(p for p in raw.iterdir() if p.is_dir()) if raw.is_dir() else []
     if not dirs:
         raise CollectError(f"no raw runs under {raw}")
-    return summarise(results_dir, [verify_run(d, traces_dir) for d in dirs], write=write)
+    return summarise(results_dir, [verify_run(d, traces_dir, rederive=rederive and write) for d in dirs], write=write)
 
 
 def summarise(results_dir: Path, runs: list[dict], write: bool = True) -> dict:
@@ -319,16 +372,18 @@ def summarise(results_dir: Path, runs: list[dict], write: bool = True) -> dict:
     for r in runs:
         sets.setdefault((r["run"]["policy"], r["run"]["trace_id"], r["run"]["set_id"]), []).append(r)
     sdir = results_dir / "summaries"
+    ann_path = results_dir / "annotations.json"
+    annotations = json.loads(ann_path.read_text()) if ann_path.is_file() else {}
     for (policy, trace_id, set_id), members in sorted(sets.items()):
         path = sdir / f"{policy}-{trace_id}-{set_id}.json"
-        text = _dump(set_summary(members))
+        text = _dump(set_summary(members, annotations.get(path.stem)))
         if write:
             sdir.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
         elif not path.is_file() or path.read_text() != text:
             raise CollectError(f"{path} does not match its runs (run `make report`)")
     raw = results_dir / "raw"
-    files = sorted(p for p in list(raw.rglob("*")) + list(sdir.glob("*.json")) if p.is_file())
+    files = sorted(p for p in list(raw.rglob("*")) + list(sdir.glob("*.json")) + [ann_path] if p.is_file())
     manifest = {
         "schema_version": RESULTS_SCHEMA, "ibench_version": ibench.__version__,
         "runs": sorted(r["run"]["run_id"] for r in runs),
@@ -348,8 +403,10 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--results", default="results")
     r.add_argument("--traces", default="traces")
     r.add_argument("--check", action="store_true", help="verify only; write nothing")
+    r.add_argument("--rederive", action="store_true",
+                   help="rewrite jobs/nodes/summary from events.jsonl (after a metric is added)")
     args = ap.parse_args(argv)
-    m = report(Path(args.results), Path(args.traces), write=not args.check)
+    m = report(Path(args.results), Path(args.traces), write=not args.check, rederive=args.rederive)
     print(f"{len(m['runs'])} runs re-derived from their events (SIMULATED GPUs; "
           f"{len(m['synthetic_runs'])} from SYNTHETIC traces); {'checked' if args.check else 'wrote'} "
           f"{args.results}/manifest.json")

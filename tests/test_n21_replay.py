@@ -1,6 +1,7 @@
 """N2.1: the replayer turns trace jobs into Kubernetes Jobs and submits them at compressed arrival times."""
 import json
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 from n21_fake_cluster import FakeCluster
@@ -195,3 +196,42 @@ def test_cli_parses_the_make_replay_arguments(monkeypatch):
                         "--repeats", "3", "--cluster", "foo"]) == 0
     assert seen["trace"] == "traces/synthetic-v1-seed42" and seen["speedup"] == 30.0 and seen["repeats"] == 3
     assert seen["cluster"] == "foo" and seen["results"] == "results"
+
+
+class StubKube:
+    """Stands in for gcs.kube.KubeCluster in cli_run: advertises `caps`."""
+    caps: ClassVar[dict[str, int]] = dict(CAP)
+
+    def __init__(self, cluster):
+        self.cluster = cluster
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def node_capacities(self):
+        return dict(StubKube.caps)
+
+
+def test_cli_run_refuses_a_dirty_tree_and_a_cluster_with_the_wrong_gpus(monkeypatch, capsys):
+    from gcs import kube
+    calls = []
+    dirty = {"value": True}
+    monkeypatch.setattr(kube, "KubeCluster", StubKube)
+    monkeypatch.setattr(replay, "run_set", lambda *a, **k: calls.append(k))
+    monkeypatch.setattr(replay, "provenance", lambda api, root: {**PROV, "git_dirty": dirty["value"]})
+    argv = ["run", "--trace", str(ROOT / "traces" / "synthetic-v1-seed42"), "--cluster", "gcs"]
+    assert replay.main(argv) == 2 and calls == []
+    assert "uncommitted" in capsys.readouterr().err
+    assert replay.main(argv + ["--allow-dirty"]) == 0 and len(calls) == 1
+    dirty["value"] = False
+    StubKube.caps = {**CAP, "gcs-worker3": 4}
+    try:
+        assert replay.main(argv) == 2 and len(calls) == 1
+        assert "expected" in capsys.readouterr().err
+    finally:
+        StubKube.caps = dict(CAP)
+    assert replay.main(argv) == 0 and len(calls) == 2
+    assert calls[-1]["capacities"] == CAP and calls[-1]["provenance"]["git_dirty"] is False

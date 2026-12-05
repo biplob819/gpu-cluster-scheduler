@@ -1,5 +1,18 @@
 {
+  "annotations": {
+    "_about": "hand-written context from results/annotations.json, not derived from the runs; it never changes a number or the verdict",
+    "spread_cause": "kube-scheduler picks at random among equally scored nodes: the pods' CPU and memory requests are tiny and the simulated GPUs are not part of default scoring, so nodes often tie. Placements therefore differ between repeats (21 of 40 jobs ran on different nodes across r0-r2), and a different placement shifts whole queues: in r1 the training chain j024 -> j031 -> j026 waited about 204 s longer. Host load is not the cause.",
+    "verification_repeat": {
+      "effect": "with it, 2 of 4 possible 3-repeat triples fail the 5% rule (p95 wait spreads 5.38% and 5.35%), so the pass of the planned set is fragile",
+      "part_of_prereg_set": false,
+      "source": "verifier re-run, not part of the prereg set; not committed as a result",
+      "utilisation": 0.6533,
+      "wait_p95_s": 4077,
+      "wait_p95_s_train": 5496
+    }
+  },
   "medians": {
+    "fairness_jain_team": 0.985166,
     "frag_blocked_s": 4680.816,
     "fragmentation_mean": 0.32736,
     "idle_gpu_h": 21.021291,
@@ -17,6 +30,11 @@
   },
   "note": "SIMULATED GPUs on a laptop kind cluster; SYNTHETIC trace",
   "per_repeat": {
+    "fairness_jain_team": [
+      0.985166,
+      0.984925,
+      0.985502
+    ],
     "frag_blocked_s": [
       4680.816,
       5359.074,
@@ -121,5 +139,6 @@
   "speedup": 30.0,
   "synthetic": true,
   "trace_id": "synthetic-v1-seed42",
-  "verdict": "pass"
+  "verdict": "pass (2 of 3 prereg metrics; inference p95 not evaluable, D-9)",
+  "verdict_status": "pass"
 }

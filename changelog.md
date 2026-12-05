@@ -31,3 +31,4 @@
 - 2026-12-06: ibench pinned at v0.2.0 (PEP 508 git tag). Make targets `trace`, `images`, `replay`, `report`; `make cluster` now pre-pulls the replay image.
 - 2026-12-06: N1.1 nit: the GC-01 contract proof runs on a fake clock, so a broken patch fails at once instead of after the 90 s wait.
 - 2026-12-06: no CI kind job (D-10, supersedes D-4's plan).
+- 2026-12-06: verifier fixes: the cause of the spread (kube-scheduler's random tie-break between equally scored nodes) and the fragile pass (a verifier re-run makes 2 of 4 triples fail) are stated in RUN-STATE, README and the summary; tests for the prereg fail path, a missing or NaN metric, watch timestamps and the CLI guards; the verdict reads "pass (2 of 3 prereg metrics; inference p95 not evaluable, D-9)"; D-8 overhead corrected to ~49 trace s (4%); D-7 says the results are not readable by ibench's loader; `fairness_jain_team` added (D-11) and the runs rebuilt with `report --rederive`.
