@@ -1,6 +1,5 @@
 """W0.1 checks: harness self-tests pass, the pre-push hook can really run the gates, CI runs ruff and pytest."""
 import os
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -18,16 +17,30 @@ def test_harness_self_tests_pass(script):
     assert "self-test PASSED" in proc.stdout
 
 
-def test_pre_push_hook_runs_the_gates():
+def test_pre_push_hook_runs_the_gates(tmp_path):
+    """Run the real hook with a stand-in python3 that records how it was called."""
     hook = ROOT / ".git" / "hooks" / "pre-push"
     if os.environ.get("CI") == "true" and not hook.exists():
         pytest.skip("a CI checkout never has local hooks; the same gates run as CI steps")
     assert hook.is_file(), "pre-push hook is not installed"
     assert os.access(hook, os.X_OK), "pre-push hook is not executable, so git would never run it"
-    live = [ln.strip() for ln in hook.read_text().splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    hooks_path = subprocess.run(["git", "config", "--get", "core.hooksPath"], cwd=ROOT, check=False,
+                                capture_output=True, text=True).stdout.strip()
+    assert not hooks_path, f"core.hooksPath={hooks_path!r} means git ignores .git/hooks"
+    live = [ln.strip() for ln in hook.read_text().splitlines()[1:] if ln.strip() and not ln.strip().startswith("#")]
     assert len(live) == 1, f"the hook must do nothing but run the gates, found {live}"
-    assert re.fullmatch(r'exec python3 "?\$\(git rev-parse --show-toplevel\)/harness/node_converge\.py"? --pre-push',
-                        live[0]), live
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    log = tmp_path / "called"
+    (fake / "python3").write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{log}"\nexit 7\n')
+    (fake / "python3").chmod(0o755)
+    env = {**os.environ, "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}"}
+    proc = subprocess.run([str(hook), "origin", "https://example.invalid/repo.git"], cwd=ROOT, env=env, input="",
+                          check=False, capture_output=True, text=True, timeout=60)
+    assert log.is_file(), f"the hook never ran python3: {proc.stdout}{proc.stderr}"
+    args = log.read_text().split("\n")[:2]
+    assert Path(args[0]).resolve() == (ROOT / "harness" / "node_converge.py").resolve() and args[1] == "--pre-push", args
+    assert proc.returncode == 7, "the hook must return the gates' exit code"
 
 
 def test_secret_scan_finds_nothing_in_the_repo():
@@ -57,7 +70,9 @@ def test_ci_runs_ruff_and_pytest_on_every_push():
                    for ln in lines), "push must not be filtered by branch or path"
     assert not any(ln.strip().startswith(("continue-on-error", "if:", "- if:", "shell:")) for ln in lines), \
         "no step or job may be allowed to fail, be switched off, or run under another shell"
-    assert not any("PYTEST_ADDOPTS" in ln for ln in lines), "PYTEST_ADDOPTS could stop pytest from running tests"
+    for banned in ("PYTEST_ADDOPTS", "GITHUB_ENV", "GITHUB_PATH", "defaults:"):
+        assert not any(banned in ln for ln in lines), f"{banned} in ci.yml could stop the steps from really running"
+    assert "addopts" not in (ROOT / "pyproject.toml").read_text(), "pytest addopts could turn the run into a no-op"
     runs = [ln.strip() for ln in lines if ln.strip().startswith("- run:")]
     assert "- run: uv run ruff check ." in runs
     assert "- run: uv run pytest -q" in runs

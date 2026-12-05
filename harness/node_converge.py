@@ -312,12 +312,12 @@ def gate_proofs_run(ctx: Ctx) -> Result:
     tests_cmd = next((c for n, _, c in load_command_gates(ctx.cfg.gates) if n == "tests"), None)
     if tests_cmd is None:
         return Result("FAIL", "gates.tsv has no 'tests' command to run the proof tests with")
-    command = f"{tests_cmd} -rs " + " ".join(shlex.quote(i) for i in sorted(set(ids)))
+    command = f"{tests_cmd} -rs -o addopts= " + " ".join(shlex.quote(i) for i in sorted(set(ids)))
     code, out = _run(command, ctx.cfg.root)
     if code != 0:
         return Result("FAIL", f"proof tests failed\n{_tail(out)}")
     passed = passed_in_summary(out)
-    if passed < len(set(ids)):
+    if passed < len(set(ids)) or re.search(r"\b\d+ (?:failed|error)", out):
         return Result("FAIL", f"{len(set(ids))} proof tests cited but the run reports {passed} passed\n{_tail(out)}")
     skipped = skipped_in_summary(out)
     if skipped:

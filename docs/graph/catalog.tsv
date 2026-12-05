@@ -1,6 +1,6 @@
 cap_id	node	status	proof	note
 HAR-01	W0.1	green	logical=tests/test_w01_harness.py›"test_harness_self_tests_pass"; contract=tests/test_w01_harness.py›"test_pre_push_hook_runs_the_gates"; safety=tests/test_w01_harness.py›"test_secret_scan_finds_nothing_in_the_repo"	Harness scripts installed and their self-tests pass
-GC-00	W0.1	green	logical=tests/test_w01_scaffold.py›"test_required_documents_exist"; contract=tests/test_w01_harness.py›"test_ci_runs_ruff_and_pytest_on_every_push"; safety=tests/test_w01_scaffold.py›"test_prereg_has_no_placeholders_now"	PRD, Tech Spec, LICENSE and docs/prereg.md committed before any measured run
+GC-00	W0.1	green	logical=tests/test_w01_scaffold.py›"test_required_documents_exist"; contract=tests/test_w01_harness.py›"test_ci_runs_ruff_and_pytest_on_every_push"; safety=tests/test_w01_scaffold.py›"test_prereg_states_the_owner_thresholds"	PRD, Tech Spec, LICENSE and docs/prereg.md committed before any measured run
 GC-01	N1.1	not-started		Cluster, simulated GPUs, monitoring: kind/k3d with simulated nvidia.com/gpu nodes; Prometheus + Grafana with simulated metrics
 GC-02	N2.1	not-started		Replayer, collector, baseline: Trace replay, job event collection, default-scheduler baseline
 GC-03	N3.1	not-started		Scheduling policies: Gang, packing vs spreading, time-slicing, quota + preemption (KAI optional)

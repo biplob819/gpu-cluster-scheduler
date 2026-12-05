@@ -26,3 +26,23 @@
 - A new closing gate, `proofs-run`, runs every cited proof test with `-rs` and fails on any runtime skip.
 - The prereg pattern is widened, and CI lines are checked for `shell:` and `PYTEST_ADDOPTS`.
 - The PRDs quote the prereg values.
+
+## L-5: Checks that look at text can be fooled by text; check behaviour and exact values
+
+**What happened:** The train-to-serve and voice-rag-reference W0.1 verifiers fooled the L-4 checks:
+- A hook with `exec true` or `[ 1 ] && exit 0` before the real line, a `#!/usr/bin/false` shebang, a wrong script path, or `core.hooksPath=/dev/null`.
+- `addopts = "--collect-only"` in pyproject, which made every gate "pass" with LICENSE deleted.
+- An empty prereg, or one with a threshold line deleted.
+- Data-card licences of `TBD`, `-` or `http`.
+- A truncated LICENSE.
+- Writes to `GITHUB_ENV` in CI.
+- A missing record of the NVIDIA service terms (voice-rag).
+**Why:** The tests matched patterns in files instead of running the thing or comparing it with the exact value it must have.
+**Control:**
+- The hook test runs the real hook with a stand-in `python3` and asserts the exact call and the exit code passed through.
+- `proofs-run` overrides `addopts` and requires a passed count of at least the number of cited tests, with no failures.
+- The owner's threshold strings must appear verbatim in prereg, and the PRD must quote them.
+- LICENSE is pinned by sha256.
+- Data-card rows need `https://`, a recognised licence and "No" weights redistributed.
+- CI bans `GITHUB_ENV`, `GITHUB_PATH`, `defaults:` and pytest `addopts`.
+- The data-card and threshold tests are cited as proofs.

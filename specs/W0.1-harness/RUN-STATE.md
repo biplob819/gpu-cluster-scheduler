@@ -10,3 +10,4 @@
 - 2026-12-05: HAR-01, GC-00 green; converge PASS (9 gates incl. proofs-run).
 
 **Now:** done. Next node: N1.1 (CPU, kind cluster with fake GPUs).
+- 2026-12-05: L-5 hardening carried over from the train-to-serve and voice-rag verifier rounds (behavioural hook test, addopts-proof proofs-run, exact owner thresholds, LICENSE pin); converge PASS.
