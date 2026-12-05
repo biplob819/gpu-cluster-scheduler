@@ -1,4 +1,4 @@
 name	when	command
 # when: converge | pre-push | both
-lint	both	ruff check .
-tests	both	python3 -m pytest -q
+lint	both	uv run ruff check .
+tests	both	uv run pytest -q
