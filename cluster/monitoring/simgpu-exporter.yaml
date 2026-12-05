@@ -1,0 +1,88 @@
+# SIMULATED DCGM-style exporter: runs src/gcs/simgpu.py (shipped as ConfigMap simgpu-code by `make monitoring`)
+# on a stock Python image. Read-only access to nodes and pods; it reports nothing measured.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: simgpu-exporter
+  namespace: monitoring
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: simgpu-exporter
+rules:
+  - apiGroups: [""]
+    resources: ["nodes", "pods"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: simgpu-exporter
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: simgpu-exporter
+subjects:
+  - kind: ServiceAccount
+    name: simgpu-exporter
+    namespace: monitoring
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: simgpu-exporter
+  namespace: monitoring
+  labels:
+    app: simgpu-exporter
+    gcs.simulated/gpu-metrics: "true"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: simgpu-exporter
+  template:
+    metadata:
+      labels:
+        app: simgpu-exporter
+        gcs.simulated/gpu-metrics: "true"
+    spec:
+      serviceAccountName: simgpu-exporter
+      containers:
+        - name: simgpu-exporter
+          image: python:3.12-slim
+          command: ["python", "/app/simgpu.py", "serve", "--port", "9400"]
+          ports:
+            - containerPort: 9400
+              name: metrics
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 9400
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - name: code
+              mountPath: /app
+              readOnly: true
+      volumes:
+        - name: code
+          configMap:
+            name: simgpu-code
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: simgpu-exporter
+  namespace: monitoring
+  labels:
+    app: simgpu-exporter
+spec:
+  selector:
+    app: simgpu-exporter
+  ports:
+    - name: metrics
+      port: 9400
+      targetPort: 9400

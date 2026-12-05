@@ -9,6 +9,25 @@ Compare GPU scheduling policies (gang, bin-packing, sharing, quotas with preempt
 - [Pre-registered thresholds](docs/prereg.md)
 - Dashboard (once live): https://biplob819.github.io/gpu-cluster-scheduler/
 
+## Run the simulated cluster (laptop, no GPU)
+
+Needs Docker, [kind](https://kind.sigs.k8s.io/) and kubectl. The GPUs are **simulated**: three kind workers
+advertise `nvidia.com/gpu` (2 nodes with 4 simulated L4s, 1 node with 8 simulated A100-80GBs) through a
+node-status patch, and a simulated DCGM-style exporter reports per-GPU utilisation and memory from the pods
+holding each GPU. Every simulated metric starts `gcs_simulated_` and carries `simulated="true"`; nothing in it is
+measured.
+
+```bash
+make cluster            # kind cluster "gcs" + simulated GPUs + Prometheus + Grafana
+make test               # unit tests (the normal suite; CI runs the same)
+make test-integration   # live checks against the cluster: scheduling, exporter, Prometheus, Grafana
+make clean-cluster      # delete the cluster
+```
+
+Grafana: `kubectl --context kind-gcs -n monitoring port-forward svc/grafana 3000` then open
+http://localhost:3000 (anonymous, read-only), dashboard "Simulated GPUs". The integration tests are not
+part of the normal suite and fail, rather than skip, when no cluster is running (docs/decisions.md D-3).
+
 Small-scale and hands-on by design: single node, one or two small GPUs, synthetic load. Anything simulated is labelled simulated.
 
 Licence: Apache-2.0.

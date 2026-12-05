@@ -1,0 +1,7 @@
+# Monitoring for the laptop cluster. The GPU metrics here are SIMULATED (gcs.simgpu); see D-2.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    gcs.simulated/gpu-metrics: "true"

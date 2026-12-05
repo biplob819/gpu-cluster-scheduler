@@ -13,3 +13,10 @@
 - 2026-12-05: L-7: `conftest` gate pins every conftest.py by sha256; CI `runs-on` pinned; stricter licence notes.
 - 2026-12-05: L-8: pytest plugin autoload off in every test command; pytest11 entry points banned.
 - 2026-12-05: L-9 (pre-run review of GPU nodes; engine features set explicitly).
+
+## [N1.1] Cluster, simulated GPUs, monitoring
+
+- 2026-12-05: `make cluster`: kind cluster `gcs` with 3 workers advertising SIMULATED `nvidia.com/gpu` (4, 4, 8) by node-status patch, labelled with a simulated GPU model (D-2); `cluster/kind.yaml` generated from `gcs.cluster.SIM_NODES`.
+- 2026-12-05: `gcs.simgpu`: simulated DCGM-style exporter (stdlib only); per-GPU utilisation and memory follow which pods hold which GPUs; every metric `gcs_simulated_*` with `simulated="true"`.
+- 2026-12-05: Prometheus and Grafana as plain manifests with a provisioned "Simulated GPUs" dashboard (D-5).
+- 2026-12-05: unit tests in `tests/`; live-cluster tests in `tests_integration/` via `make test-integration`, outside the default suite (D-3); no CI kind job yet (D-4).
