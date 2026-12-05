@@ -117,3 +117,10 @@ PASSED tests_integration/test_n21_replay_live.py::test_replay_runs_a_trace_on_th
   the same for N3.1 policies that leave node choice to kube-scheduler.
 
 **Now:** verifier round-1 findings fixed; GC-02 left `building` for the verifier.
+
+## Verification (2026-12-06)
+- Verifier round 1 (1f838d8): FAIL. Every number reproduced independently. Findings: the spread cause was misstated and the pass is fragile; the prereg fail path was untested; the watch-timestamp and CLI guards were untested; the verdict overstated (inference p95 not evaluated); the D-8 overhead figure was wrong; the ibench-readability caveat was missing; the fairness index was missing.
+- Builder fixes in 81be1cc.
+- Verifier round 2 (81be1cc): PASS. Raw events and run.json byte-identical to 1f838d8; fairness index recomputed independently (0.985); new mutations caught.
+- Note for N3.1: with 3 teams, Jain's index is insensitive (team slowdowns 0.69 to 0.94 still give 0.985); D-11's quota-based measure comes in N3.1.
+- GC-02 flipped green.
