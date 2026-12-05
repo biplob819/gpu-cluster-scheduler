@@ -116,6 +116,10 @@
   "how": "median of 3 repeats on each side; diff = slurm - kube; diff_pct = diff / kube median x 100",
   "n_jobs": 29,
   "note": "SIMULATED GPUs on both sides (kind node-status patch; SLURM gres placeholders); SYNTHETIC trace",
+  "other_sets": {
+    "kube": [],
+    "slurm": []
+  },
   "parent_trace_id": "synthetic-v1-seed42",
   "repeatability": {
     "kube": "fail (2 of 3 prereg metrics; inference p95 not evaluable, no inference jobs in this trace)",
@@ -503,8 +507,27 @@
       }
     }
   },
+  "selection": "each side uses its latest complete set (repeats 0, 1, 2); every earlier complete set is listed in other_sets with its medians and verdict, so no measured set is hidden",
   "sets": {
     "kube": {
+      "finish_lag_s": [
+        {
+          "max": 716.649,
+          "p50": 97.308,
+          "p95": 531.06
+        },
+        {
+          "max": 185.1,
+          "p50": 64.531,
+          "p95": 169.911
+        },
+        {
+          "max": 175.917,
+          "p50": 73.442,
+          "p95": 144.566
+        }
+      ],
+      "git_sha": "236704be7cf8783fb1004848b92e7f655f6ec992",
       "gpu_mix": "gcs-worker=4,gcs-worker2=4,gcs-worker3=8",
       "policy": "default",
       "repeatability": "fail (2 of 3 prereg metrics; inference p95 not evaluable, no inference jobs in this trace)",
@@ -518,6 +541,24 @@
       "speedup": 30.0
     },
     "slurm": {
+      "finish_lag_s": [
+        {
+          "max": 2.162,
+          "p50": 1.528,
+          "p95": 2.133
+        },
+        {
+          "max": 32.572,
+          "p50": 1.843,
+          "p95": 18.74
+        },
+        {
+          "max": 68.673,
+          "p50": 11.647,
+          "p95": 56.851
+        }
+      ],
+      "git_sha": "f076ac77244b1f9ce9e8e5b0010d112142dc4b1f",
       "gpu_mix": "c1=4,c2=4,c3=8",
       "policy": "slurm-backfill",
       "repeatability": "pass (2 of 3 prereg metrics; inference p95 not evaluable, no inference jobs in this trace)",

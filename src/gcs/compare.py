@@ -28,6 +28,8 @@ VERDICT = ("descriptive: docs/prereg.md sets no SLURM threshold, so differences 
 RESTRICTED_NOTE = ("not comparable, context only: the N2.1 default-scheduler baseline ran the full trace, so these "
                    "same train and exp jobs also queued behind 11 inference jobs on the same 16 SIMULATED GPUs. "
                    "Only job-level metrics are shown; cluster-wide ones would drop the inference load they ran under.")
+SELECTION = ("each side uses its latest complete set (repeats 0, 1, 2); every earlier complete set is listed in "
+             "other_sets with its medians and verdict, so no measured set is hidden")
 SLURM_POLICY = "slurm-backfill"
 KUBE_POLICY = "default"
 
@@ -58,16 +60,39 @@ def restricted_summary(events: list[dict], jobs: list[traces.TraceJob], capaciti
     return {k: s[k] for k in JOB_LEVEL}
 
 
-def _latest_complete(runs: list[dict], pred) -> list[dict] | None:
+def complete_sets(runs: list[dict], pred) -> list[list[dict]]:
+    """Every set of repeats 0, 1, 2 whose runs match `pred`, oldest first."""
     sets: dict[str, list[dict]] = {}
     for r in runs:
         if pred(r["run"]):
             sets.setdefault(r["run"]["set_id"], []).append(r)
-    done = [sid for sid, rs in sets.items() if sorted(x["run"]["repeat"] for x in rs) == [0, 1, 2]]
-    return sorted(sets[max(done)], key=lambda r: r["run"]["repeat"]) if done else None
+    done = sorted(sid for sid, rs in sets.items() if sorted(x["run"]["repeat"] for x in rs) == [0, 1, 2])
+    return [sorted(sets[sid], key=lambda r: r["run"]["repeat"]) for sid in done]
 
 
-def _side(rs: list[dict], keys: list[str]) -> tuple[dict, dict]:
+def _latest_complete(runs: list[dict], pred) -> list[dict] | None:
+    done = complete_sets(runs, pred)
+    return done[-1] if done else None
+
+
+def finish_lag(run: dict, jobs: dict[str, traces.TraceJob]) -> dict:
+    """Per pod: finished - started - duration (trace s), the time GPUs stay held after the work ends (kubelet
+    status lag on kind, COMPLETING and polling on SLURM). p50, p95 and max over the run's pods."""
+    first: dict[tuple[str, str], float] = {}
+    owner: dict[str, str] = {}
+    for e in run["events"]:
+        if e["pod"]:
+            first.setdefault((e["pod"], e["event"]), e["t_s"])
+            owner[e["pod"]] = e["job_id"]
+    lags = sorted(first[(p, "finished")] - t - jobs[owner[p]].duration_s
+                  for (p, ev), t in first.items() if ev == "started" and (p, "finished") in first)
+    if not lags:
+        return {"p50": None, "p95": None, "max": None}
+    return {"p50": round(metrics.percentile(lags, 0.5), 3), "p95": round(metrics.percentile(lags, 0.95), 3),
+            "max": round(lags[-1], 3)}
+
+
+def _side(rs: list[dict], keys: list[str], jobs: dict[str, traces.TraceJob]) -> tuple[dict, dict]:
     from gcs import collect
 
     per = {k: [r["summary"].get(k) for r in rs] for k in keys}
@@ -75,8 +100,14 @@ def _side(rs: list[dict], keys: list[str]) -> tuple[dict, dict]:
     first = rs[0]["run"]
     meta = {"scheduler": collect.scheduler_of(first), "policy": first["policy"], "set_id": first["set_id"],
             "speedup": first["speedup"], "runs": [r["run"]["run_id"] for r in rs], "gpu_mix": first["gpu_mix"],
-            "repeatability": summary["verdict"]}
+            "repeatability": summary["verdict"], "git_sha": first["git_sha"],
+            "finish_lag_s": [finish_lag(r, jobs) for r in rs]}
     return per, meta
+
+
+def _brief(rs: list[dict], jobs: dict[str, traces.TraceJob]) -> dict:
+    per, meta = _side(rs, KEYS, jobs)
+    return {**meta, "medians": {k: _median(v) for k, v in per.items()}}
 
 
 def build_all(runs: list[dict], traces_dir: Path) -> list[tuple[str, dict]]:
@@ -91,14 +122,17 @@ def build_all(runs: list[dict], traces_dir: Path) -> list[tuple[str, dict]]:
         params = json.loads(trace.meta["params"])
         if "parent" not in params:
             continue
-        sl = _latest_complete(runs, lambda r, t=trace_id: r["trace_id"] == t and collect.scheduler_of(r) == "slurm"
-                              and r["policy"] == SLURM_POLICY)
-        ku = _latest_complete(runs, lambda r, t=trace_id: r["trace_id"] == t
-                              and collect.scheduler_of(r) == "kubernetes" and r["policy"] == KUBE_POLICY)
-        if not sl or not ku:
+        preds = {"slurm": lambda r, t=trace_id: r["trace_id"] == t and collect.scheduler_of(r) == "slurm"
+                 and r["policy"] == SLURM_POLICY,
+                 "kube": lambda r, t=trace_id: r["trace_id"] == t and collect.scheduler_of(r) == "kubernetes"
+                 and r["policy"] == KUBE_POLICY}
+        all_sets = {side: complete_sets(runs, pred) for side, pred in preds.items()}
+        if not all_sets["slurm"] or not all_sets["kube"]:
             continue
-        s_per, s_meta = _side(sl, KEYS)
-        k_per, k_meta = _side(ku, KEYS)
+        sl, ku = all_sets["slurm"][-1], all_sets["kube"][-1]
+        jobs = {j.job_id: j for j in trace.jobs}
+        s_per, s_meta = _side(sl, KEYS, jobs)
+        k_per, k_meta = _side(ku, KEYS, jobs)
         comp = {
             "trace_id": trace_id, "parent_trace_id": params["parent"], "subset_kinds": params["kinds"],
             "n_jobs": len(trace.jobs), "verdict": VERDICT,
@@ -106,6 +140,8 @@ def build_all(runs: list[dict], traces_dir: Path) -> list[tuple[str, dict]]:
             "repeatability": {"slurm": s_meta["repeatability"], "kube": k_meta["repeatability"]},
             "rows": rows(s_per, k_per),
             "how": "median of 3 repeats on each side; diff = slurm - kube; diff_pct = diff / kube median x 100",
+            "selection": SELECTION,
+            "other_sets": {side: [_brief(rs, jobs) for rs in sets[:-1]] for side, sets in all_sets.items()},
         }
         parent = _latest_complete(runs, lambda r, p=params["parent"]: r["trace_id"] == p
                                   and collect.scheduler_of(r) == "kubernetes" and r["policy"] == KUBE_POLICY)

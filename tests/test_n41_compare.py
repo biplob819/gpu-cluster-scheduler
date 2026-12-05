@@ -82,6 +82,16 @@ def test_comparison_is_median_against_median_and_descriptive():
     assert compare.VERDICT.startswith("descriptive") and "no SLURM threshold" in compare.VERDICT
 
 
+def test_finish_lag_is_finished_minus_started_minus_duration():
+    j = traces.TraceJob(job_id="a-train", kind="train", team="t", queue="training", priority=100, gpus_per_pod=1,
+                        gang_size=2, submit_s=0.0, duration_s=100.0, service_ms=None, source="synthetic",
+                        source_ref=None, synthetic=True, simulated=True)
+    ev = [{"t_s": t, "job_id": "a-train", "pod": p, "event": e}
+          for p, t0, t1 in (("a-train-x1", 10.0, 112.0), ("a-train-x2", 20.0, 150.0))
+          for t, e in ((t0, "started"), (t1, "finished"), (t1 + 5, "deleted"))]
+    assert compare.finish_lag({"events": ev}, {"a-train": j}) == {"p50": 16.0, "p95": 28.6, "max": 30.0}
+
+
 def test_restricted_baseline_keeps_only_job_level_metrics(tmp_path):
     """The N2.1 baseline restricted to the subset jobs: waits and JCTs of the same jobs (they still queued behind
     the inference jobs), with the cluster-wide metrics left out because the inference load is gone from them."""
@@ -125,6 +135,17 @@ def test_committed_comparison_follows_from_the_committed_runs():
     assert len(ctx["runs"]) == 3 and all(PARENT in r and SUBSET not in r for r in ctx["runs"])
     assert "not comparable" in ctx["note"] and "inference" in ctx["note"]
     assert set(ctx["rows"]) == set(compare.JOB_LEVEL)
+    assert c["selection"] == compare.SELECTION
+    raw = sorted({json.loads(p.read_text())["set_id"] for p in (ROOT / "results" / "raw").glob("*/run.json")
+                  if json.loads(p.read_text())["trace_id"] == SUBSET
+                  and json.loads(p.read_text()).get("scheduler", "kubernetes") == "slurm"})
+    listed = [o["set_id"] for o in c["other_sets"]["slurm"]] + [sl["set_id"]]
+    assert listed == raw, "every SLURM set is either the compared one (latest) or listed in other_sets"
+    raw_k = sorted({json.loads(p.read_text())["set_id"] for p in (ROOT / "results" / "raw").glob("*/run.json")
+                    if json.loads(p.read_text())["trace_id"] == SUBSET and json.loads(p.read_text())["policy"] == "default"})
+    assert [o["set_id"] for o in c["other_sets"]["kube"]] + [ku["set_id"]] == raw_k
+    for side in (sl, ku):
+        assert len(side["finish_lag_s"]) == 3 and all(f["p50"] is not None for f in side["finish_lag_s"])
     prereg = (ROOT / "docs" / "prereg.md").read_text()
     assert "slurm" not in prereg.lower(), "the prereg sets no SLURM threshold; the comparison stays descriptive"
     assert c["repeatability"]["slurm"].startswith(("pass (", "fail (")) and \

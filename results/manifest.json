@@ -1,7 +1,7 @@
 {
   "files": {
     "annotations.json": "e3664fe5f676e3dc87dd560edbaa16c637f1e8ffd22424c4ef4904fc923f830b",
-    "comparisons/slurm-vs-kube-trainexp-synthetic-v1-seed42.json": "0ca80b20f11a57316430082bce4c1bab2093d6ee935af96e20f038a779528696",
+    "comparisons/slurm-vs-kube-trainexp-synthetic-v1-seed42.json": "7a9c5fc763f9c461181d51b8301fd48626b2bd87307c4c4082ce00576593b194",
     "raw/default-synthetic-v1-seed42-20261205T190829Z-r0/events.jsonl": "82bf64188d3977efe4e20f51140d3eb55b25ea901975450b54cd3254270ba865",
     "raw/default-synthetic-v1-seed42-20261205T190829Z-r0/jobs.jsonl": "24cde95623283b4dfbc9733e551ef717816bdc3cfb4366ffbd35f14951ebc8fd",
     "raw/default-synthetic-v1-seed42-20261205T190829Z-r0/nodes.jsonl": "28d0ed8ea6d47d0f1b311534bb9c62a85cedc7f1c426ffc78a6334b66edbd6f3",
