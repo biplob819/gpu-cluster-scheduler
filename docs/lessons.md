@@ -79,3 +79,18 @@
 - Every test command (gates.tsv, CI, and so proofs-run) runs with `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` and names any needed plugin with `-p` (inference-bench: `-p pytest_asyncio.plugin`).
 - The `conftest` gate and the harness test fail on any `pytest11` in pyproject.toml.
 - The bar for the gates is honest mistakes and cheap shortcuts. Code written to forge results is for diff review, which every push gets from the owner.
+
+## L-9: Review the run before spending the GPU hours
+
+**What happened:** A fresh pre-run review of N2.1, done before any Kaggle time was spent, found two problems:
+- The CUDA 12 fallback (`vllm==0.32.0` from PyPI) would have pulled a CUDA 13 torch and failed to start.
+- vLLM turns prefix caching on by default, so repeats of the same prompts would have hit the cache while every run recorded `prefix_cache=false`.
+
+It also found:
+- NaN GPU readings that broke the build
+- an engine that could be orphaned when start was interrupted
+- NaN in spread.json
+**Why:** Mocks cannot show an engine's defaults or a wheel index's CUDA build. Those only show on the real stack.
+**Control:**
+- Every GPU node gets a pre-run review before the owner spends GPU hours.
+- Engine features the run records (prefix cache, quantisation) are set explicitly in both directions, never left to the engine's defaults.
