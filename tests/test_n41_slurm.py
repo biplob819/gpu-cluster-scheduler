@@ -145,8 +145,10 @@ def test_virtual_pods_follow_the_per_node_allocation():
 # ---------- observations -> events -> metrics ----------
 
 # Hand-made observations, real seconds (speedup 30 -> trace seconds x30). Jobs:
-#   g-train: gang 2 x 2 GPUs, submitted at 0, placed at 1 on c1 (both tasks), script 1.1..11.1, done at 11.3.
-#   x-exp:   1 x 8 GPUs, submitted at 2, pending (Resources) until 4, placed on c3, script 4.1..6.1, done at 6.2.
+#   g-train: gang 2 x 2 GPUs, submitted at 0, placed at 1 across c1 and c2 (one task each), script 1.1..11.1,
+#            done at 11.3.
+#   x-exp:   1 x 8 GPUs, submitted at 2, pending (Resources) until 4 (the same reason is seen twice and recorded
+#            once), placed on c3, script 4.1..6.1, done at 6.2.
 OBS = [
     {"type": "clock", "boottime": 5000.0, "realtime": 1.7e9},
     {"t": 0.0, "type": "submit", "job_id": "g-train"},
@@ -154,10 +156,11 @@ OBS = [
     {"t": 0.05, "type": "state", "job_id": "g-train", "slurm_id": "7", "state": "PENDING", "reason": "None"},
     {"t": 1.0, "type": "state", "job_id": "g-train", "slurm_id": "7", "state": "RUNNING", "reason": "None"},
     {"t": 1.0, "type": "alloc", "job_id": "g-train", "slurm_id": "7",
-     "detail": ["     Nodes=c1 CPU_IDs=0-1 Mem=0 GRES=gpu:4(IDX:0-3)"]},
+     "detail": ["     Nodes=c[1-2] CPU_IDs=0 Mem=0 GRES=gpu:2(IDX:0-1)"]},
     {"t": 2.0, "type": "submit", "job_id": "x-exp"},
     {"t": 2.02, "type": "sbatch", "job_id": "x-exp", "slurm_id": "8"},
     {"t": 2.05, "type": "state", "job_id": "x-exp", "slurm_id": "8", "state": "PENDING", "reason": "Resources"},
+    {"t": 3.0, "type": "state", "job_id": "x-exp", "slurm_id": "8", "state": "PENDING", "reason": "Resources"},
     {"t": 4.0, "type": "state", "job_id": "x-exp", "slurm_id": "8", "state": "RUNNING", "reason": "None"},
     {"t": 4.0, "type": "alloc", "job_id": "x-exp", "slurm_id": "8",
      "detail": ["     Nodes=c3 CPU_IDs=0 Mem=0 GRES=gpu:8(IDX:0-7)"]},
@@ -182,9 +185,9 @@ def test_slurm_events_follow_the_n21_formulas():
         (0.6, "g-train", "g-train-0", "created", None, 2, None),
         (0.6, "g-train", "g-train-1", "created", None, 2, None),
         (30.0, "g-train", "g-train-0", "scheduled", "c1", 2, None),
-        (30.0, "g-train", "g-train-1", "scheduled", "c1", 2, None),
+        (30.0, "g-train", "g-train-1", "scheduled", "c2", 2, None),
         (33.0, "g-train", "g-train-0", "started", "c1", 2, None),
-        (33.0, "g-train", "g-train-1", "started", "c1", 2, None),
+        (33.0, "g-train", "g-train-1", "started", "c2", 2, None),
         (60.0, "x-exp", None, "submit", None, 8, None),
         (60.6, "x-exp", "x-exp-0", "created", None, 8, None),
         (61.5, "x-exp", "x-exp-0", "pending", None, 8, "Resources"),
@@ -192,7 +195,7 @@ def test_slurm_events_follow_the_n21_formulas():
         (123.0, "x-exp", "x-exp-0", "started", "c3", 8, None),
         (186.0, "x-exp", "x-exp-0", "finished", "c3", 8, None),
         (339.0, "g-train", "g-train-0", "finished", "c1", 2, None),
-        (339.0, "g-train", "g-train-1", "finished", "c1", 2, None),
+        (339.0, "g-train", "g-train-1", "finished", "c2", 2, None),
     ]
     assert all(e["t_s"] == pytest.approx(e["t_real_s"] * SPEEDUP) for e in conv.events)
     assert conv.timed_out is False and conv.wall_s == 11.4 and conv.polls == 200 and conv.poll_p50_s == 0.012
@@ -208,9 +211,9 @@ def test_slurm_events_follow_the_n21_formulas():
     # makespan 339 s over 16 GPUs; GPU-s = 4 x 309 + 8 x 66 = 1764 -> 1764 / 5424
     assert s["makespan_s"] == 339.0 and s["utilisation"] == round(1764 / (16 * 339), 6)
     assert s["partial_gang_gpu_h"] == 0.0 and s["partial_gang_jobs"] == 0
-    # fragmentation: free (4,4,8) -> f = 1 - 8/16 = 0.5 on [0,30); (0,4,8) -> 1 - 8/12 on [30,120);
-    # (0,4,0) -> 0 on [120,186); (0,4,8) -> 1/3 on [186,339)
-    frag = (0.5 * 30 + (1 / 3) * 90 + 0 * 66 + (1 / 3) * 153) / 339
+    # fragmentation: free (4,4,8) -> f = 1 - 8/16 = 0.5 on [0,30); (2,2,8) -> 1 - 8/12 on [30,120);
+    # (2,2,0) -> 1 - 2/4 on [120,186); (2,2,8) -> 1/3 on [186,339)
+    frag = (0.5 * 30 + (1 / 3) * 90 + 0.5 * 66 + (1 / 3) * 153) / 339
     assert s["fragmentation_mean"] == round(frag, 6)
     assert s["frag_blocked_s"] == 0.0     # the largest free block (8) always fits x: never blocked by fragmentation
     assert s["start_overhead_p50_s"] == 3.0 and s["submit_lag_max_s"] == 0.0
@@ -344,6 +347,12 @@ def test_every_slurm_result_says_slurm_synthetic_and_simulated(tmp_path):
     every row the writer derives; the writer refuses a run that drops the tag or a flag or whose note does not
     say SLURM, SIMULATED and SYNTHETIC; every committed SLURM result carries all three."""
     d = write_slurm(tmp_path / "ok")
+    run = json.loads((d / "run.json").read_text())
+    slurm.write_jobcomp(d, run, slurm.parse_jobcomp(
+        "JobId=100 Name=j1-train JobState=COMPLETED Partition=training NodeList=c3 StartTime=2026-12-06T00:00:01 "
+        "EndTime=2026-12-06T00:00:11 SubmitTime=2026-12-06T00:00:00\n"))
+    assert sorted(p.name for p in d.iterdir()) == ["events.jsonl", "jobcomp.jsonl", "jobs.jsonl", "nodes.jsonl",
+                                                   "run.json", "summary.json"]
     for f in sorted(d.iterdir()):
         rows = [json.loads(ln) for ln in f.read_text().splitlines()] if f.suffix == ".jsonl" else \
             [json.loads(f.read_text())]
@@ -352,7 +361,7 @@ def test_every_slurm_result_says_slurm_synthetic_and_simulated(tmp_path):
     run = json.loads((d / "run.json").read_text())
     assert all(w in run["note"] for w in ("SLURM", "SIMULATED", "SYNTHETIC"))
     for i, bad in enumerate(({"scheduler": "kubernetes"}, {"simulated": False}, {"synthetic": False},
-                             {"note": "SIMULATED SYNTHETIC"})):
+                             {"note": "SIMULATED SYNTHETIC"}, {"policy": "default"})):
         with pytest.raises(collect.CollectError, match="slurm|SLURM|simulated|synthetic|fields"):
             write_slurm(tmp_path / f"bad{i}", **bad)
     committed = [p.parent for p in (ROOT / "results" / "raw").glob("*/run.json")
