@@ -1,4 +1,4 @@
 name	when	command
 # when: converge | pre-push | both
 lint	both	uv run ruff check .
-tests	both	uv run pytest -q
+tests	both	uv run pytest -q -c pyproject.toml -o addopts=

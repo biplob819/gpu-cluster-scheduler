@@ -59,6 +59,17 @@ def _live_lines(text: str) -> list[str]:
     return out
 
 
+ALLOWED_CI_STEPS = [
+    "- uses: actions/checkout@v4",
+    "- uses: astral-sh/setup-uv@v3",
+    "- run: uv sync",
+    "- run: uv run ruff check .",
+    "- run: uv run pytest -q -c pyproject.toml -o addopts=",
+    ("- run: python3 harness/node_start.py --self-test && python3 harness/node_converge.py --self-test && "
+     "python3 harness/secret_scan.py --self-test"),
+]
+
+
 def test_ci_runs_ruff_and_pytest_on_every_push():
     lines = _live_lines((ROOT / ".github" / "workflows" / "ci.yml").read_text())
     on = [ln for ln in lines if ln.startswith("on:")]
@@ -72,7 +83,22 @@ def test_ci_runs_ruff_and_pytest_on_every_push():
         "no step or job may be allowed to fail, be switched off, or run under another shell"
     for banned in ("PYTEST_ADDOPTS", "GITHUB_ENV", "GITHUB_PATH", "defaults:"):
         assert not any(banned in ln for ln in lines), f"{banned} in ci.yml could stop the steps from really running"
-    assert "addopts" not in (ROOT / "pyproject.toml").read_text(), "pytest addopts could turn the run into a no-op"
-    runs = [ln.strip() for ln in lines if ln.strip().startswith("- run:")]
-    assert "- run: uv run ruff check ." in runs
-    assert "- run: uv run pytest -q" in runs
+    assert [ln.strip() for ln in lines if ln.strip().startswith("runs-on:")] == ["runs-on: ubuntu-latest"]
+    steps = [ln.strip() for ln in lines if ln.strip().startswith("- ")]
+    assert steps == ALLOWED_CI_STEPS, f"ci.yml steps must be exactly the allowed list, got {steps}"
+    assert not any(ln.strip().startswith(("env:", "with:", "run: |", "run: >")) for ln in lines), \
+        "no env, inputs or multi-line scripts in ci.yml"
+
+
+ALLOWED_PYTEST_OPTIONS = {"testpaths", "asyncio_mode", "asyncio_default_fixture_loop_scope"}
+
+
+def test_the_test_command_ignores_other_pytest_config_files():
+    """`-c pyproject.toml -o addopts=`: a pytest.ini, tox.ini or setup.cfg, or addopts, cannot make the run a no-op."""
+    gates = (ROOT / "harness" / "gates.tsv").read_text().splitlines()
+    assert "tests\tboth\tuv run pytest -q -c pyproject.toml -o addopts=" in gates
+    assert "- run: uv run pytest -q -c pyproject.toml -o addopts=" in ALLOWED_CI_STEPS
+    cfg = (ROOT / "pyproject.toml").read_text().split("[tool.pytest.ini_options]", 1)[1].split("\n[", 1)[0]
+    keys = [ln.split("=", 1)[0].strip() for ln in cfg.splitlines() if "=" in ln and not ln.lstrip().startswith("#")]
+    assert set(keys) <= ALLOWED_PYTEST_OPTIONS, f"unexpected pytest options in pyproject: {keys}"
+    assert 'testpaths = ["tests"]' in cfg

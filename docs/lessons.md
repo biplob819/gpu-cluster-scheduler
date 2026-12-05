@@ -46,3 +46,28 @@
 - Data-card rows need `https://`, a recognised licence and "No" weights redistributed.
 - CI bans `GITHUB_ENV`, `GITHUB_PATH`, `defaults:` and pytest `addopts`.
 - The data-card and threshold tests are cited as proofs.
+
+## L-6: Counting passes is not checking proofs; config files can empty a test run
+
+**What happened:** In the second verifier round:
+- A `tests/conftest.py` that deselected the cited proofs still passed `proofs-run`, because parametrized tests made up the count.
+- A `pytest.ini` with `addopts = --co` turned the plain test gate into a no-op.
+- The voice-rag service-terms check looked at the first matching line only, so whole bullets, or their links, could go.
+- The licence allowlist matched substrings.
+- The promotion rule wording was not pinned.
+**Control:**
+- `proofs-run` writes a JUnit report and checks every cited test by name: each must have run, and every parametrized case must have passed.
+- The test command everywhere is `uv run pytest -q -c pyproject.toml -o addopts=`, so no other config file or addopts applies.
+- Pyproject pytest options are allowlisted.
+- CI steps must equal an exact list.
+- Service terms are checked per bullet, with the official link.
+- Licence cells must match exactly.
+- The promotion rule strings are pinned.
+
+## L-7: Code inside the test run can lie about the results; pin it
+
+**What happened:** In the third train-to-serve round, a 7-line, ruff-clean `tests/conftest.py` with a `pytest_runtest_makereport` hookwrapper forced every outcome to "passed". Both the test gate and `proofs-run` passed with LICENSE deleted. A `runs-on:` pointing at a runner that does not exist would also have meant CI never ran.
+**Control:**
+- A new structural gate, `conftest`, requires every conftest.py to be pinned by sha256 in `harness/conftest.sha256`, so a new or changed conftest fails converge until its pin changes in review.
+- The CI test pins `runs-on: ubuntu-latest`.
+- Licence cells allow only a link, "HF metadata" or the Llama notice inside parentheses, and need at least one real licence.

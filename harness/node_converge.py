@@ -26,6 +26,7 @@ import argparse
 import ast
 import csv
 import datetime as dt
+import hashlib
 import re
 import shlex
 import subprocess
@@ -269,34 +270,78 @@ def gate_records(ctx: Ctx) -> Result:
     return Result("FAIL", "; ".join(problems)) if problems else Result("PASS", "records complete")
 
 
+CONFTEST_PINS = "harness/conftest.sha256"
+
+
+def conftest_problems(root: Path) -> list[str]:
+    """Every conftest.py must be pinned by sha256 in harness/conftest.sha256 (`<sha256>  <path>` lines).
+
+    A conftest can rewrite test outcomes, so an unreviewed one would make every test gate meaningless.
+    Changing one means changing the pin too, which shows up in review.
+    """
+    pin_file = root / CONFTEST_PINS
+    pins = {}
+    if pin_file.is_file():
+        for line in pin_file.read_text(encoding="utf-8").splitlines():
+            if line.strip() and not line.startswith("#"):
+                digest, _, rel = line.partition("  ")
+                pins[rel.strip()] = digest.strip()
+    found = {}
+    for p in root.rglob("conftest.py"):
+        rel = p.relative_to(root).as_posix()
+        if not any(part.startswith(".") or part in ("node_modules", "__pycache__") for part in p.relative_to(root).parts):
+            found[rel] = hashlib.sha256(p.read_bytes()).hexdigest()
+    problems = [f"{rel} is not pinned in {CONFTEST_PINS}" for rel in sorted(set(found) - set(pins))]
+    problems += [f"{rel} changed since it was pinned" for rel in sorted(found) if rel in pins and pins[rel] != found[rel]]
+    problems += [f"{CONFTEST_PINS} pins {rel}, which does not exist" for rel in sorted(set(pins) - set(found))]
+    return problems
+
+
+def gate_conftest(ctx: Ctx) -> Result:
+    problems = conftest_problems(ctx.cfg.root)
+    return Result("FAIL", "; ".join(problems)) if problems else Result("PASS", "every conftest.py is pinned")
+
+
 STRUCTURAL: list[tuple[str, Callable[[Ctx], Result]]] = [
     ("claims-work", gate_claims_work),
     ("eligibility", gate_eligibility),
     ("proofs", gate_proofs),
     ("secrets", gate_secrets),
+    ("conftest", gate_conftest),
 ]
-_SUMMARY_SKIP = re.compile(r"\b(\d+) skipped\b")
+def junit_outcomes(xml_text: str) -> list[tuple[str, str, str]]:
+    """(classname, name, outcome) for every testcase in a JUnit XML report; outcome is passed|failed|skipped."""
+    import xml.etree.ElementTree as ET
+
+    out = []
+    for case in ET.fromstring(xml_text).iter("testcase"):
+        tags = {child.tag for child in case}
+        outcome = "failed" if tags & {"failure", "error"} else "skipped" if "skipped" in tags else "passed"
+        out.append((case.get("classname", ""), case.get("name", ""), outcome))
+    return out
 
 
-def skipped_in_summary(output: str) -> int:
-    """Number of skipped tests in a pytest run's output (0 when none)."""
-    m = _SUMMARY_SKIP.search(output)
-    return int(m.group(1)) if m else 0
-
-
-_SUMMARY_PASS = re.compile(r"\b(\d+) passed\b")
-
-
-def passed_in_summary(output: str) -> int:
-    m = _SUMMARY_PASS.search(output)
-    return int(m.group(1)) if m else 0
+def proof_outcome_problems(ids: list[str], cases: list[tuple[str, str, str]]) -> list[str]:
+    """Each cited `path::test` must have run (every parametrized case counted) and every case must have passed."""
+    problems = []
+    for pid in ids:
+        path, test = pid.split("::", 1)
+        module = path.removesuffix(".py").replace("/", ".")
+        hits = [o for c, n, o in cases if (c == module or c.startswith(module + "."))
+                and (n == test or n.startswith(test + "["))]
+        if not hits:
+            problems.append(f"{pid} did not run (deselected or not collected)")
+        elif any(o != "passed" for o in hits):
+            problems.append(f"{pid}: {', '.join(sorted(set(hits)))}")
+    return problems
 
 
 def gate_proofs_run(ctx: Ctx) -> Result:
-    """Run every cited Python proof test and fail if any was skipped at runtime (pytest.skip inside the test).
+    """Run every cited Python proof test and check each one by name in a JUnit report.
 
-    The static proofs gate only sees skip decorators; a test that skips itself proves nothing on this run.
-    Uses the project's own `tests` command from gates.tsv so the same environment runs it.
+    The static proofs gate only sees decorators. A test that skips itself at runtime, is deselected by a
+    conftest hook, or is hidden by ini addopts proves nothing on this run. Uses the project's own `tests`
+    command from gates.tsv, with addopts overridden.
     """
     rows = [c for c in ctx.caps if c.node == ctx.node and c.status == "green"]
     ids = []
@@ -307,22 +352,24 @@ def gate_proofs_run(ctx: Ctx) -> Result:
             m = PROOF_RE.match(part.split("=", 1)[1].strip())
             if m and m["path"].strip().endswith(".py"):
                 ids.append(f"{m['path'].strip()}::{m['test'].strip()}")
+    ids = sorted(set(ids))
     if not ids:
         return Result("SKIP", "no green rows with Python proof tests")
     tests_cmd = next((c for n, _, c in load_command_gates(ctx.cfg.gates) if n == "tests"), None)
     if tests_cmd is None:
         return Result("FAIL", "gates.tsv has no 'tests' command to run the proof tests with")
-    command = f"{tests_cmd} -rs -o addopts= " + " ".join(shlex.quote(i) for i in sorted(set(ids)))
-    code, out = _run(command, ctx.cfg.root)
-    if code != 0:
-        return Result("FAIL", f"proof tests failed\n{_tail(out)}")
-    passed = passed_in_summary(out)
-    if passed < len(set(ids)) or re.search(r"\b\d+ (?:failed|error)", out):
-        return Result("FAIL", f"{len(set(ids))} proof tests cited but the run reports {passed} passed\n{_tail(out)}")
-    skipped = skipped_in_summary(out)
-    if skipped:
-        return Result("FAIL", f"{skipped} proof test(s) skipped at runtime; a skipped proof proves nothing\n{_tail(out)}")
-    return Result("PASS", f"{len(set(ids))} proof tests ran, none skipped")
+    with tempfile.TemporaryDirectory() as tmp:
+        report = Path(tmp) / "proofs.xml"
+        command = (f"{tests_cmd} -rs -o addopts= --junitxml={shlex.quote(str(report))} "
+                   + " ".join(shlex.quote(i) for i in ids))
+        code, out = _run(command, ctx.cfg.root)
+        if not report.is_file():
+            return Result("FAIL", f"proof run wrote no JUnit report (exit {code})\n{_tail(out)}")
+        problems = proof_outcome_problems(ids, junit_outcomes(report.read_text(encoding="utf-8")))
+    if problems or code != 0:
+        detail = "; ".join(problems) if problems else f"exit {code}"
+        return Result("FAIL", f"proof tests did not all run and pass: {detail}\n{_tail(out)}")
+    return Result("PASS", f"{len(ids)} proof tests ran and passed, each checked by name")
 
 
 CLOSING: list[tuple[str, Callable[[Ctx], Result]]] = [
@@ -473,10 +520,26 @@ def self_test() -> int:
             check("command gates: bad 'when' rejected", False)
         except HarnessError:
             check("command gates: bad 'when' rejected", True)
-        check("proofs-run: runtime skip detected", skipped_in_summary("1 passed, 1 skipped in 0.1s") == 1)
-        check("proofs-run: clean run passes", skipped_in_summary("3 passed in 0.2s") == 0)
-        check("proofs-run: a command that ran nothing is caught", passed_in_summary("") == 0)
-        check("proofs-run: passed count read", passed_in_summary("3 passed, 1 skipped in 0.2s") == 3)
+        xml = ('<testsuites><testsuite><testcase classname="tests.test_a" name="test_x"/>'
+               '<testcase classname="tests.test_a" name="test_p[1]"/><testcase classname="tests.test_a" name="test_p[2]">'
+               '<skipped/></testcase></testsuite></testsuites>')
+        cases = junit_outcomes(xml)
+        check("proofs-run: a passed proof is accepted", proof_outcome_problems(["tests/test_a.py::test_x"], cases) == [])
+        check("proofs-run: a deselected proof is caught",
+              proof_outcome_problems(["tests/test_a.py::test_gone"], cases) != [])
+        check("proofs-run: one skipped parametrized case is caught",
+              proof_outcome_problems(["tests/test_a.py::test_p"], cases) != [])
+        cdir = root / "ct"
+        (cdir / "tests").mkdir(parents=True)
+        check("conftest: none is fine", conftest_problems(cdir) == [])
+        (cdir / "tests" / "conftest.py").write_text("x = 1\n", encoding="utf-8")
+        check("conftest: an unpinned conftest is caught", conftest_problems(cdir) != [])
+        (cdir / "harness").mkdir()
+        digest = hashlib.sha256(b"x = 1\n").hexdigest()
+        (cdir / "harness" / "conftest.sha256").write_text(f"{digest}  tests/conftest.py\n", encoding="utf-8")
+        check("conftest: a pinned conftest passes", conftest_problems(cdir) == [])
+        (cdir / "tests" / "conftest.py").write_text("x = 2\n", encoding="utf-8")
+        check("conftest: a changed conftest is caught", conftest_problems(cdir) != [])
     print("self-test", "PASSED" if failures == 0 else f"FAILED ({failures})")
     return 0 if failures == 0 else 1
 
