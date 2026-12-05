@@ -134,6 +134,56 @@ Inference p95 latency is reported as not evaluable at N2.1. A latency model (ibe
 **Why it loses:** Without quotas there is no entitled share to compare GPU-hours against. Every completed job eventually gets its requested GPU-hours, so a share-based index would sit at 1 and say nothing. Slowdown by team shows who waited, which is what the PRD's users ask about. The overhead hits every team alike.
 **Reopen if:** N3.1 defines quotas (then report quota share as the primary fairness metric), or a team's jobs differ so much in length that mean slowdown misleads.
 
+## D-12: SLURM in containers: Debian packages, munge, no slurmdbd, cgroups off, placeholder GPU devices
+
+**Date:** 2026-12-06 · **Decided by:** builder (N4.1), for engineering-manager review
+
+**Context:** N4.1 needs a SLURM cluster on the laptop that mirrors the kind cluster's SIMULATED GPU mix (4, 4 and 8) and runs on the colima-gcs Docker daemon. The Tech Spec names "docker compose SLURM cluster" only. Community images (e.g. slurm-docker-cluster) build SLURM from source and bring MariaDB and slurmdbd.
+**Decision:**
+- `slurm/Dockerfile` installs Debian trixie's packages on `debian:trixie-slim@sha256:8aa5a7bf...` (pinned by digest): `slurmctld`, `slurmd`, `slurm-client` `24.11.5-4+deb13u1`, `munge 0.5.16-1.1~deb13u1`, `python3 3.13.5-1`. The image is built locally as `gcs-slurm:24.11.5-1`; every run records the built image id (`image` = tag@sha256). `sinfo --version` says `slurm-wlm 24.11.5`, which every run records.
+- `slurm/docker-compose.yml`: `slurmctld` plus slurmd nodes `c1`, `c2`, `c3`. The munge key is made at start-up in the compose volume, never in the image or the repo.
+- gres.conf points at placeholder char devices `/dev/simgpu<i>` that the entrypoint makes with `mknod`. No GPU, no driver. Node features say `simulated` and the simulated model.
+- `CgroupPlugin=disabled`: slurmd in a container cannot reach systemd's dbus, so it refuses to start otherwise. `proctrack/linuxproc`, `task/none`. Nothing is confined, and nothing here needs to be.
+- 16 CPUs configured per node (`SlurmdParameters=config_overrides`), so CPUs never bind before GPUs. Every task asks for 1 CPU. Memory is not a consumable (`CR_CPU`).
+- No slurmdbd, so no sacct. The metrics come from polled `squeue` (D-13), which times events far finer than sacct's whole seconds. SLURM's own record of each job is the `jobcomp/filetxt` log (the record SLURM keeps without a database). It is stored as `jobcomp.jsonl` beside each run's events, and each run records the largest gap between it and the polled times (`jobcomp_max_dev_s`).
+- `slurm/etc/*.conf` are generated from `gcs.cluster.GPU_MIX` by `python -m gcs.slurm conf`; a test fails on drift.
+- The live tests are in `tests_integration_slurm/` (`make test-integration-slurm`), outside the default suite and outside `make test-integration`, as D-3 does for kind.
+**Strongest argument against:** slurmdbd plus sacct is how a real site reads job history, and QOS (the usual way to carry queue priority) needs it.
+**Why it loses:** sacct times are whole seconds, which is 30 trace seconds at speedup 30, coarser than every wait the comparison is about. The partitions carry the priorities without QOS (D-13). The jobcomp log still gives SLURM's own view as a cross-check. A database container would add MariaDB and a second daemon to pin, for no number the comparison uses.
+**Reopen if:** a later node needs fairshare or QOS (both need slurmdbd), or the real-VM run (N5.1) wants SLURM on real GPUs (then gres AutoDetect=nvml and cgroups on).
+
+## D-13: SLURM replay: train + exp subset, tasks as the gang, partitions carry priority, an in-container agent polls squeue
+
+**Date:** 2026-12-06 · **Decided by:** builder (N4.1), for engineering-manager review
+
+**Context:** The SLURM side must run the same jobs as the kind side, at the same time compression, and produce events that the N2.1 formulas (D-9, D-11) can read unchanged.
+**Decision:**
+- **Subset.** The Tech Spec (section 5) says "SLURM comparison on the training + experiment subset only". `traces/trainexp-synthetic-v1-seed42` holds the 29 train and exp jobs of `synthetic-v1-seed42`, unchanged (same ids, arrivals, shapes and durations): 16 train and 13 exp. The 11 inference jobs are left out. The per-kind metrics give the train-only view.
+- **Gang and GPUs.** A job becomes `--ntasks=<gang_size> --gpus-per-task=<gpus_per_pod> --cpus-per-task=1`. This is a GRES request under `select/cons_tres`, and the tasks may share a node the way the kind pods may. `--gres=gpu:N` is per node, so a 2 x 4 gang would have to be pinned either to two nodes (`--nodes=2 --gres=gpu:4`) or to one (`--gres=gpu:8`), which kube-scheduler is not.
+- **Queues and priority.** One partition per queue (`training`, `experiments`, `inference`), each spanning all three nodes, with `PriorityJobFactor` set to the queue's trace priority (100, 10, 1000) and only `PriorityWeightPartition` set in `priority/multifactor`. A job whose priority differs from its partition's factor is refused, never silently changed. SLURM therefore orders training ahead of experiments. Under the default kube policy, priority is only a label (D-8). This is a real difference between the two, and the comparison states it.
+- **Time limits.** `--time` = ceil((duration_s / 30 + 15 s) / 60) minutes. SLURM limits are whole minutes, so every job here asks for 1 or 2 minutes for a 10-60 s run. Backfill plans with these limits, which overestimate the run by about 2x to 6x. That is realistic for user estimates, but it is not exact knowledge.
+- **Scheduler.** `sched/backfill` with `bf_interval=1` (the minimum), `bf_resolution=1`, `bf_continue`. SLURM's control loop works in roughly 1 s ticks, so a newly submitted job waits up to about 1 real s for its first scheduling pass (up to 30 trace s). That is a compression artefact, as kube's 49 s finish lag is (D-8), and it is reported, not corrected.
+- **Agent.** `gcs.slurm_agent` (standard library only, bind-mounted into the controller) submits each job at `submit_s / speedup` and polls `squeue -j <its own ids>` every 0.05 s. It reads `scontrol show job -d` when a job first runs, and stamps every observation on CLOCK_BOOTTIME. The batch scripts stamp `/proc/uptime` (the same clock, shared by every container on the VM) before and after their sleep. Running the agent in the controller avoids a `docker exec` per poll (about 0.1 s each).
+- **Events.** A job of gang_size n becomes n virtual pods laid out on the nodes scontrol reports. `scheduled` is the first poll showing RUNNING, so it lags the real start by up to one poll plus the squeue call. The script's own start stamp can come before it, so start overhead can be negative (about -1 trace s). `finished` is the first poll showing COMPLETED, when the job has left COMPLETING and its GPUs are free, which mirrors the pod reaching a terminal phase. The N2.1 metrics are then computed unchanged. Partial-gang waste is 0 by construction.
+- **Tags.** Results say `scheduler: slurm` in run.json and on every row (events, jobs, nodes, summary, jobcomp). Runs without the field are Kubernetes runs; the N2.1 runs are never rewritten. The SLURM run.json drops the Kubernetes-only fields (namespace, k8s_version, watch_reconnects) and adds slurm_version, polls, poll_p50_s, jobcomp_max_dev_s and slurm_conf_sha256.
+**Strongest argument against:** Carrying priority into SLURM while the kube default ignores it mixes two differences (backfill with reservations, and priority ordering) into one comparison.
+**Why it loses:** The task is to compare "how SLURM and Kubernetes handle the same trace". A SLURM site carries queue priority as partitions or QOS, and dropping it would compare a SLURM nobody runs. The per-kind waits show where the priority went (train against exp). A no-priority SLURM run would be one config line and one more set if the engineering-manager wants the effect split out.
+**Reopen if:** the engineering-manager wants backfill isolated from priority, or the real traces carry per-job priorities that partitions cannot express (then QOS, with slurmdbd, D-12).
+
+## D-14: The comparison: fresh kube runs on the subset; the restricted N2.1 baseline is context only; descriptive verdict
+
+**Date:** 2026-12-06 · **Decided by:** builder (N4.1), for engineering-manager review
+
+**Context:** The SLURM side runs 29 jobs. The committed N2.1 baseline ran 40 jobs on the same 16 GPUs. The question is whether restricting that baseline's events to the 29 jobs gives a fair kube side.
+**Decision:**
+- It does not. In the N2.1 runs the 29 jobs queued behind 11 inference jobs (21% of the trace's requested GPU-hours), so their waits and JCTs carry load the SLURM side never sees. Restricting the events also drops that load from utilisation, fragmentation and makespan. The kube side is therefore a fresh `make replay` of the unchanged default policy on `trainexp-synthetic-v1-seed42`: 3 repeats, speedup 30, same code commit as the SLURM set.
+- `results/comparisons/slurm-vs-kube-trainexp-synthetic-v1-seed42.json` (built by `make report` with `gcs.compare`) holds, for each metric, both sides' per-repeat values and medians, the difference slurm - kube and its percentage of the kube median. The restricted N2.1 baseline (job-level metrics only, re-derived from the committed events) sits beside it, labelled "not comparable, context only".
+- Repeatability: the prereg 5% rule is applied to each side on the metrics it names that apply (utilisation, wait_p95_s, wait_p95_s_train). Inference p95 is not evaluable: the subset has no inference jobs.
+- Verdict: descriptive. docs/prereg.md sets no SLURM threshold, and none is invented or added here.
+**Strongest argument against:** The restricted baseline needs no new runs, and a reader may expect the comparison to be against the committed baseline.
+**Why it loses:** Its waits are measured under more load than the SLURM side carries, and with no way to correct for it. The fresh kube set costs about 25 minutes of laptop time ($0). The restricted numbers stay visible, so the size of the load effect can be seen.
+**Reopen if:** the owner adds a SLURM threshold to the prereg (then the comparison gets a verdict), or the subset changes (then both sides rerun).
+
 ## Owner-written decisions
 
 The owner writes these entries himself, in his own words, once the evidence exists. Build sessions leave them alone and never draft them.

@@ -16,23 +16,51 @@
     "raw/default-synthetic-v1-seed42-20261205T190829Z-r2/nodes.jsonl": "7e05aa5d24f00656db35751626a2fc3dbf4b1499295b3b1c349cd5f939f0d1ee",
     "raw/default-synthetic-v1-seed42-20261205T190829Z-r2/run.json": "7ff0751247cdb2326ee9aefd659992fb49002eac6e41e568c7db2e98efcf9b3b",
     "raw/default-synthetic-v1-seed42-20261205T190829Z-r2/summary.json": "0a1a068c0b9ba74590024a42cc706fa8951e9074ebeaf4a3f0a88df38ae7c194",
-    "summaries/default-synthetic-v1-seed42-20261205T190829Z.json": "bb2fc035c1d72588d836b983e8cf375995d62a349b0531c8f140c1e676388e21"
+    "raw/slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r0/events.jsonl": "48c473f09d445312ac99b52bb68bf715ddf85d7b29bf367104ad5211b8fa5f17",
+    "raw/slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r0/jobcomp.jsonl": "5826f2dcfe9afd8a461d94d71b576fe1a17387e66dfcd1b2b56d9c91db43fc7a",
+    "raw/slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r0/jobs.jsonl": "4fbcbda1f61b4e96e1f39e6db1a6d293b6f55f6db3c5e7012c51ab68ef52cb59",
+    "raw/slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r0/nodes.jsonl": "a45d08f62081e1b099122f66ede509d565e79bf4076772b0473600e74b151ca2",
+    "raw/slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r0/run.json": "bc3da27038ef4179863077c651756de1527c6a55493aa233cf8763a709acb632",
+    "raw/slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r0/summary.json": "4790566fa8983bca12e942f831a16c0c035f95bb800a5c157916726511839cf3",
+    "raw/slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r1/events.jsonl": "99bd81843eff7ce4702431f01fb6a3a03c43b80152993fd28940d0026a5fadd8",
+    "raw/slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r1/jobcomp.jsonl": "77a751e8053b365234da6dd046a7a79069959b8312d1301a4b8c748a94fad818",
+    "raw/slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r1/jobs.jsonl": "8e7c02f076509f6d325188a2dd8c68a2661e4491abfc961bd2cab9d9941cc02f",
+    "raw/slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r1/nodes.jsonl": "f35be0e558d702fe6a81943ef81a4dbbe4a14115398f93eb35eedcc2ec093b42",
+    "raw/slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r1/run.json": "80f402f4619baaa06c0ffe3f3c69052a9853d186b66753a34a63da5f87b4ca9c",
+    "raw/slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r1/summary.json": "3b5fbf9c4ae0cbc9a924f4621a493a55d6a46417311926c58e7dd447520653bf",
+    "raw/slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r2/events.jsonl": "7bc9343368ad0e13464911cd13821af47ef61bee83e87fda6e72a2bb1b77e348",
+    "raw/slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r2/jobcomp.jsonl": "8ce524e4872bac5aa2e46cbd9ecda2e2ef060bf3813fb108df016bdce3ca76b2",
+    "raw/slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r2/jobs.jsonl": "e32a7abbcede9fcc2db103cfedc4340df4340bdc633eec13922d78f1f89eacbc",
+    "raw/slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r2/nodes.jsonl": "e18f689e3562f11039d1e2ce1643d8bafd80306fda5e5a2dd0d312fefa9d6403",
+    "raw/slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r2/run.json": "d44cb77bbd732eb410d3e0b38092c2832651f391839167ced1ebcd1e2e491317",
+    "raw/slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r2/summary.json": "e0b894066dd76cedbcab4aafc9160940dbf16834b4ca7178aa06054ce815b809",
+    "summaries/default-synthetic-v1-seed42-20261205T190829Z.json": "fdac32d64d961ae3d23fd6540832deba60514652817818d893a8c4220a2dea20",
+    "summaries/slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z.json": "dee2b7863442dc2b647470f590b3f19c1a32c7fc9708cb0750338a36c1f5a18c"
   },
   "ibench_version": "0.2.0",
   "runs": [
     "default-synthetic-v1-seed42-20261205T190829Z-r0",
     "default-synthetic-v1-seed42-20261205T190829Z-r1",
-    "default-synthetic-v1-seed42-20261205T190829Z-r2"
+    "default-synthetic-v1-seed42-20261205T190829Z-r2",
+    "slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r0",
+    "slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r1",
+    "slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r2"
   ],
   "schema_version": "gcs-results-1",
   "simulated_runs": [
     "default-synthetic-v1-seed42-20261205T190829Z-r0",
     "default-synthetic-v1-seed42-20261205T190829Z-r1",
-    "default-synthetic-v1-seed42-20261205T190829Z-r2"
+    "default-synthetic-v1-seed42-20261205T190829Z-r2",
+    "slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r0",
+    "slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r1",
+    "slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r2"
   ],
   "synthetic_runs": [
     "default-synthetic-v1-seed42-20261205T190829Z-r0",
     "default-synthetic-v1-seed42-20261205T190829Z-r1",
-    "default-synthetic-v1-seed42-20261205T190829Z-r2"
+    "default-synthetic-v1-seed42-20261205T190829Z-r2",
+    "slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r0",
+    "slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r1",
+    "slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r2"
   ]
 }

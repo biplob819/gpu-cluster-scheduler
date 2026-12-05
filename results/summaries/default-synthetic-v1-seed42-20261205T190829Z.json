@@ -134,6 +134,7 @@
     "default-synthetic-v1-seed42-20261205T190829Z-r1",
     "default-synthetic-v1-seed42-20261205T190829Z-r2"
   ],
+  "scheduler": "kubernetes",
   "set_id": "20261205T190829Z",
   "simulated": true,
   "speedup": 30.0,
