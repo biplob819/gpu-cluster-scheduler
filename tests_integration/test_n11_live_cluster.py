@@ -3,6 +3,7 @@
 Not collected by the normal suite (D-3). Without the cluster every test here fails; nothing is skipped.
 """
 import json
+import os
 import subprocess
 import time
 import urllib.parse
@@ -10,9 +11,11 @@ import uuid
 
 import pytest
 
-from gcs.cluster import SIM_NODES
+from gcs.cluster import DEFAULT_CLUSTER, sim_nodes
 
-CONTEXT = "kind-gcs"
+CLUSTER = os.environ.get("GCS_CLUSTER", DEFAULT_CLUSTER)  # `make test-integration CLUSTER=...` sets it
+CONTEXT = f"kind-{CLUSTER}"
+SIM_NODES = sim_nodes(CLUSTER)
 PAUSE = "registry.k8s.io/pause:3.10"
 BY_GPUS = {n.name: n.gpus for n in SIM_NODES}
 BIG = next(n.name for n in SIM_NODES if n.gpus == 8)
@@ -90,8 +93,8 @@ def test_workers_advertise_simulated_gpus():
         assert n["metadata"]["labels"]["nvidia.com/gpu.product"] == spec.model
         assert n["metadata"]["labels"]["gcs.simulated/gpu"] == "true"
     others = [name for name in nodes if name not in BY_GPUS]
-    assert others == ["gcs-control-plane"]
-    assert "nvidia.com/gpu" not in nodes["gcs-control-plane"]["status"]["capacity"]
+    assert others == [f"{CLUSTER}-control-plane"]
+    assert "nvidia.com/gpu" not in nodes[f"{CLUSTER}-control-plane"]["status"]["capacity"]
 
 
 def test_gpu_pods_schedule_only_where_capacity_exists(ns):
@@ -140,6 +143,27 @@ def test_exporter_metrics_follow_which_pods_hold_which_gpus(ns):
     kubectl("-n", ns, "delete", "pod", "holder", "--wait=true", "--timeout=60s")
     wait(lambda: not any('pod="holder"' in ln for ln in metric_lines("gcs_simulated_dcgm_fi_dev_gpu_util")),
          what="the GPUs to be released")
+
+
+def gpus_held_by(pod):
+    return sorted(ln.split('gpu="', 1)[1].split('"', 1)[0] for ln in metric_lines("gcs_simulated_dcgm_fi_dev_gpu_util")
+                  if f'pod="{pod}"' in ln)
+
+
+def test_gpu_indices_stay_with_their_pod_when_an_older_pod_goes(ns):
+    """A running pod's simulated GPUs never move: deleting an older pod on the same node frees only its GPUs."""
+    make_pod(ns, "older", 2, node=BIG)
+    assert wait(lambda: node_of(ns, "older"), what="older to bind") == BIG
+    wait(lambda: len(gpus_held_by("older")) == 2, what="the exporter to see older")
+    make_pod(ns, "younger", 2, node=BIG)
+    assert wait(lambda: node_of(ns, "younger"), what="younger to bind") == BIG
+    before = wait(lambda: (g := gpus_held_by("younger")) and len(g) == 2 and g, what="the exporter to see younger")
+    assert set(before).isdisjoint(gpus_held_by("older"))
+    kubectl("-n", ns, "delete", "pod", "older", "--wait=true", "--timeout=60s")
+    wait(lambda: not gpus_held_by("older"), what="older's GPUs to be released")
+    after = gpus_held_by("younger")
+    assert after == before, f"younger's GPUs moved from {before} to {after}"
+    print(f"younger kept GPUs {after} on {BIG} after older was deleted")
 
 
 def test_prometheus_scrapes_the_simulated_exporter():

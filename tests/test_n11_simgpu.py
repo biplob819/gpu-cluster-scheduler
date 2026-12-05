@@ -22,7 +22,7 @@ def node(name, gpus, *, simulated=True, model="simulated-L4", mem=23034):
 
 
 def pod(name, gpus, node_name=None, *, created="2026-12-05T10:00:00Z", phase="Running", ns="default",
-        annotations=None, init_gpus=None, request_only=False):
+        annotations=None, init_gpus=None, request_only=False, uid=None):
     res = {simgpu.GPU_RESOURCE: str(gpus)}
     resources = {"requests": res} if request_only else {"limits": res}
     spec = {"containers": [{"name": "main", "resources": resources}]}
@@ -30,7 +30,7 @@ def pod(name, gpus, node_name=None, *, created="2026-12-05T10:00:00Z", phase="Ru
         spec["initContainers"] = [{"name": "init", "resources": {"limits": {simgpu.GPU_RESOURCE: str(init_gpus)}}}]
     if node_name:
         spec["nodeName"] = node_name
-    return {"metadata": {"name": name, "namespace": ns, "creationTimestamp": created,
+    return {"metadata": {"name": name, "namespace": ns, "creationTimestamp": created, "uid": uid or f"uid-{ns}-{name}",
                          "annotations": annotations or {}},
             "spec": spec, "status": {"phase": phase}}
 
@@ -82,6 +82,75 @@ def test_gpus_are_assigned_from_the_pods_bound_to_each_node():
     assert {lab["pod"] for n, lab, v in s if n == util and lab["Hostname"] == "n1"} == {"a", "b", ""}
     assert len([1 for n, _, _ in s if n == util]) == 12  # one series per simulated GPU
 
+    # GPUs stick to their pod across scrapes: deleting an older pod never moves a running one
+    alloc = simgpu.Allocator()
+    alloc.assign(nodes, claims)
+    rest = [c for c in claims if c.name != "a"]
+    assert names(alloc.assign(nodes, rest))["n1"] == [None, None, "b", None]
+    # and a late-binding older pod takes free GPUs instead of displacing younger ones
+    late = simgpu.pod_claims({"items": [pod("old", 2, "n1", created="2026-12-05T09:00:00Z")]})
+    assert names(alloc.assign(nodes, rest + late))["n1"] == ["old", "old", "b", None]
+
+
+def names(slots):
+    return {n: [c.name if c else None for c in v] for n, v in slots.items()}
+
+
+def test_deleting_an_older_pod_does_not_move_a_running_pod():
+    nodes = simgpu.sim_nodes({"items": [node("n1", 4)]})
+    a = pod("a", 2, "n1", created="2026-12-05T10:00:01Z")
+    b = pod("b", 1, "n1", created="2026-12-05T10:00:02Z")
+    alloc = simgpu.Allocator()
+    assert names(alloc.assign(nodes, simgpu.pod_claims({"items": [a, b]})))["n1"] == ["a", "a", "b", None]
+    assert names(alloc.assign(nodes, simgpu.pod_claims({"items": [b]})))["n1"] == [None, None, "b", None]
+    c = pod("c", 3, "n1", created="2026-12-05T10:00:03Z")
+    assert names(alloc.assign(nodes, simgpu.pod_claims({"items": [b, c]})))["n1"] == ["c", "c", "b", "c"]
+    b["status"]["phase"] = "Succeeded"  # finished pods release their GPUs
+    assert names(alloc.assign(nodes, simgpu.pod_claims({"items": [b, c]})))["n1"] == ["c", "c", None, "c"]
+    assert alloc.held_uids() == {"uid-default-c"}
+
+
+def test_an_older_pod_binding_late_does_not_displace_younger_pods():
+    nodes = simgpu.sim_nodes({"items": [node("n1", 4)]})
+    young = pod("young", 2, "n1", created="2026-12-05T10:00:05Z")
+    old_unbound = pod("old", 2, None, created="2026-12-05T10:00:01Z")
+    alloc = simgpu.Allocator()
+    assert names(alloc.assign(nodes, simgpu.pod_claims({"items": [young, old_unbound]})))["n1"] == \
+        ["young", "young", None, None]
+    old_bound = pod("old", 2, "n1", created="2026-12-05T10:00:01Z")
+    assert names(alloc.assign(nodes, simgpu.pod_claims({"items": [young, old_bound]})))["n1"] == \
+        ["young", "young", "old", "old"]
+
+
+def test_a_recreated_pod_with_the_same_name_is_a_new_claim():
+    nodes = simgpu.sim_nodes({"items": [node("n1", 4)]})
+    alloc = simgpu.Allocator()
+    first = [pod("x", 1, "n1", uid="u1", created="2026-12-05T10:00:01Z"),
+             pod("y", 1, "n1", uid="u2", created="2026-12-05T10:00:02Z")]
+    assert names(alloc.assign(nodes, simgpu.pod_claims({"items": first})))["n1"] == ["x", "y", None, None]
+    again = [pod("x", 2, "n1", uid="u3", created="2026-12-05T10:00:09Z"), first[1]]
+    assert names(alloc.assign(nodes, simgpu.pod_claims({"items": again})))["n1"] == ["x", "y", "x", None]
+
+
+def test_the_server_keeps_assignments_between_scrapes():
+    api = FakeApi({"items": [node("n1", 4)]}, {"items": [pod("a", 2, "n1", created="2026-12-05T10:00:01Z"),
+                                                       pod("b", 2, "n1", created="2026-12-05T10:00:02Z")]})
+    httpd = simgpu.make_server(api, "127.0.0.1", 0)
+    t = threading.Thread(target=httpd.serve_forever, daemon=True)
+    t.start()
+    url = f"http://127.0.0.1:{httpd.server_address[1]}/metrics"
+    try:
+        def gpus_of(p):
+            with urllib.request.urlopen(url, timeout=5) as r:
+                s = parse(r.read().decode())
+            return sorted(lab["gpu"] for n, lab, _ in s if n == "gcs_simulated_dcgm_fi_dev_gpu_util" and lab["pod"] == p)
+        assert gpus_of("b") == ["2", "3"]
+        api.data["/api/v1/pods"]["items"].pop(0)  # the older pod is deleted
+        assert gpus_of("b") == ["2", "3"]
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
 
 def test_finished_and_unbound_pods_hold_no_gpus():
     nodes = simgpu.sim_nodes({"items": [node("n1", 4)]})
@@ -115,6 +184,26 @@ def test_pod_gpu_count_reads_limits_requests_and_init_containers():
     two["spec"]["containers"].append({"name": "side", "resources": {"limits": {simgpu.GPU_RESOURCE: "2"}}})
     assert simgpu.pod_gpus(two) == 3
     assert simgpu.pod_gpus({"spec": {"containers": [{"name": "c"}]}}) == 0
+
+
+def _init(gpus, sidecar=False):
+    c = {"name": f"i{gpus}", "resources": {"limits": {simgpu.GPU_RESOURCE: str(gpus)}}}
+    if sidecar:
+        c["restartPolicy"] = "Always"
+    return c
+
+
+@pytest.mark.parametrize(("inits", "main", "want"), [
+    ([_init(1, sidecar=True)], 2, 3),                    # a sidecar runs alongside the main containers
+    ([_init(1, sidecar=True), _init(4)], 2, 5),          # a regular init after a sidecar runs next to it
+    ([_init(4), _init(1, sidecar=True)], 2, 4),          # a regular init before the sidecar runs alone
+    ([_init(2, sidecar=True), _init(1, sidecar=True)], 1, 4),
+    ([_init(3)], 1, 3),
+])
+def test_sidecar_init_containers_count_like_the_scheduler(inits, main, want):
+    p = pod("x", main)
+    p["spec"]["initContainers"] = inits
+    assert simgpu.pod_gpus(p) == want
 
 
 def test_annotations_are_clamped_and_defaulted():

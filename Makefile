@@ -1,6 +1,7 @@
 # Laptop cluster with SIMULATED GPUs (N1.1). Docker comes from whatever DOCKER_CONTEXT / DOCKER_HOST you
-# export; `make docker-info` prints which daemon kind will use. Every kubectl call names the kind-gcs context.
-CLUSTER := gcs
+# export; `make docker-info` prints which daemon kind will use. CLUSTER=<name> (default gcs) reaches kind, kubectl
+# (context kind-<name>), patch-gpus and the integration tests.
+CLUSTER ?= gcs
 KCTX := kind-$(CLUSTER)
 KUBECTL := kubectl --context $(KCTX)
 PY := uv run python
@@ -23,7 +24,7 @@ kind-up:
 	@kind get clusters | grep -qx $(CLUSTER) || kind create cluster --name $(CLUSTER) --config cluster/kind.yaml --wait 180s
 
 gpus:
-	$(PY) -m gcs.cluster patch-gpus
+	$(PY) -m gcs.cluster patch-gpus --cluster $(CLUSTER)
 
 monitoring:
 	$(KUBECTL) apply -f cluster/monitoring/namespace.yaml
@@ -40,7 +41,7 @@ test:
 	PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 uv run pytest -q -c pyproject.toml -o addopts=
 
 test-integration:
-	PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 uv run pytest -q -c pyproject.toml -o addopts= tests_integration -rA -s
+	GCS_CLUSTER=$(CLUSTER) PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 uv run pytest -q -c pyproject.toml -o addopts= tests_integration -rA -s
 
 clean-cluster:
 	kind delete cluster --name $(CLUSTER)

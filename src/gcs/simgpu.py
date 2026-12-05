@@ -8,8 +8,10 @@ decides which pod holds which simulated GPU, and reports per-GPU utilisation and
   `gcs.simulated/gpu-mem-mib`, per GPU), defaulting to 90% and half the GPU's memory;
 - a free GPU reports 0.
 
-Assignment per node is deterministic: pods bound to the node and not finished, ordered by creation time then
-namespace/name, take the lowest free indices, all or nothing. Every metric name starts `gcs_simulated_` and
+GPU indices stick to their pod (keyed by pod uid) for as long as the exporter runs: a claim keeps its indices
+until the pod finishes, is deleted or leaves the node, and is never reshuffled when other pods come and go. New
+claims, ordered by creation time then namespace/name, take the lowest free indices, all or nothing. Known limit:
+the map lives in the exporter's memory, so an exporter restart re-derives it from that same order. Every metric name starts `gcs_simulated_` and
 every sample carries `simulated="true"`. Names mirror the DCGM exporter's (DCGM_FI_DEV_GPU_UTIL, _FB_USED,
 _FB_FREE) so dashboards carry over to the real-VM run, where the real exporter is used.
 
@@ -25,6 +27,7 @@ import json
 import os
 import ssl
 import sys
+import threading
 import urllib.request
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -58,6 +61,7 @@ class SimGpuNode:
 
 @dataclass(frozen=True)
 class PodClaim:
+    uid: str
     namespace: str
     name: str
     node: str
@@ -101,11 +105,24 @@ def _container_gpus(c: dict) -> int:
 
 
 def pod_gpus(pod: dict) -> int:
-    """Effective GPU request: max(sum over containers, largest init container), as the scheduler counts it."""
+    """Effective GPU request, counted as the scheduler counts it.
+
+    Sidecar init containers (restartPolicy: Always) keep running, so they add to the main containers and to every
+    init container that starts after them. Pod request = max(sum(containers) + sum(sidecars), max over each init
+    container of (its request + sidecars started before it)).
+    """
     spec = pod.get("spec", {})
-    main = sum(_container_gpus(c) for c in spec.get("containers", []))
-    init = max((_container_gpus(c) for c in spec.get("initContainers", [])), default=0)
-    return max(main, init)
+    sidecars = 0
+    init_peak = 0
+    for c in spec.get("initContainers", []):
+        g = _container_gpus(c)
+        if c.get("restartPolicy") == "Always":
+            sidecars += g
+            init_peak = max(init_peak, sidecars)
+        else:
+            init_peak = max(init_peak, g + sidecars)
+    main = sum(_container_gpus(c) for c in spec.get("containers", [])) + sidecars
+    return max(main, init_peak)
 
 
 def _annotation(meta: dict, key: str) -> int | None:
@@ -127,29 +144,55 @@ def pod_claims(pod_list: dict) -> list[PodClaim]:
         if not node or gpus <= 0 or p.get("status", {}).get("phase") in FINISHED:
             continue
         meta = p.get("metadata", {})
-        out.append(PodClaim(meta.get("namespace", ""), meta.get("name", ""), node, gpus,
+        uid = meta.get("uid") or f"{meta.get('namespace', '')}/{meta.get('name', '')}"
+        out.append(PodClaim(uid, meta.get("namespace", ""), meta.get("name", ""), node, gpus,
                             meta.get("creationTimestamp", ""),
                             _annotation(meta, UTIL_ANNOTATION), _annotation(meta, MEM_ANNOTATION)))
     return out
 
 
-def assign(nodes: list[SimGpuNode], claims: list[PodClaim]) -> dict[str, list[PodClaim | None]]:
-    """Per node, which claim holds each GPU index (None = free)."""
-    slots: dict[str, list[PodClaim | None]] = {n.name: [None] * n.gpus for n in nodes}
-    for c in sorted(claims, key=lambda c: (c.created, c.namespace, c.name)):
-        node = slots.get(c.node)
-        if node is None:
-            continue
-        free = [i for i, s in enumerate(node) if s is None]
-        if len(free) < c.gpus:
-            continue  # cannot happen under the scheduler; never hand out part of a request
-        for i in free[: c.gpus]:
-            node[i] = c
-    return slots
+class Allocator:
+    """Sticky GPU indices: pod uid -> (node, indices), kept across scrapes."""
+
+    def __init__(self) -> None:
+        self._held: dict[str, tuple[str, tuple[int, ...]]] = {}
+
+    def held_uids(self) -> set[str]:
+        return set(self._held)
+
+    def assign(self, nodes: list[SimGpuNode], claims: list[PodClaim]) -> dict[str, list[PodClaim | None]]:
+        """Per node, which claim holds each GPU index (None = free)."""
+        sizes = {n.name: n.gpus for n in nodes}
+        current = {c.uid: c for c in claims}
+        # release only what is gone: finished or deleted pods, a pod on another node, a node that shrank
+        for uid, (node, idx) in list(self._held.items()):
+            c = current.get(uid)
+            if c is None or c.node != node or node not in sizes or max(idx) >= sizes[node]:
+                del self._held[uid]
+        slots: dict[str, list[PodClaim | None]] = {n.name: [None] * n.gpus for n in nodes}
+        for uid, (node, idx) in self._held.items():
+            for i in idx:
+                slots[node][i] = current[uid]
+        for c in sorted(claims, key=lambda c: (c.created, c.namespace, c.name)):
+            node = slots.get(c.node)
+            if c.uid in self._held or node is None:
+                continue
+            free = [i for i, s in enumerate(node) if s is None]
+            if len(free) < c.gpus:
+                continue  # cannot happen under the scheduler; never hand out part of a request
+            for i in free[: c.gpus]:
+                node[i] = c
+            self._held[c.uid] = (c.node, tuple(free[: c.gpus]))
+        return slots
 
 
-def samples(nodes: list[SimGpuNode], claims: list[PodClaim]) -> list[Sample]:
-    slots = assign(nodes, claims)
+def assign(nodes: list[SimGpuNode], claims: list[PodClaim],
+           allocator: Allocator | None = None) -> dict[str, list[PodClaim | None]]:
+    return (allocator or Allocator()).assign(nodes, claims)
+
+
+def samples(nodes: list[SimGpuNode], claims: list[PodClaim], allocator: Allocator | None = None) -> list[Sample]:
+    slots = assign(nodes, claims, allocator)
     out: list[Sample] = []
     for n in nodes:
         for i, c in enumerate(slots[n.name]):
@@ -208,21 +251,26 @@ class InClusterApi:
             return json.load(r)
 
 
-def collect(api) -> str:
+def collect(api, allocator: Allocator | None = None) -> str:
     try:
         nodes = sim_nodes(api.get("/api/v1/nodes"))
         claims = pod_claims(api.get("/api/v1/pods"))
     except (OSError, ValueError, KeyError) as exc:  # report the failure; never serve stale or invented numbers
         print(f"simgpu: scrape failed: {exc!r}", file=sys.stderr)
         return render([scrape_ok_sample(False)])
-    return render(samples(nodes, claims) + [scrape_ok_sample(True)])
+    return render(samples(nodes, claims, allocator) + [scrape_ok_sample(True)])
 
 
 def make_server(api, host: str, port: int) -> ThreadingHTTPServer:
+    allocator = Allocator()  # one map for the server's lifetime, so GPUs stay with their pods between scrapes
+    lock = threading.Lock()
+
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             if self.path == "/metrics":
-                body, ctype = collect(api).encode(), "text/plain; version=0.0.4; charset=utf-8"
+                with lock:
+                    body = collect(api, allocator).encode()
+                ctype = "text/plain; version=0.0.4; charset=utf-8"
             elif self.path == "/healthz":
                 body, ctype = b"ok\n", "text/plain"
             else:

@@ -26,10 +26,10 @@ measured run (nothing here produces results/).
   documented way to advertise an extended resource. No device-plugin image to build or load. Rejected:
   a device-plugin stub (gRPC server, image build, more moving parts for no scheduling difference).
   Recorded as D-2.
-- The node mix lives in one Python table (`gcs.cluster.SIM_NODES`); `cluster/kind.yaml` and the status
+- The node mix lives in one Python table (`gcs.cluster.GPU_MIX`); `cluster/kind.yaml` and the status
   patches are generated from it, and a test fails if the committed kind.yaml drifts.
 - The exporter assigns GPU indices per node deterministically: pods bound to the node that are not
-  finished, ordered by creation time then namespace/name, take the lowest free indices. A held GPU reports
+  finished, ordered by creation time then namespace/name, take the lowest free indices, and keep them (by pod uid) until the pod finishes or goes; nothing is reshuffled. A held GPU reports
   the pod's declared utilisation and memory (annotations, with defaults); a free one reports 0.
 - Every kubectl call names `--context kind-gcs`, so the tooling can never act on another cluster.
 - Integration tests live outside the default `testpaths` so the normal suite never collects (or skips) them;

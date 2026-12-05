@@ -59,11 +59,13 @@ def test_prometheus_scrapes_the_simulated_exporter():
 
 
 def test_exporter_rbac_is_read_only():
+    """Exactly what the exporter needs (it lists nodes and pods) and nothing that writes."""
     role = find("simgpu-exporter.yaml", "ClusterRole", "simgpu-exporter")
-    for rule in role["rules"]:
-        assert set(rule["verbs"]) <= {"get", "list", "watch"}, rule
-        assert set(rule["resources"]) <= {"nodes", "pods"}, rule
-        assert rule["apiGroups"] == [""]
+    assert role["rules"] == [{"apiGroups": [""], "resources": ["nodes", "pods"], "verbs": ["get", "list", "watch"]}]
+    dep = find("simgpu-exporter.yaml", "Deployment", "simgpu-exporter")["spec"]["template"]["spec"]
+    assert dep["serviceAccountName"] == "simgpu-exporter", "without it the pod runs as default and cannot list"
+    sa = find("simgpu-exporter.yaml", "ServiceAccount", "simgpu-exporter")
+    assert sa["metadata"]["namespace"] == "monitoring"
     binding = find("simgpu-exporter.yaml", "ClusterRoleBinding", "simgpu-exporter")
     assert binding["roleRef"]["name"] == "simgpu-exporter"
     assert binding["subjects"] == [{"kind": "ServiceAccount", "name": "simgpu-exporter", "namespace": "monitoring"}]
@@ -99,5 +101,34 @@ def test_integration_tests_live_outside_the_default_suite():
     assert not re.search(r"pytest\.(skip|importorskip|xfail)|mark\.(skip|skipif|xfail)", text), \
         "a missing cluster must fail, not skip"
     make = (ROOT / "Makefile").read_text()
-    assert ("test-integration:\n\tPYTEST_DISABLE_PLUGIN_AUTOLOAD=1 uv run pytest -q -c pyproject.toml -o addopts= "
-            "tests_integration") in make
+    assert ("test-integration:\n\tGCS_CLUSTER=$(CLUSTER) PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 uv run pytest -q "
+            "-c pyproject.toml -o addopts= tests_integration") in make
+
+
+def mounts(container):
+    return {m["name"]: m["mountPath"] for m in container["volumeMounts"]}
+
+
+def test_prometheus_and_grafana_read_their_config_from_where_it_is_mounted():
+    prom = find("prometheus.yaml", "Deployment", "prometheus")["spec"]["template"]["spec"]
+    pc = prom["containers"][0]
+    cfg_arg = [a for a in pc["args"] if a.startswith("--config.file=")]
+    vol = {v["name"]: v for v in prom["volumes"]}
+    key = next(iter(find("prometheus.yaml", "ConfigMap", "prometheus-config")["data"]))
+    assert vol["config"]["configMap"]["name"] == "prometheus-config"
+    assert cfg_arg == [f"--config.file={mounts(pc)['config']}/{key}"] == ["--config.file=/etc/prometheus/prometheus.yml"]
+    assert "--storage.tsdb.path=/prometheus" in pc["args"] and mounts(pc)["data"] == "/prometheus"
+
+    graf = find("grafana.yaml", "Deployment", "grafana")["spec"]["template"]["spec"]
+    gm = mounts(graf["containers"][0])
+    assert gm == {"datasources": "/etc/grafana/provisioning/datasources",
+                  "provider": "/etc/grafana/provisioning/dashboards",
+                  "dashboards": "/var/lib/grafana/dashboards"}
+    gvol = {v["name"]: v["configMap"]["name"] for v in graf["volumes"]}
+    assert gvol == {"datasources": "grafana-datasources", "provider": "grafana-dashboard-provider",
+                    "dashboards": "grafana-dashboards"}
+    provider = yaml.safe_load(find("grafana.yaml", "ConfigMap", "grafana-dashboard-provider")["data"]["provider.yaml"])
+    (prov,) = provider["providers"]
+    assert prov["type"] == "file" and prov["options"]["path"] == gm["dashboards"]
+    make = (ROOT / "Makefile").read_text()
+    assert "create configmap grafana-dashboards --from-file=cluster/monitoring/dashboards" in make

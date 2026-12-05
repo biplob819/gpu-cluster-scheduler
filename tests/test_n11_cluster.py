@@ -1,5 +1,6 @@
-"""N1.1: the kind cluster and its simulated GPU nodes, generated from one table (gcs.cluster.SIM_NODES)."""
+"""N1.1: the kind cluster and its simulated GPU nodes, generated from one table (gcs.cluster.GPU_MIX)."""
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -10,9 +11,46 @@ from gcs import cluster, simgpu
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_nodes_advertise_the_simulated_gpu_mix():
-    """Contract: kind creates the workers the patches name, each labelled with its simulated model, and the
-    status patch advertises exactly its GPU count as nvidia.com/gpu (what the scheduler reads)."""
+class FakeKube:
+    """Stands in for subprocess.run and the node listing: records every command, serves node status."""
+
+    def __init__(self, nodes, allocatable=True):
+        self.calls = []
+        self.nodes = nodes
+        self.allocatable = allocatable
+        self.patched = {}
+
+    def run(self, cmd, **kw):
+        self.calls.append((list(cmd), kw))
+        if "patch" in cmd:
+            self.patched[cmd[cmd.index("node") + 1]] = json.loads(cmd[cmd.index("-p") + 1])[0]["value"]
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    def get_nodes(self, name=cluster.DEFAULT_CLUSTER):
+        return {"items": [{"metadata": {"name": n.name}, "status": {
+            "capacity": {simgpu.GPU_RESOURCE: self.patched[n.name]} if n.name in self.patched else {},
+            "allocatable": ({simgpu.GPU_RESOURCE: self.patched[n.name]}
+                            if self.allocatable and n.name in self.patched else {})}} for n in self.nodes]}
+
+
+def make_targets():
+    """Makefile rules as {target: (prerequisites, [recipe lines])}."""
+    rules, cur = {}, None
+    for line in (ROOT / "Makefile").read_text().splitlines():
+        if line.startswith("\t") and cur:
+            rules[cur][1].append(line.strip())
+        elif ":" in line and not line.startswith(("#", ".", " ")) and ":=" not in line and "?=" not in line:
+            cur, deps = line.split(":", 1)
+            rules[cur] = (deps.split(), [])
+        else:
+            cur = None
+    return rules
+
+
+def test_nodes_advertise_the_simulated_gpu_mix(monkeypatch):
+    """Contract: kind creates the workers the patches name, each labelled with its simulated model; `make cluster`
+    runs `patch-gpus`, and `patch-gpus` really issues one status patch per worker advertising exactly its GPU
+    count as nvidia.com/gpu (what the scheduler reads)."""
     cfg = yaml.safe_load(cluster.to_yaml(cluster.kind_config()))
     assert cfg["kind"] == "Cluster" and cfg["apiVersion"] == "kind.x-k8s.io/v1alpha4" and cfg["name"] == "gcs"
     roles = [n["role"] for n in cfg["nodes"]]
@@ -28,11 +66,20 @@ def test_nodes_advertise_the_simulated_gpu_mix():
         assert labels["nvidia.com/gpu.product"] == spec.model and spec.model.startswith("simulated-")
         assert labels["nvidia.com/gpu.memory"] == str(spec.memory_mib)
         assert labels["nvidia.com/gpu.count"] == str(spec.gpus)
-        cmd = cluster.patch_command(spec)
-        assert cmd[:3] == ["kubectl", "--context", "kind-gcs"]
-        assert cmd[3:6] == ["patch", "node", spec.name] and "--subresource=status" in cmd and "--type=json" in cmd
-        patch = json.loads(cmd[cmd.index("-p") + 1])
-        assert patch == [{"op": "add", "path": "/status/capacity/nvidia.com~1gpu", "value": str(spec.gpus)}]
+    # the CLI entry point `make gpus` calls really patches every worker's status
+    fake = FakeKube(cluster.SIM_NODES)
+    monkeypatch.setattr(cluster.subprocess, "run", fake.run)
+    monkeypatch.setattr(cluster, "get_nodes", fake.get_nodes)
+    assert cluster.main(["patch-gpus", "--cluster", "gcs"]) == 0
+    patches = [(c, kw) for c, kw in fake.calls if "patch" in c]
+    assert [c for c, _ in patches] == [
+        ["kubectl", "--context", "kind-gcs", "patch", "node", n.name, "--subresource=status", "--type=json", "-p",
+         json.dumps([{"op": "add", "path": "/status/capacity/nvidia.com~1gpu", "value": str(n.gpus)}])]
+        for n in cluster.SIM_NODES]
+    assert all(kw.get("check") is True for _, kw in patches), "a failed patch must stop make cluster"
+    rules = make_targets()
+    assert rules["cluster"][0] == ["docker-info", "kind-up", "gpus", "monitoring"]
+    assert rules["gpus"][1] == ["$(PY) -m gcs.cluster patch-gpus --cluster $(CLUSTER)"]
     # the exporter reads back the same nodes from what the cluster advertises
     as_api = {"items": [{"metadata": {"name": w.name, "labels": cluster.node_labels(w)},
                          "status": {"capacity": {"nvidia.com/gpu": str(w.gpus)}}} for w in cluster.SIM_NODES]}
@@ -40,27 +87,54 @@ def test_nodes_advertise_the_simulated_gpu_mix():
         [(w.name, w.gpus, w.model, w.memory_mib) for w in cluster.SIM_NODES]
 
 
+def test_patch_gpus_fails_when_the_kubelet_never_reports_allocatable(monkeypatch, capsys):
+    fake = FakeKube(cluster.SIM_NODES, allocatable=False)
+    monkeypatch.setattr(cluster.subprocess, "run", fake.run)
+    monkeypatch.setattr(cluster, "get_nodes", fake.get_nodes)
+    monkeypatch.setattr(cluster.time, "sleep", lambda s: None)
+    assert cluster.patch_gpus("gcs", timeout=0) == 1
+    assert "allocatable=None" in capsys.readouterr().err
+
+
 def test_committed_kind_yaml_matches_the_generator():
     assert (ROOT / "cluster" / "kind.yaml").read_text() == cluster.kind_yaml(), \
         "cluster/kind.yaml drifted: run `uv run python -m gcs.cluster kind-config > cluster/kind.yaml`"
 
 
-def test_every_kubectl_call_names_the_gcs_context():
+def test_cluster_name_flows_from_the_makefile_to_every_command(monkeypatch):
+    """One source for the cluster name: CLUSTER= reaches kind, kubectl and patch-gpus, and node names follow it."""
+    out = subprocess.run(["make", "-n", "cluster", "test-integration", "clean-cluster", "CLUSTER=foo"], cwd=ROOT,
+                         check=True, capture_output=True, text=True).stdout
+    assert "kind create cluster --name foo --config cluster/kind.yaml" in out
+    assert "-m gcs.cluster patch-gpus --cluster foo" in out
+    assert "kubectl --context kind-foo apply" in out and "GCS_CLUSTER=foo " in out
+    assert "kind delete cluster --name foo" in out
+    assert "gcs" not in out.replace("gcs.cluster", "").replace("src/gcs/", ""), out
+    fake = FakeKube(cluster.sim_nodes("foo"))
+    monkeypatch.setattr(cluster.subprocess, "run", fake.run)
+    monkeypatch.setattr(cluster, "get_nodes", fake.get_nodes)
+    assert cluster.main(["patch-gpus", "--cluster", "foo"]) == 0
+    assert [c[:6] for c, _ in fake.calls] == [["kubectl", "--context", "kind-foo", "patch", "node", n]
+                                              for n in ("foo-worker", "foo-worker2", "foo-worker3")]
+
+
+def test_every_kubectl_call_names_the_cluster_context():
     """Safety: the tooling can never act on whatever cluster happens to be the current kubectl context."""
     assert cluster.kubectl("get", "nodes")[:3] == ["kubectl", "--context", "kind-gcs"]
+    assert cluster.kubectl("get", "nodes", cluster="x")[:3] == ["kubectl", "--context", "kind-x"]
     make = (ROOT / "Makefile").read_text().splitlines()
     assert "KUBECTL := kubectl --context $(KCTX)" in make and "KCTX := kind-$(CLUSTER)" in make
-    assert "CLUSTER := gcs" in make
+    assert "CLUSTER ?= gcs" in make
     raw = [ln for ln in make if "kubectl" in ln and not ln.startswith(("KUBECTL :=", "#"))]
     assert raw == [], f"call kubectl through $(KUBECTL) only: {raw}"
     it = (ROOT / "tests_integration" / "test_n11_live_cluster.py").read_text()
-    assert 'CONTEXT = "kind-gcs"' in it and it.count('"kubectl"') == 1
+    assert 'CONTEXT = f"kind-{CLUSTER}"' in it and it.count('"kubectl"') == 1
 
 
 def test_wait_for_gpus_requires_capacity_and_allocatable(monkeypatch):
     seen = {"gcs-worker": ("4", "4"), "gcs-worker2": ("4", None), "gcs-worker3": ("8", "8")}
 
-    def fake_nodes():
+    def fake_nodes(name="gcs"):
         return {"items": [{"metadata": {"name": n}, "status": {
             "capacity": {"nvidia.com/gpu": c}, "allocatable": ({"nvidia.com/gpu": a} if a else {})}}
             for n, (c, a) in seen.items()]}

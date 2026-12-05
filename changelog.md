@@ -20,3 +20,4 @@
 - 2026-12-05: `gcs.simgpu`: simulated DCGM-style exporter (stdlib only); per-GPU utilisation and memory follow which pods hold which GPUs; every metric `gcs_simulated_*` with `simulated="true"`.
 - 2026-12-05: Prometheus and Grafana as plain manifests with a provisioned "Simulated GPUs" dashboard (D-5).
 - 2026-12-05: unit tests in `tests/`; live-cluster tests in `tests_integration/` via `make test-integration`, outside the default suite (D-3); no CI kind job yet (D-4).
+- 2026-12-06: verifier fixes: sticky per-pod GPU indices in the exporter; unit tests for the real patch call, the `make cluster` recipe, exact RBAC, service account and config mount paths; one cluster name from `CLUSTER=` to kind, kubectl, patch-gpus and the integration tests; sidecar init containers counted; D-2 KWOK reasoning corrected.
