@@ -52,3 +52,10 @@ PASSED tests_integration/test_n11_live_cluster.py::test_grafana_serves_the_simul
 - CI kind job deferred to N2.1/N3.1 (D-4).
 
 **Now:** built; GC-01 left `building` for the verifier.
+
+## Verification (2026-12-06)
+- Verifier round 1 (a0f17b7): FAIL. Findings: GPU indices moved between scrapes; unit proofs passed on a broken cluster; cluster name hardcoded; sidecars under-counted; D-2 reasoning.
+- Builder fixes in 82bdb78.
+- Verifier round 2 (82bdb78): PASS. 18 earlier mutations plus 5 new all fail the unit suite. Integration 6/6 on `make cluster CLUSTER=gcs-verify2`. The exporter-restart reassignment limit is accepted as documented (simgpu.py docstring, README).
+- Open nit: the contract proof waits its real 90 s timeout when patch_gpus patches nothing. Fold it into N2.1.
+- GC-01 flipped green; converge N1.1 PASS (proofs-run 3/3).

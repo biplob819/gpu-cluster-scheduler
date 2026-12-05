@@ -15,7 +15,8 @@ Needs Docker, [kind](https://kind.sigs.k8s.io/) and kubectl. The GPUs are **simu
 advertise `nvidia.com/gpu` (2 nodes with 4 simulated L4s, 1 node with 8 simulated A100-80GBs) through a
 node-status patch, and a simulated DCGM-style exporter reports per-GPU utilisation and memory from the pods
 holding each GPU. Every simulated metric starts `gcs_simulated_` and carries `simulated="true"`; nothing in it is
-measured.
+measured. The exporter keeps each pod's GPU indices in memory, so after an exporter restart the
+per-GPU series may jump once as indices are reassigned in pod-creation order.
 
 ```bash
 make cluster            # kind cluster "gcs" + simulated GPUs + Prometheus + Grafana
