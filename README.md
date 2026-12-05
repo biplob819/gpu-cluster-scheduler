@@ -47,6 +47,25 @@ make report    # re-derive every number from the events; rebuild results/summari
 The metric formulas (queue wait, completion time, allocation share, fragmentation, makespan) are in
 [specs/N2.1-replay/spec.md](specs/N2.1-replay/spec.md).
 
+**Baseline (default kube-scheduler, SIMULATED GPUs, SYNTHETIC trace, speedup 30, 3 repeats).** Medians from
+[results/summaries/default-synthetic-v1-seed42-20261205T190829Z.json](results/summaries/default-synthetic-v1-seed42-20261205T190829Z.json),
+runs `default-synthetic-v1-seed42-20261205T190829Z-r0`, `-r1`, `-r2`:
+
+| Metric (trace seconds) | Median | Per repeat |
+| --- | --- | --- |
+| GPU allocation share (utilisation) | 0.654 | 0.655, 0.645, 0.654 |
+| Queue wait p50 / p95, all jobs | 0.4 s / 4,113 s | p95: 4,093, 4,297, 4,113 |
+| Queue wait p95, multi-GPU training | 5,543 s | 5,525, 5,728, 5,543 |
+| Job completion time p50 / p95 | 1,480 s / 5,939 s | |
+| Makespan | 13,661 s | 13,644, 13,847, 13,661 |
+| Fragmentation (mean) / time blocked by fragmentation | 0.327 / 4,681 s | |
+| GPU-hours held by partly started gangs | 4.72 | 4.72, 3.82, 4.73 |
+
+Prereg repeatability (3 repeats within 5%, (max - min) / median): **pass** for utilisation (1.5%), p95 wait
+(4.96%, just inside) and training p95 wait (3.7%). Inference p95 latency is not evaluable until its model is
+defined in N3.1 (docs/decisions.md D-9). These numbers come from a laptop with simulated GPUs and generated
+jobs; they show how the default scheduler behaves on this trace, not how any real cluster performs.
+
 Small-scale and hands-on by design: single node, one or two small GPUs, synthetic load. Anything simulated is labelled simulated.
 
 Licence: Apache-2.0.

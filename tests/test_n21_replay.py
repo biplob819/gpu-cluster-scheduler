@@ -75,8 +75,9 @@ def test_replay_submits_trace_jobs_at_compressed_times_and_collects_their_events
     for j in JOBS:
         b = bodies[j.job_id]
         assert b["spec"]["parallelism"] == j.gang_size
-        assert b["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]["nvidia.com/gpu"] == \
-            str(j.gpus_per_pod)
+        [c] = b["spec"]["template"]["spec"]["containers"]
+        assert c["resources"]["limits"]["nvidia.com/gpu"] == str(j.gpus_per_pod)
+        assert c["command"] == ["sleep", f"{j.duration_s / 30:.3f}"], "durations are compressed like arrivals"
     assert api.watching is None, "the watch is stopped when the run ends"
     by_pod = {}
     for e in out.events:
@@ -85,11 +86,15 @@ def test_replay_submits_trace_jobs_at_compressed_times_and_collects_their_events
     assert [(e["job_id"], e["t_s"]) for e in submits] == [(j.job_id, pytest.approx(j.submit_s)) for j in JOBS]
     pods = {k: v for k, v in by_pod.items() if k[1] is not None}
     assert len(pods) == sum(j.gang_size for j in JOBS)
-    for evs in pods.values():
+    duration = {j.job_id: j.duration_s for j in JOBS}
+    for (job_id, _), evs in pods.items():
         kinds = [e["event"] for e in evs if e["event"] != "pending"]
         assert kinds == ["created", "scheduled", "started", "finished"], kinds
         assert [e["t_s"] for e in evs] == sorted(e["t_s"] for e in evs)
         assert all(e["t_s"] == pytest.approx(e["t_real_s"] * 30) for e in evs)
+        at = {e["event"]: e["t_s"] for e in evs}
+        # the pod ran its compressed sleep: the fake ends it 0.2 real s (6 trace s) after the sleep
+        assert at["finished"] - at["started"] == pytest.approx(duration[job_id] + 6, abs=0.1)
     exp = by_pod[("j003-exp", "j003-exp-0")]
     pend = [e for e in exp if e["event"] == "pending"]
     assert len(pend) == 1 and "Insufficient nvidia.com/gpu" in pend[0]["detail"]

@@ -82,6 +82,11 @@ def test_metrics_on_a_hand_made_event_log():
     assert s["start_overhead_p50_s"] == 1 and s["preemptions"] == 0 and s["submit_lag_max_s"] == 0
     assert (s["n_jobs"], s["n_completed"], s["n_pods"]) == (3, 3, 5)
 
+    # bind jitter alone (no member waited) is partial GPU time but not a partially started gang
+    d3 = metrics.derive([ev(0, "g", "submit")] + pod_life("g", "g-0", 2, "n1", 1, 2.0, 3, 50)
+                        + pod_life("g", "g-1", 2, "n1", 1, 2.5, 3, 50), [job("g", "train", 2, 2, 0, 40)], CAP)
+    assert d3.jobs[0]["partial_gang_gpu_s"] == 1 and d3.summary["partial_gang_jobs"] == 0
+
     d2 = metrics.derive(EVENTS2, JOBS2, CAP)
     assert d2.summary["frag_blocked_s"] == 47
     assert d2.summary["fragmentation_mean"] == pytest.approx(23.1 / 65, abs=1e-6)

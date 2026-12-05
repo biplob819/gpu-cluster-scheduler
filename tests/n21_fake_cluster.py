@@ -1,8 +1,8 @@
 """A stand-in for gcs.kube.KubeCluster on a fake clock (test helper, not a test module).
 
 It keeps Jobs and pods in memory and runs a tiny first-fit scheduler: pods bind in creation order to the first
-node (by name) with enough free GPUs, start 0.1 s later, run the `sleep` from their command and end 0.2 s after
-it. Every state change is delivered as a Kubernetes-style watch event stamped with the fake time, the way the
+node (by name) with enough free GPUs, start 0.1 s later (plus `jitter` seconds per member index, so the pods of
+one gang start and end at different times), run the `sleep` from their command and end 0.2 s after it. Every state change is delivered as a Kubernetes-style watch event stamped with the fake time, the way the
 real client stamps events on receipt.
 """
 from __future__ import annotations
@@ -18,8 +18,11 @@ def pod_gpus(pod: dict) -> int:
 
 
 class FakeCluster:
-    def __init__(self, capacities: dict[str, int], start: float = 1000.0, pod_create_delay: float = 0.01):
+    def __init__(self, capacities: dict[str, int], start: float = 1000.0, pod_create_delay: float = 0.01,
+                 jitter: float = 1.0):
         self.capacities = dict(capacities)
+        self.jitter = jitter
+        self.index: dict[str, int] = {}
         self.t = start
         self.delay = pod_create_delay
         self.namespaces: dict[str, dict] = {}
@@ -63,6 +66,7 @@ class FakeCluster:
             pod = {"metadata": {"name": f"{body['metadata']['name']}-{i}", "namespace": namespace,
                                 "uid": f"uid-{next(self.uid)}", "labels": tmpl["metadata"]["labels"]},
                    "spec": tmpl["spec"], "status": {"phase": "Pending"}}
+            self.index[pod["metadata"]["uid"]] = i
             self.actions.append((self.t + self.delay, "create", pod))
 
     def poll(self, until: float) -> list[tuple[float, dict]]:
@@ -128,6 +132,6 @@ class FakeCluster:
             pod["spec"]["nodeName"] = node
             pod["status"] = {"phase": "Pending", "conditions": [{"type": "PodScheduled", "status": "True"}]}
             out.append(self._event("MODIFIED", pod))
-            self.actions.append((self.t + 0.1, "start", pod))
+            self.actions.append((self.t + 0.1 + self.jitter * self.index[pod["metadata"]["uid"]], "start", pod))
         self.queue = waiting
         return out

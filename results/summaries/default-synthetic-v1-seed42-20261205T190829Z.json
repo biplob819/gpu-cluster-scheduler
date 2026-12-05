@@ -1,0 +1,125 @@
+{
+  "medians": {
+    "frag_blocked_s": 4680.816,
+    "fragmentation_mean": 0.32736,
+    "idle_gpu_h": 21.021291,
+    "jct_p50_s": 1480.454,
+    "jct_p95_s": 5939.066,
+    "makespan_s": 13661.001,
+    "partial_gang_gpu_h": 4.719345,
+    "utilisation": 0.653774,
+    "wait_p50_s": 0.402,
+    "wait_p95_s": 4112.933,
+    "wait_p95_s_train": 5542.604
+  },
+  "not_evaluable": {
+    "inference_p95_ms": "not modelled at N2.1: the inference latency model (ibench service time plus queueing) is defined with the policies in N3.1 (D-9)"
+  },
+  "note": "SIMULATED GPUs on a laptop kind cluster; SYNTHETIC trace",
+  "per_repeat": {
+    "frag_blocked_s": [
+      4680.816,
+      5359.074,
+      4678.265
+    ],
+    "fragmentation_mean": [
+      0.328211,
+      0.326667,
+      0.32736
+    ],
+    "idle_gpu_h": [
+      20.943122,
+      21.860981,
+      21.021291
+    ],
+    "jct_p50_s": [
+      1480.454,
+      1438.133,
+      1488.201
+    ],
+    "jct_p95_s": [
+      5920.941,
+      6124.655,
+      5939.066
+    ],
+    "makespan_s": [
+      13644.194,
+      13846.62,
+      13661.001
+    ],
+    "partial_gang_gpu_h": [
+      4.719345,
+      3.816295,
+      4.725638
+    ],
+    "utilisation": [
+      0.654637,
+      0.644771,
+      0.653774
+    ],
+    "wait_p50_s": [
+      0.446,
+      0.402,
+      0.359
+    ],
+    "wait_p95_s": [
+      4093.366,
+      4297.3,
+      4112.933
+    ],
+    "wait_p95_s_train": [
+      5524.646,
+      5728.035,
+      5542.604
+    ]
+  },
+  "policy": "default",
+  "prereg_rule": "Across 3 repeats of the same policy on the same trace, utilisation, p95 wait and inference p95 agree within 5% ((max - min) / median).",
+  "prereg_sha": "5783f5ba8a2c8aa321881293bb101e3b42ab8425",
+  "repeatability": {
+    "utilisation": {
+      "median": 0.653774,
+      "note": null,
+      "spread": 0.015090841789364585,
+      "values": [
+        0.654637,
+        0.644771,
+        0.653774
+      ],
+      "within_5pct": true
+    },
+    "wait_p95_s": {
+      "median": 4112.933,
+      "note": null,
+      "spread": 0.04958359399484509,
+      "values": [
+        4093.366,
+        4297.3,
+        4112.933
+      ],
+      "within_5pct": true
+    },
+    "wait_p95_s_train": {
+      "median": 5542.604,
+      "note": null,
+      "spread": 0.03669556764293464,
+      "values": [
+        5524.646,
+        5728.035,
+        5542.604
+      ],
+      "within_5pct": true
+    }
+  },
+  "runs": [
+    "default-synthetic-v1-seed42-20261205T190829Z-r0",
+    "default-synthetic-v1-seed42-20261205T190829Z-r1",
+    "default-synthetic-v1-seed42-20261205T190829Z-r2"
+  ],
+  "set_id": "20261205T190829Z",
+  "simulated": true,
+  "speedup": 30.0,
+  "synthetic": true,
+  "trace_id": "synthetic-v1-seed42",
+  "verdict": "pass"
+}
