@@ -73,6 +73,34 @@ SUMMARY_FIELDS: dict[str, str] = {
 }
 
 
+# SLURM runs (N4.1, D-13) replace the Kubernetes-only run fields and tag every row with the scheduler. A run with
+# no `scheduler` field is a Kubernetes run (every N2.1 run predates the field and is never rewritten).
+SCHEDULERS = ("kubernetes", "slurm")
+SLURM_RUN_FIELDS: dict[str, str] = {
+    **{k: v for k, v in RUN_FIELDS.items() if k not in ("namespace", "k8s_version", "watch_reconnects")},
+    "scheduler": "str", "slurm_version": "str", "polls": "int", "poll_p50_s": "num", "jobcomp_max_dev_s": "num",
+    "slurm_conf_sha256": "str",
+}
+NO_INFER_NOTE = ("no inference jobs in this trace: the SLURM comparison runs the train + exp subset only "
+                 "(Tech Spec section 5)")
+NOTES = {"kubernetes": "SIMULATED GPUs on a laptop kind cluster",
+         "slurm": "SLURM in containers with SIMULATED GPUs (gres.conf over placeholder devices)"}
+
+
+def scheduler_of(run: dict) -> str:
+    return run.get("scheduler", "kubernetes")
+
+
+def field_sets(run: dict) -> dict[str, dict[str, str]]:
+    """The field lists a run's files are checked against: SLURM runs carry `scheduler` on every row."""
+    if scheduler_of(run) == "kubernetes":
+        return {"run": RUN_FIELDS, "events": EVENT_FIELDS, "jobs": JOB_FIELDS, "nodes": NODE_FIELDS,
+                "summary": SUMMARY_FIELDS}
+    tag = {"scheduler": "str"}
+    return {"run": SLURM_RUN_FIELDS, "events": {**EVENT_FIELDS, **tag}, "jobs": {**JOB_FIELDS, **tag},
+            "nodes": {**NODE_FIELDS, **tag}, "summary": {**SUMMARY_FIELDS, **tag}}
+
+
 class CollectError(ResultsError):
     """Raw results are missing, inconsistent, unflagged, or do not follow from their events."""
 
@@ -167,6 +195,8 @@ def parse_gpu_mix(text: str) -> dict[str, int]:
 def derived_rows(run: dict, events: list[dict], trace: traces.Trace, capacities: dict[str, int]) -> dict:
     """events.jsonl rows plus the jobs, nodes and summary they imply, each row tagged with run id and flags."""
     flags = {"simulated": run["simulated"], "synthetic": run["synthetic"]}
+    if scheduler_of(run) != "kubernetes":
+        flags = {"scheduler": scheduler_of(run), **flags}
     tag = {"run_id": run["run_id"], "policy": run["policy"]}
     plain = [{k: e[k] for k in ("t_s", "t_real_s", "job_id", "pod", "event", "node", "gpus", "detail")}
              for e in events]
@@ -189,6 +219,12 @@ def _flag_problems(run: dict, trace: traces.Trace) -> list[str]:
         p.append("a synthetic run's note must say SYNTHETIC")
     if "SIMULATED" not in run.get("note", ""):
         p.append("the run's note must say SIMULATED")
+    if scheduler_of(run) not in SCHEDULERS:
+        p.append(f"unknown scheduler {run.get('scheduler')!r}")
+    if run.get("policy", "").startswith("slurm") != (scheduler_of(run) == "slurm"):
+        p.append(f"policy {run.get('policy')!r} with scheduler {scheduler_of(run)!r}: a slurm policy runs on slurm")
+    if scheduler_of(run) == "slurm" and "SLURM" not in run.get("note", ""):
+        p.append("a SLURM run's note must say SLURM")
     return p
 
 
@@ -207,15 +243,16 @@ def write_run(results_dir: Path, run: dict, events: list[dict], trace: traces.Tr
     problems = _flag_problems(run, trace)
     if problems:
         raise CollectError(f"{run.get('run_id')}: " + "; ".join(problems))
-    _check(run, RUN_FIELDS, "run.json")
+    fs = field_sets(run)
+    _check(run, fs["run"], "run.json")
     d = Path(results_dir) / "raw" / run["run_id"]
     if d.exists():
         raise CollectError(f"raw run {run['run_id']} already exists")
     rows = derived_rows(run, events, trace, capacities)
-    for name, fields in (("events", EVENT_FIELDS), ("jobs", JOB_FIELDS), ("nodes", NODE_FIELDS)):
+    for name in ("events", "jobs", "nodes"):
         for i, r in enumerate(rows[name], 1):
-            _check(r, fields, f"{name}.jsonl:{i}")
-    _check(rows["summary"], SUMMARY_FIELDS, "summary.json")
+            _check(r, fs[name], f"{name}.jsonl:{i}")
+    _check(rows["summary"], fs["summary"], "summary.json")
     d.mkdir(parents=True)
     (d / "run.json").write_text(_dump(run))
     for name in ("events", "jobs", "nodes"):
@@ -232,9 +269,10 @@ def read_primary(d: Path) -> dict:
                "events": [json.loads(ln) for ln in (d / "events.jsonl").read_text().splitlines() if ln.strip()]}
     except (OSError, json.JSONDecodeError) as exc:
         raise CollectError(f"{d}: unreadable raw run: {exc}") from exc
-    _check(out["run"], RUN_FIELDS, f"{d.name}/run.json")
+    fs = field_sets(out["run"])
+    _check(out["run"], fs["run"], f"{d.name}/run.json")
     for i, r in enumerate(out["events"], 1):
-        _check(r, EVENT_FIELDS, f"{d.name}/events.jsonl:{i}")
+        _check(r, fs["events"], f"{d.name}/events.jsonl:{i}")
     return out
 
 
@@ -247,11 +285,12 @@ def read_run(d: Path) -> dict:
             out[name] = [json.loads(ln) for ln in (d / f"{name}.jsonl").read_text().splitlines() if ln.strip()]
     except (OSError, json.JSONDecodeError) as exc:
         raise CollectError(f"{d}: unreadable raw run: {exc}") from exc
-    _check(out["run"], RUN_FIELDS, f"{d.name}/run.json")
-    _check(out["summary"], SUMMARY_FIELDS, f"{d.name}/summary.json")
-    for name, fields in (("events", EVENT_FIELDS), ("jobs", JOB_FIELDS), ("nodes", NODE_FIELDS)):
+    fs = field_sets(out["run"])
+    _check(out["run"], fs["run"], f"{d.name}/run.json")
+    _check(out["summary"], fs["summary"], f"{d.name}/summary.json")
+    for name in ("events", "jobs", "nodes"):
         for i, r in enumerate(out[name], 1):
-            _check(r, fields, f"{d.name}/{name}.jsonl:{i}")
+            _check(r, fs[name], f"{d.name}/{name}.jsonl:{i}")
             if r["run_id"] != d.name:
                 raise CollectError(f"{d.name}/{name}.jsonl:{i} belongs to run {r['run_id']!r}")
     if out["run"]["run_id"] != d.name:
@@ -304,7 +343,7 @@ def verify_run(d: Path, traces_dir: Path, rederive: bool = False) -> dict:
     return r
 
 
-def prereg_verdict(rep: dict, not_evaluable: dict, n_runs: int) -> tuple[str, str]:
+def prereg_verdict(rep: dict, not_evaluable: dict, n_runs: int, why: dict | None = None) -> tuple[str, str]:
     """(status, verdict text). The text always says how many of the prereg's metrics were checked and names the
     ones that were not, so a partial check never reads as a bare pass."""
     missing = sorted(k for k, v in rep.items() if v["median"] is None and v["note"] and "missing" in v["note"])
@@ -317,7 +356,9 @@ def prereg_verdict(rep: dict, not_evaluable: dict, n_runs: int) -> tuple[str, st
     labels = list(dict.fromkeys(PREREG_LABELS.values()))
     skipped = list(dict.fromkeys(PREREG_LABELS[k] for k in not_evaluable))
     parts = [f"{len(labels) - len(skipped)} of {len(labels)} prereg metrics"]
-    parts += [f"{name} not evaluable, D-9" for name in skipped]
+    why = why or {}
+    parts += [f"{PREREG_LABELS[k]} not evaluable, {why.get(k, 'D-9')}"
+              for k in dict.fromkeys(k for k in not_evaluable if PREREG_LABELS[k] in skipped)]
     parts += [f"{k} missing in a repeat" for k in missing]
     return status, f"{status} ({'; '.join(parts)})"
 
@@ -332,17 +373,23 @@ def set_summary(runs: list[dict], annotations: dict | None = None) -> dict:
     first = runs[0]["run"]
     per = [{k: _clean(v) for k, v in r["summary"].items()} for r in runs]
     rep = metrics.repeatability(per, REPEAT_KEYS)
-    not_evaluable = {"inference_p95_ms": metrics.INFERENCE_NOTE}
-    status, verdict = prereg_verdict(rep, not_evaluable, len(runs))
+    scheduler = scheduler_of(first)
+    # a trace with no inference jobs (known only when every run carries its job rows) has no inference p95 at all
+    no_infer = all("jobs" in r for r in runs) and not any(j["kind"] == "infer" for r in runs for j in r["jobs"])
+    if no_infer:
+        not_evaluable, why = {"inference_p95_ms": NO_INFER_NOTE}, {"inference_p95_ms": "no inference jobs in this trace"}
+    else:
+        not_evaluable, why = {"inference_p95_ms": metrics.INFERENCE_NOTE}, {}
+    status, verdict = prereg_verdict(rep, not_evaluable, len(runs), why)
     out = {
-        "policy": first["policy"], "trace_id": first["trace_id"], "set_id": first["set_id"],
+        "policy": first["policy"], "scheduler": scheduler, "trace_id": first["trace_id"], "set_id": first["set_id"],
         "runs": [r["run"]["run_id"] for r in runs], "speedup": first["speedup"], "prereg_sha": first["prereg_sha"],
         "prereg_rule": REPEAT_RULE, "repeatability": rep, "verdict": verdict, "verdict_status": status,
         "medians": {k: (statistics.median(v) if None not in (v := [s.get(k) for s in per]) else None)
                     for k in HEADLINE},
         "per_repeat": {k: [s.get(k) for s in per] for k in HEADLINE},
         "not_evaluable": not_evaluable,
-        "note": "SIMULATED GPUs on a laptop kind cluster" + ("; SYNTHETIC trace" if first["synthetic"] else ""),
+        "note": NOTES[scheduler] + ("; SYNTHETIC trace" if first["synthetic"] else ""),
         "simulated": all(r["run"]["simulated"] for r in runs),
         "synthetic": any(r["run"]["synthetic"] for r in runs),
     }
@@ -362,12 +409,17 @@ def report(results_dir: Path, traces_dir: Path, write: bool = True, rederive: bo
     dirs = sorted(p for p in raw.iterdir() if p.is_dir()) if raw.is_dir() else []
     if not dirs:
         raise CollectError(f"no raw runs under {raw}")
-    return summarise(results_dir, [verify_run(d, traces_dir, rederive=rederive and write) for d in dirs], write=write)
+    return summarise(results_dir, [verify_run(d, traces_dir, rederive=rederive and write) for d in dirs], write=write,
+                     traces_dir=traces_dir)
 
 
-def summarise(results_dir: Path, runs: list[dict], write: bool = True) -> dict:
-    """Set summaries (one per policy, trace and set) and the manifest over every file under raw/ and summaries/."""
+def summarise(results_dir: Path, runs: list[dict], write: bool = True, traces_dir: Path | None = None) -> dict:
+    """Set summaries (one per policy, trace and set), the SLURM vs Kubernetes comparisons (N4.1), and the manifest
+    over every file under raw/, summaries/ and comparisons/."""
+    from gcs import compare
+
     results_dir = Path(results_dir)
+    traces_dir = Path(traces_dir) if traces_dir is not None else results_dir.parent / "traces"
     sets: dict[tuple, list[dict]] = {}
     for r in runs:
         sets.setdefault((r["run"]["policy"], r["run"]["trace_id"], r["run"]["set_id"]), []).append(r)
@@ -382,8 +434,18 @@ def summarise(results_dir: Path, runs: list[dict], write: bool = True) -> dict:
             path.write_text(text)
         elif not path.is_file() or path.read_text() != text:
             raise CollectError(f"{path} does not match its runs (run `make report`)")
+    cdir = results_dir / "comparisons"
+    for name, comp in compare.build_all(runs, traces_dir):
+        path = cdir / f"{name}.json"
+        text = _dump(comp)
+        if write:
+            cdir.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        elif not path.is_file() or path.read_text() != text:
+            raise CollectError(f"{path} does not match its runs (run `make report`)")
     raw = results_dir / "raw"
-    files = sorted(p for p in list(raw.rglob("*")) + list(sdir.glob("*.json")) + [ann_path] if p.is_file())
+    files = sorted(p for p in list(raw.rglob("*")) + list(sdir.glob("*.json")) + list(cdir.glob("*.json"))
+                   + [ann_path] if p.is_file())
     manifest = {
         "schema_version": RESULTS_SCHEMA, "ibench_version": ibench.__version__,
         "runs": sorted(r["run"]["run_id"] for r in runs),
@@ -410,6 +472,11 @@ def main(argv: list[str] | None = None) -> int:
     print(f"{len(m['runs'])} runs re-derived from their events (SIMULATED GPUs; "
           f"{len(m['synthetic_runs'])} from SYNTHETIC traces); {'checked' if args.check else 'wrote'} "
           f"{args.results}/manifest.json")
+    for c in sorted(Path(args.results, "comparisons").glob("*.json")):
+        d = json.loads(c.read_text())
+        print(f"  {c.name}: {d['verdict']}; " + ", ".join(
+            f"{k} slurm {d['rows'][k]['slurm']['median']} vs kube {d['rows'][k]['kube']['median']}"
+            for k in ("wait_p95_s", "utilisation", "makespan_s")))
     for s in sorted(Path(args.results, "summaries").glob("*.json")):
         d = json.loads(s.read_text())
         print(f"  {s.name}: verdict {d['verdict']}, medians " +

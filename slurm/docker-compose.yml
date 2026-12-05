@@ -1,0 +1,33 @@
+# SLURM in containers for the N4.1 comparison: slurmctld + three slurmd nodes with 4, 4 and 8 SIMULATED GPUs.
+# Start with `make slurm-up` (builds the image, writes nothing outside this folder's named volume).
+name: gcs-slurm
+services:
+  slurmctld:
+    image: gcs-slurm:24.11.5-1
+    container_name: gcs-slurm-ctld
+    hostname: slurmctld
+    command: ["ctld"]
+    volumes: [shared:/shared, ./etc:/etc/slurm:ro, ../src/gcs/slurm_agent.py:/opt/gcs/slurm_agent.py:ro]
+  c1:
+    image: gcs-slurm:24.11.5-1
+    container_name: gcs-slurm-c1
+    hostname: c1
+    command: ["node", "c1", "4"]
+    volumes: [shared:/shared, ./etc:/etc/slurm:ro]
+    depends_on: [slurmctld]
+  c2:
+    image: gcs-slurm:24.11.5-1
+    container_name: gcs-slurm-c2
+    hostname: c2
+    command: ["node", "c2", "4"]
+    volumes: [shared:/shared, ./etc:/etc/slurm:ro]
+    depends_on: [slurmctld]
+  c3:
+    image: gcs-slurm:24.11.5-1
+    container_name: gcs-slurm-c3
+    hostname: c3
+    command: ["node", "c3", "8"]
+    volumes: [shared:/shared, ./etc:/etc/slurm:ro]
+    depends_on: [slurmctld]
+volumes:
+  shared: {}

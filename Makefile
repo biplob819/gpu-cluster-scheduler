@@ -12,8 +12,13 @@ TRACE ?= synthetic-v1-seed42
 SEED ?= 42
 SPEEDUP ?= 30
 REPEATS ?= 3
+# SLURM comparison (N4.1). SLURM_IMAGE must match gcs.slurm.IMAGE; slurm/etc/*.conf come from `make slurm-conf`.
+SLURM_IMAGE := gcs-slurm:24.11.5-1
+SLURM_COMPOSE := docker compose -f slurm/docker-compose.yml
+SUBSET ?= trainexp-synthetic-v1-seed42
 
-.PHONY: help docker-info cluster kind-up gpus images monitoring kind-config trace replay report test test-integration clean-cluster
+.PHONY: help docker-info cluster kind-up gpus images monitoring kind-config trace replay report test test-integration clean-cluster \
+	trace-subset slurm-conf slurm-image slurm-up slurm-replay slurm-down test-integration-slurm
 
 help:
 	@echo "make cluster           kind cluster '$(CLUSTER)' + SIMULATED GPUs + replay image + Prometheus/Grafana"
@@ -23,6 +28,10 @@ help:
 	@echo "make test              unit tests (the normal suite, also run by CI)"
 	@echo "make test-integration  live-cluster tests (needs make cluster)"
 	@echo "make clean-cluster     delete the kind cluster"
+	@echo "make trace-subset      write traces/$(SUBSET), the train + exp jobs of traces/$(TRACE) (SLURM comparison)"
+	@echo "make slurm-up          SLURM in containers: slurmctld + 3 slurmd nodes with 4, 4, 8 SIMULATED GPUs"
+	@echo "make slurm-replay      replay traces/$(SUBSET) on SLURM at SPEEDUP x, REPEATS times -> results/raw/"
+	@echo "make slurm-down        remove the SLURM containers, network and volume"
 
 docker-info:
 	@docker context show
@@ -67,3 +76,25 @@ test-integration:
 
 clean-cluster:
 	kind delete cluster --name $(CLUSTER)
+
+trace-subset:
+	$(PY) -m gcs.traces subset --parent traces/$(TRACE) --kinds train,exp --out traces/$(SUBSET)
+
+slurm-conf:
+	$(PY) -m gcs.slurm conf
+
+slurm-image:
+	docker build -t $(SLURM_IMAGE) slurm
+
+slurm-up: docker-info slurm-image
+	$(SLURM_COMPOSE) up -d
+	$(PY) -m gcs.slurm wait
+
+slurm-replay:
+	$(PY) -m gcs.slurm run --trace traces/$(SUBSET) --speedup $(SPEEDUP) --repeats $(REPEATS) --results results
+
+slurm-down:
+	$(SLURM_COMPOSE) down -v --remove-orphans
+
+test-integration-slurm:
+	PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 uv run pytest -q -c pyproject.toml -o addopts= tests_integration_slurm -rA -s

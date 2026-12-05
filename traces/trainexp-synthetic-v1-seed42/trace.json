@@ -1,0 +1,12 @@
+{
+  "generator": "gcs.traces.subset v1 of synthetic-v1-seed42",
+  "jobs_sha256": "16810fac7295a5660deadb58b3552aa512ca27fdcd766ca691d53f10dd4e1f4e",
+  "n_jobs": 29,
+  "note": "SYNTHETIC trace: jobs are generated from a seed, not recorded; replayed on SIMULATED GPUs. This is the train+exp subset of synthetic-v1-seed42, jobs unchanged.",
+  "params": "{\"kinds\": [\"train\", \"exp\"], \"parent\": \"synthetic-v1-seed42\", \"parent_jobs_sha256\": \"f4792249892c565b638b590cc97be29c68961c13bdb97061a0b10e9ed7f3e416\"}",
+  "schema_version": "gcs-trace-1",
+  "seed": 42,
+  "simulated": true,
+  "synthetic": true,
+  "trace_id": "trainexp-synthetic-v1-seed42"
+}

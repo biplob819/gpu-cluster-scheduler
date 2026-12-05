@@ -204,6 +204,23 @@ def synthetic(seed: int, params: dict | None = None) -> Trace:
                       generator=f"gcs.traces.synthetic v{p['version']}", params=p)
 
 
+def subset(parent: Trace, kinds: tuple[str, ...] | list[str]) -> Trace:
+    """The parent's jobs of the given kinds, unchanged (same ids, arrivals, shapes, durations). Used for the SLURM
+    comparison's train + exp subset (N4.1). The id is the kinds joined, then the parent id."""
+    kinds = tuple(kinds)
+    bad = [k for k in kinds if k not in KINDS]
+    if bad or not kinds:
+        raise TraceError(f"unknown kind {bad} (known: {KINDS})")
+    jobs = [j for j in parent.jobs if j.kind in kinds]
+    pid = parent.meta["trace_id"]
+    note = (f"{SYNTHETIC_NOTE} This is the {'+'.join(kinds)} subset of {pid}, jobs unchanged."
+            if parent.meta["synthetic"] else f"Recorded trace: the {'+'.join(kinds)} subset of {pid}.")
+    return make_trace("".join(kinds) + "-" + pid, jobs, seed=parent.meta["seed"],
+                      generator=f"gcs.traces.subset v1 of {pid}",
+                      params={"parent": pid, "parent_jobs_sha256": parent.meta["jobs_sha256"], "kinds": list(kinds)},
+                      note=note)
+
+
 def write_trace(trace: Trace, out: Path) -> Path:
     out = Path(out)
     if out.exists():
@@ -231,7 +248,17 @@ def main(argv: list[str] | None = None) -> int:
     g = sub.add_parser("generate", help="write a seeded SYNTHETIC trace")
     g.add_argument("--seed", type=int, required=True)
     g.add_argument("--out", required=True)
+    sb = sub.add_parser("subset", help="write the jobs of some kinds of a trace as a new trace")
+    sb.add_argument("--parent", required=True)
+    sb.add_argument("--kinds", required=True, help="comma-separated, e.g. train,exp")
+    sb.add_argument("--out", required=True)
     args = ap.parse_args(argv)
+    if args.cmd == "subset":
+        t = subset(read_trace(Path(args.parent)), args.kinds.split(","))
+        write_trace(t, Path(args.out))
+        print(f"{t.meta['trace_id']}: {len(t.jobs)} jobs ({args.kinds}) from {args.parent} -> {args.out}"
+              + (" (SYNTHETIC)" if t.meta["synthetic"] else ""))
+        return 0
     t = synthetic(args.seed)
     write_trace(t, Path(args.out))
     gpu_s = sum(j.gpus_req * j.duration_s for j in t.jobs)
