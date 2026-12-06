@@ -126,11 +126,12 @@ The worst job's p95 is each inference job's own p95, the largest of them (D-19),
 split by where the service was when a request arrived (parts from the median repeat, so they add up before rounding; the per-column
 medians are in the verdict file): default 5.73% = 5.56% before bind + 0.17% bind to start; gang 2.15% = 1.98% before bind + 0.17% bind to start; pack 6.41% = 6.24% before bind + 0.17% bind to start; quota-preempt 0.60% = 0.42% before bind + 0.18% bind to start; spread 5.39% = 5.23% before bind + 0.16% bind to start; timeslice 12.15% = 11.98% before bind + 0.18% bind to start. Bind to start (container start, stretched by x30) is at most 0.2% of
 requests in every run. The down time is mostly waiting for placement for the baseline, gang, pack, spread and timeslice
-(before bind is over 90% of it). For quota-preempt the 0.42% before bind is not placement waiting that the split can
-explain: it is control-plane delay stretched by x30. Most inference jobs were bound 0.87-2.33 trace s after submit
-(Kueue admission, then the bind); five waited 29.9-32.7 trace s for admission after Kueue evicted a workload to make room
-(j022, j025, j029 in r0; j022, j025 in r1), although the victims' pods were gone within 1.8 trace s of the submit (j029 r0's victim had no running pod). The split cannot
-separate those delays. Compression bias of this kind only pushes latency up, so the inference verdict stands.
+(before bind is over 90% of it). For quota-preempt the events show what the 0.42% before bind is. Most inference
+jobs were bound 0.87-2.33 trace s after submit (Kueue admission, then the bind). Five waited longer (j022, j025, j029
+in r0; j022, j025 in r1): Kueue evicted a workload for each +0.48 to +0.90 trace s after submit, the victims' pods were
+gone by +1.10 to +1.75 (j029 r0's victim had no running pod), and admission came +29.92 to +32.68. That is 0.98-1.06
+wall s from eviction to admission every time: a fixed Kueue control-plane interval stretched by x30, not waiting for
+GPUs. Compression bias of this kind only pushes latency up, so the inference verdict stands.
 
 Prereg thresholds (reading in D-22), published as they came out:
 - **utilisation: fail**. The best policy is quota-preempt: 0.699209 against the baseline's 0.653774, a gain of +4.54 points where +10 is needed. Its useful utilisation is 0.635226, -1.85 points against the baseline, because preemption threw away 4.009544 GPU-hours (median) of work that then ran again.
@@ -147,7 +148,9 @@ compression, which multiplies control-plane delays by 30: they compare the polic
 Corrections (2026-12-06), from the review of the published sets, with the old and new values in
 specs/N3.1-policies/RUN-STATE.md: wait and start now use the first full placement and first full start as defined
 (one job moved, j013-train in quota-preempt r1, by 0.146 s and 0.010 s), and partial-gang GPU-hours now count a gang
-partly placed again after re-admission (quota-preempt only: median 0.35 to 0.81).
+partly placed again after re-admission (quota-preempt only: median 0.35 to 0.81). The whole-life count also takes in
+the brief teardown after an eviction, while the first pod is deleted and its partner still holds GPUs: 13 slivers of
+0.008-0.161 trace s, 3.091 GPU-s across the three quota-preempt runs, which is negligible.
 
 Under gang, Volcano tended to place pods on the most-allocated node that fit. Two readings of the committed events,
 counting a bind on the most-allocated feasible node (one with enough free GPUs) by allocated share before the bind.

@@ -19,8 +19,8 @@ VERDICT = RES / "comparisons" / f"policies-{TRACE_ID}.json"
 
 def test_policy_sets_are_committed_with_every_prereg_threshold_evaluated():
     """GC-03 contract proof: every policy's set is committed, labelled and logged, its verdict file re-derives with
-    every prereg threshold pass or fail, and the committed events show each policy at work (gang within one schedule
-    period, pack and spread placement: `policy_behaviour_problems`)."""
+    every prereg threshold pass or fail, and the committed events show each policy at work
+    (`policy_behaviour_problems`: gang, pack, spread, timeslice and quota-preempt)."""
     summaries = [json.loads(p.read_text()) for p in sorted((RES / "summaries").glob("*.json"))]
     measured = [s for s in summaries if s["policy"] in verdicts.N31_POLICIES and s["trace_id"] == TRACE_ID]
     if not VERDICT.exists() and not measured:
@@ -156,8 +156,9 @@ def pack_spread_counts(run_dir: Path) -> tuple[int, int, int]:
 
 def policy_behaviour_problems() -> list[str]:
     """What each policy is for, checked on its committed events: gang binds every gang within one Volcano schedule
-    period (the baseline does not), pack always picks the most-allocated feasible node, spread the least and never
-    the most."""
+    period (the baseline does not); pack always picks the most-allocated feasible node, spread the least and never
+    the most; timeslice runs exactly the 1-GPU single-pod experiments on gcs-worker2's shared slots; quota-preempt
+    evicts work but never an inference job."""
     problems = []
     for run in _summary("gang")["runs"]:
         if max(_bind_spreads(run)) > PERIOD:
@@ -172,7 +173,29 @@ def policy_behaviour_problems() -> list[str]:
         most, least, choice = pack_spread_counts(RES / "raw" / run)
         if not choice or least != choice or most:
             problems.append(f"{run}: spread chose the least-allocated node in {least} of {choice} binds")
+    for run in _summary("timeslice")["runs"]:
+        rows, events = _rows_events(run)
+        shared = json.loads((RES / "raw" / run / "run.json").read_text()).get("shared")
+        on_shared = {e["job_id"] for e in events if e["event"] == "scheduled" and e["node"] == "gcs-worker2"}
+        small_exp = {j for j, r in rows.items() if r["kind"] == "exp" and r["gpus_per_pod"] == 1 and r["gang_size"] == 1}
+        if shared != "gcs-worker2=2" or not small_exp or on_shared != small_exp:
+            problems.append(f"{run}: the shared node did not run exactly the 1-GPU single-pod experiments")
+    for run in _summary("quota-preempt")["runs"]:
+        rows, events = _rows_events(run)
+        evicted = [e["job_id"] for e in events if e["event"] == "evicted"]
+        hit = [e for e in events if rows[e["job_id"]]["kind"] == "infer"
+               and e["event"] in ("evicted", "preempted", "deleted", "failed")]
+        if not evicted or hit:
+            problems.append(f"{run}: {len(evicted)} evictions, {len(hit)} on inference")
     return problems
+
+
+def _rows_events(run_id: str) -> tuple[dict, list[dict]]:
+    rows = {r["job_id"]: r for r in (json.loads(ln) for ln in
+                                     (RES / "raw" / run_id / "jobs.jsonl").read_text().splitlines())}
+    events = sorted((json.loads(ln) for ln in (RES / "raw" / run_id / "events.jsonl").read_text().splitlines()),
+                    key=lambda e: e["t_s"])
+    return rows, events
 
 
 PERIOD = 0.1 * 30   # Volcano's 100 ms schedule period at speedup 30, in trace seconds (D-20)
@@ -254,6 +277,37 @@ def _infer_waits(run_id: str) -> list[tuple[str, float, float, float | None, flo
     return out
 
 
+def test_quota_preempt_long_waits_are_a_fixed_kueue_interval_after_eviction():
+    """Third review minors 1-2: the README leads with the evidence, each figure pinned here against the events.
+    Eviction +0.48 to +0.90 trace s after submit, victims' pods gone by +1.10 to +1.75 (j029 r0's victim had no
+    running pod: its only pod finished before the submit), admission +29.92 to +32.68: about 1.0 wall s from
+    eviction to admission every time, so a fixed Kueue control-plane interval stretched x30, not waiting for GPUs."""
+    long = {}
+    for i, run in enumerate(_summary("quota-preempt")["runs"]):
+        for job, admit, _, evict, gone in _infer_waits(run):
+            if admit > 10:
+                long[(i, job)] = (admit, evict, gone)
+    evicts = [e for _, e, _ in long.values()]
+    gones = [g for _, _, g in long.values() if g is not None]
+    admits = [a for a, _, _ in long.values()]
+    assert (round(min(evicts), 2), round(max(evicts), 2)) == (0.48, 0.90)
+    assert (round(min(gones), 2), round(max(gones), 2)) == (1.10, 1.75) and len(gones) == 4
+    assert (round(min(admits), 2), round(max(admits), 2)) == (29.92, 32.68)
+    wall = [round((a - e) / 30, 3) for (a, e, _) in (long[k] for k in sorted(long))]
+    assert wall == [1.045, 1.052, 0.981, 1.042, 1.059], "eviction to admission in wall seconds (speedup 30)"
+    rows, events = _rows_events(_summary("quota-preempt")["runs"][0])
+    sub = rows["j029-infer"]["submit_s"]
+    [victim] = {e["job_id"] for e in events if e["event"] == "evicted" and sub <= e["t_s"] <= sub + 1}
+    running = [e for e in events if e["job_id"] == victim and e["pod"] and e["event"] == "finished"
+               and e["t_s"] < sub]
+    assert victim == "j020-exp" and running, "the victim's only pod had finished before the submit"
+    readme = " ".join((ROOT / "README.md").read_text().split())
+    for text in ("+0.48 to +0.90 trace s", "+1.10 to +1.75", "+29.92 to +32.68", "0.98-1.06 wall s",
+                 "j029 r0's victim had no running pod"):
+        assert text in readme, text
+    assert "The split cannot separate those delays" not in readme
+
+
 def test_quota_preempt_inference_waits_are_admission_and_post_preemption_delays():
     """Re-review minor 2, recomputed from the events (the reviewer's 'victims terminating' did not hold): five
     inference jobs waited about 30 trace s for admission after Kueue evicted a workload for them, although the
@@ -272,7 +326,7 @@ def test_quota_preempt_inference_waits_are_admission_and_post_preemption_delays(
     assert all(g is None or g <= 1.8 for _, _, g in long.values()) and long[(0, "j029-infer")][2] is None
     assert round(min(short), 3) == 0.873 and round(max(short), 3) == 2.327
     readme = (ROOT / "README.md").read_text()
-    assert "0.87-2.33 trace s" in readme and "29.9-32.7 trace s" in readme
+    assert "0.87-2.33 trace s" in readme   # the long waits' figures: the test above
 
 
 def test_every_policy_run_is_valid_and_the_largest_submit_lag_is_quoted():
@@ -297,3 +351,55 @@ def test_run_state_quotes_the_bind_to_start_range_of_every_policy_run():
 def test_the_readme_points_to_the_dated_corrections():
     readme = (ROOT / "README.md").read_text()
     assert "Corrections (2026-12-06)" in readme and "j013-train" in readme and "re-admission" in readme
+
+
+def test_partial_gang_counts_brief_eviction_teardown_slivers_and_they_are_negligible():
+    """Third review minor 5: after an eviction the first pod's deletion leaves its partner holding GPUs for a moment;
+    the whole-life definition counts it. Recomputed from the committed events and quoted in the README and spec."""
+    from itertools import pairwise
+    slivers, gpu_s = [], 0.0
+    for run in _summary("quota-preempt")["runs"]:
+        rows, events = _rows_events(run)
+        pods: dict[str, dict] = {}
+        t_last = events[-1]["t_s"]
+        for e in events:
+            if e["pod"] is None:
+                continue
+            p = pods.setdefault(e["pod"], {"job": e["job_id"], "gpus": e["gpus"], "bound": None, "ended": None,
+                                           "end": None})
+            if e["event"] == "scheduled" and p["bound"] is None:
+                p["bound"] = e["t_s"]
+            elif e["event"] in ("finished", "failed", "deleted") and p["ended"] is None:
+                p["ended"], p["end"] = e["t_s"], e["event"]
+        for job in rows:
+            bound = [p for p in pods.values() if p["job"] == job and p["bound"] is not None]
+            for p in bound:
+                p["ended"] = t_last if p["ended"] is None else p["ended"]
+            binds, ends = {p["bound"] for p in bound}, {p["ended"] for p in bound}
+            unfinished = {p["ended"] for p in bound if p["end"] != "finished"}
+            for a, b in pairwise(sorted(binds | ends)):
+                live = [p for p in bound if p["bound"] <= a and p["ended"] >= b]
+                if live and a in unfinished and a not in binds and b in ends and b not in binds:
+                    slivers.append(b - a)
+                    gpu_s += sum(p["gpus"] for p in live) * (b - a)
+    assert len(slivers) == 13 and (round(min(slivers), 3), round(max(slivers), 3)) == (0.008, 0.161)
+    assert round(gpu_s, 3) == 3.091
+    for path in (ROOT / "README.md", ROOT / "specs" / "N3.1-policies" / "spec.md"):
+        text = " ".join(path.read_text().split())
+        assert "0.008-0.161 trace s" in text and "3.091 GPU-s" in text, path
+
+
+def test_the_spec_states_the_summary_rounding_limit_with_the_runs_it_moves():
+    """Third review minor 6: partial_gang_gpu_h sums per-job values already rounded to 3 dp. Not changed; noted."""
+    import sys
+    sys.path.insert(0, str(ROOT / "tests"))
+    from test_n31_metrics import _committed, _whole_life_partial
+    moved = []
+    for run, by_job, rows, summary in _committed():
+        exact = sum(_whole_life_partial(by_job.get(r["job_id"], []), r["gang_size"]) for r in rows) / 3600
+        if round(exact, 6) != summary["partial_gang_gpu_h"]:
+            moved.append(run)
+    assert moved == ["default-trainexp-synthetic-v1-seed42-20261205T211746Z-r0",
+                     "timeslice-synthetic-v1-seed42-20261206T145730Z-r0"]
+    spec = " ".join((ROOT / "specs" / "N3.1-policies" / "spec.md").read_text().split())
+    assert "rounded to 3 dp" in spec and "default-trainexp r0 and timeslice r0" in spec

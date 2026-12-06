@@ -178,4 +178,20 @@
     admittedWorkloads, reservingWorkloads, pendingWorkloads): 7 of 7 caught (L-14). No total over all rounds is
     claimed: earlier rounds were not re-run against this code.
 
-**Now:** GC-03 building, re-review fixes committed; waiting for the engineering manager's fresh verifier.
+- 2026-12-06: third review PASS, no blocking findings; every number reproduced from the events. The reviewer
+  agreed that the five long quota-preempt admission waits are about 1.0 wall s from eviction to admission (1.045,
+  1.052, 0.981, 1.042, 1.059). Minors fixed test-first, docs and tests only, no published number moved:
+  - README leads with the evidence for the long waits (eviction +0.48 to +0.90 trace s after submit, victims' pods
+    gone by +1.10 to +1.75, j029 r0's victim had no running pod, admission +29.92 to +32.68, 0.98-1.06 wall s from
+    eviction to admission), each figure pinned by a test; "the split cannot separate those delays" removed.
+  - Contract proof: `policy_behaviour_problems` also checks that timeslice ran exactly the 1-GPU single-pod
+    experiments (9 per run) on gcs-worker2's shared slots, and that quota-preempt evicted work (10, 8, 6 times) but
+    never an inference job.
+  - L-16: the spec states re-run behaviour for every per-job field, and a test checks both the spec and the values.
+    The L-16 text now says 1684.856 GPU-s (the re-admission interval plus a 0.296 GPU-s teardown sliver).
+  - README and spec: the whole-life partial gang counts eviction-teardown slivers (13, 0.008-0.161 trace s, 3.091
+    GPU-s in all, negligible). Spec: the 3 dp rounding limit in `partial_gang_gpu_h` (6th decimal, default-trainexp
+    r0 and timeslice r0), noted and not changed.
+- 2026-12-06: GC-03 flipped green after the verifier PASS (as e901fa3 for GC-04); proofs and proofs-run run.
+
+**Now:** GC-03 green. N3.1 done; nothing pushed.

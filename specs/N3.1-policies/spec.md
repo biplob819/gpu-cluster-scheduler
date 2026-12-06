@@ -81,7 +81,23 @@ test that removes nothing else (L-10).
   which fewer than `gang_size` members are placed (counted as for `bind_s`). A gang partly placed again after an
   eviction or preemption counts again. With one attempt per pod it equals N2.1's sum_p g_p * (min(max bind, e_p) -
   b_p). Until 2026-12-06 it stopped at the first full placement; only re-admitted quota-preempt jobs moved
-  (tests/test_n31_metrics.py::test_on_the_committed_events_partial_gang_time_counts_every_partial_interval).
+  (tests/test_n31_metrics.py::test_on_the_committed_events_partial_gang_time_counts_every_partial_interval). It also
+  counts the brief teardown after an eviction, while the first pod is deleted and its partner still holds GPUs: 13
+  slivers of 0.008-0.161 trace s, 3.091 GPU-s across the three quota-preempt runs, negligible
+  (tests/test_n31_results.py::test_partial_gang_counts_brief_eviction_teardown_slivers_and_they_are_negligible).
+  Known rounding limit, not changed: the summary's `partial_gang_gpu_h` sums per-job values already rounded to 3 dp,
+  which moves its 6th decimal by 1 in two committed runs, default-trainexp r0 and timeslice r0
+  (tests/test_n31_results.py::test_the_spec_states_the_summary_rounding_limit_with_the_runs_it_moves).
+- **Per-job fields for jobs that run more than once.** Every job-row field that comes from events, for a job whose
+  pods were replaced or re-admitted (the trace fields are unchanged): `submit_s` the first submit; `admit_s` the
+  first Kueue admission; `first_bind_s` and `first_start_s` the earliest bind and start over every attempt, ended pods
+  included; `bind_s` and `start_s` the first full placement and first full start (Attempts, above); `wait_s` =
+  `bind_s` - `submit_s`; `end_s` the latest end among the finished pods, and `completed` true once `gang_size`
+  pods finished; `jct_s` = `end_s` - `submit_s`; `partial_gang_gpu_s` the whole-life partial-gang time
+  (above); `preempted` the number of the job's pods with a `preempted` event, over every attempt; `nodes` every node
+  any attempt was bound to; `pending_reasons` the distinct pending messages over every attempt, in first-seen order.
+  Checked by tests/test_n31_metrics.py::test_a_gang_waits_for_a_whole_placement_and_every_partial_interval_counts
+  and ::test_the_spec_states_re_run_behaviour_for_every_per_job_field.
 - **Job events.** `admitted` and `evicted` (Kueue Workload conditions `Admitted` and `Evicted`, with the reason in
   `detail`) are job-level events with `pod: null`, like `submit`. `admit_s` = first `admitted` (null otherwise).
   `evictions` (summary) counts `evicted` events.
@@ -134,8 +150,9 @@ s (5.7% / 6.0% / 5.3%), inference p95 29,738 / 57,990 / 11,932 ms. The baseline 
 model, and quota-preempt passes only if preemption gets inference running within about 3 real seconds of its
 arrival on average. Time compression multiplies control-plane delays (container start, victim termination) by 30,
 which can only push the latency up, never down. The published split (down time before bind, and from bind to start)
-bounds the container-start part (bind to start, at most 0.2% of requests in every run); it cannot separate
+bounds the container-start part (bind to start, at most 0.2% of requests in every run); on its own it cannot separate
 compressed control-plane delay before bind (Kueue admission, waits after a preemption) from waiting for free GPUs.
+For quota-preempt the events do: about 1.0 wall s from eviction to admission every time (README).
 (Corrected 2026-12-06: this read "shows how much of it is that".)
 
 ## Prereg evaluation (D-22: approved by the engineering manager 2026-12-06, before any measured run; docs/prereg.md is not edited)

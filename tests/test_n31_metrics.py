@@ -218,10 +218,20 @@ def test_a_gang_waits_for_a_whole_placement_and_every_partial_interval_counts():
     gang is first whole at 20. g-b is deleted (preempted) at 40, g-d replaces it at 70. Wait and start use the first full
     placement and the first full start; partial-gang GPU time counts every interval in which the gang is partly
     placed (fewer than gang_size members placed, a finished member still counting), re-admission included."""
-    events = [ev(0, "g", None, "submit", gpus=2), *pod_life("g", "g-a", 1, "n1", 0, 1, 2, 10, "deleted"),
+    events = [ev(0, "g", None, "submit", gpus=2), ev(0.5, "g", None, "admitted", detail="cq-research-a"),
+              *pod_life("g", "g-a", 1, "n1", 0, 1, 2, 10, "deleted"),
               *pod_life("g", "g-b", 1, "n2", 5, 10, 12, 40, "deleted"),
-              *pod_life("g", "g-c", 1, "n1", 15, 20, 21, 100), *pod_life("g", "g-d", 1, "n2", 45, 70, 71, 130)]
+              ev(16, "g", "g-c", "pending", detail="Insufficient nvidia.com/gpu"),
+              ev(39.9, "g", "g-b", "preempted", "n2", 1), ev(60, "g", None, "admitted", detail="cq-research-a"),
+              *pod_life("g", "g-c", 1, "n1", 15, 20, 21, 100), *pod_life("g", "g-d", 1, "n3", 45, 70, 71, 130)]
     [j] = metrics.derive(events, [tj("g", "train", 1, 2, 0, 60)], CAP).jobs
+    # every per-job field's re-run behaviour (spec, "Per-job fields for jobs that run more than once")
+    assert j["admit_s"] == 0.5, "the first admission"
+    assert j["first_bind_s"] == 1 and j["first_start_s"] == 2, "earliest over every attempt, ended pods included"
+    assert j["nodes"] == "n1,n2,n3", "every node any attempt used"
+    assert j["pending_reasons"] == "Insufficient nvidia.com/gpu", "distinct reasons over every attempt"
+    assert j["preempted"] == 1, "pods with a preempted event, over every attempt"
+    assert j["jct_s"] == 130, "submit to the last of gang_size finished pods"
     assert j["bind_s"] == 20 and j["wait_s"] == 20, "the old gang_size-th bind would say 10, counting the ended g-a"
     assert j["start_s"] == 21, "first full start: g-b and g-c both started at 21 (the 2nd start overall was 12)"
     assert j["partial_gang_gpu_s"] == 9 + 10 + 30, "g-a 1-10, g-b 10-20, g-c alone 40-70 after the preemption"
@@ -372,3 +382,17 @@ def test_27_committed_gang_runs_were_never_all_bound_at_one_moment():
                 never.append(run)
                 assert row["bind_s"] == round(max(p["bound"] for p in ms), 3), (run, row["job_id"])
     assert len(never) == 27
+
+
+STATIC = {"job_id", "kind", "team", "queue", "priority", "gpus_per_pod", "gang_size", "gpus_req", "duration_s"}
+
+
+def test_the_spec_states_re_run_behaviour_for_every_per_job_field():
+    """L-16: every per-job field that depends on events says what it does for a job that runs more than once."""
+    from pathlib import Path
+    [j] = metrics.derive(REQUEUED, [tj("t1", "train", 2, 2, 0, 100)], CAP).jobs
+    spec = (Path(__file__).resolve().parents[1] / "specs" / "N3.1-policies" / "spec.md").read_text()
+    section = spec[spec.index("- **Per-job fields for jobs that run more than once.**"):]
+    section = section[:section.index("\n- **", 3)]
+    missing = [k for k in j if k not in STATIC and f"`{k}`" not in section]
+    assert missing == [], missing

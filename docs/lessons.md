@@ -153,7 +153,7 @@ It also found:
 
 ## L-16: A per-job metric was cut off for jobs that ran more than once
 
-**What happened:** Partial-gang GPU time was defined in N2.1 as "GPUs held by members while another member waited". When N3.1 added re-run jobs, the code stopped counting at the first full placement, so a gang partly placed again after a Kueue re-admission added nothing (quota-preempt r1 j013-train: 1684.56 GPU-s missing). The median moved from 0.35 to 0.81 GPU-h once it was corrected.
+**What happened:** Partial-gang GPU time was defined in N2.1 as "GPUs held by members while another member waited". When N3.1 added re-run jobs, the code stopped counting at the first full placement, so a gang partly placed again after a Kueue re-admission added nothing (quota-preempt r1 j013-train: 1684.856 GPU-s missing, the 1684.56 GPU-s re-admission interval plus a 0.296 GPU-s eviction-teardown sliver). The median moved from 0.35 to 0.81 GPU-h once it was corrected.
 **Why:** The N2.1 formula assumed one attempt per pod. The N3.1 extension kept that formula's cut-off and wrote a test ("later attempts add nothing") that pinned the gap as intended behaviour.
 **Control:**
 - Every per-job metric states, in the spec, what it does for retried, preempted or re-admitted jobs (N3.1 spec, "Metric extensions").
