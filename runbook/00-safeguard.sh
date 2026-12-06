@@ -22,16 +22,30 @@ fi
 guards
 
 now="$(date +%s)"
+cap=$((now + GCS_AUTOSHUTDOWN_MIN * 60))
 if [ -e "$DEADLINE_FILE" ]; then
-  deadline="$(tr -d '[:space:]' < "$DEADLINE_FILE")"
-  case "$deadline" in
-    '' | *[!0-9]*) die "the deadline file $DEADLINE_FILE does not hold epoch seconds; fix or remove it by hand" ;;
+  stored="$(tr -d '[:space:]' < "$DEADLINE_FILE" 2> /dev/null || true)"
+  case "$stored" in
+    '' | *[!0-9]*)
+      # never exit unarmed: arm the shortest normal window and record it, so a re-run cannot start another
+      say "the deadline file $DEADLINE_FILE is unreadable ('$stored'): arming now + $GCS_AUTOSHUTDOWN_MIN min and recording that as the deadline"
+      deadline="$cap"
+      write_file "$DEADLINE_FILE" 0644 "$deadline"
+      ;;
+    *)
+      if [ "$stored" -gt "$cap" ]; then
+        # later than a fresh window could set (a wrong clock or a bad file): arm now + the window, which is earlier
+        deadline="$cap"
+        say "the stored deadline $stored is more than $GCS_AUTOSHUTDOWN_MIN min away (clock or file wrong?): arming now + $GCS_AUTOSHUTDOWN_MIN min ($deadline) instead, the earlier of the two"
+        write_file "$DEADLINE_FILE" 0644 "$deadline"
+      else
+        deadline="$stored"
+        say "deadline from $DEADLINE_FILE: $deadline (epoch s); not moved"
+      fi
+      ;;
   esac
-  [ "$deadline" -le $((now + MAX_MIN * 60)) ] \
-    || die "the deadline in $DEADLINE_FILE is more than $MAX_MIN min away: over the budget (D-16)"
-  say "deadline from $DEADLINE_FILE: $deadline (epoch s); not moved"
 else
-  deadline=$((now + GCS_AUTOSHUTDOWN_MIN * 60))
+  deadline="$cap"
   run mkdir -p "$(dirname "$DEADLINE_FILE")"
   write_file "$DEADLINE_FILE" 0644 "$deadline"
 fi
@@ -45,12 +59,13 @@ fi
 
 if [ -e "$GCS_SHUTDOWN_SCHEDULED_FILE" ]; then
   usec="$(sed -n 's/^USEC=//p' "$GCS_SHUTDOWN_SCHEDULED_FILE" | head -n 1)"
+  mode="$(sed -n 's/^MODE=//p' "$GCS_SHUTDOWN_SCHEDULED_FILE" | head -n 1)"
   case "$usec" in '' | *[!0-9]*) usec="" ;; esac
-  if [ -n "$usec" ] && [ $((usec / 1000000)) -le "$deadline" ]; then
+  if [ "$mode" = poweroff ] && [ -n "$usec" ] && [ $((usec / 1000000)) -le "$deadline" ]; then
     say "auto-shutdown already scheduled at $((usec / 1000000)) (epoch s), at or before the deadline; not extended"
     exit 0
   fi
-  say "the scheduled shutdown is later than the deadline or unreadable: re-arming to the deadline"
+  say "the scheduled shutdown (mode '${mode:-unknown}') is not a power-off at or before the deadline: re-arming"
 fi
 minutes=$((left / 60))  # rounded down: never later than the deadline
 if [ "$minutes" -lt 1 ]; then

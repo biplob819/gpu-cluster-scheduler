@@ -122,6 +122,11 @@ The first run writes the session's absolute deadline (now + 240 min, epoch secon
 `/var/lib/gcs-runbook/deadline` and arms an OS power-off at it. A reboot clears systemd's schedule (it lives in
 `/run`) but not the deadline file, so re-running this step re-arms the power-off to the **same** deadline. It never
 moves the deadline later, and once the deadline has passed it powers off at once.
+It never exits with nothing armed: if the deadline file is unreadable, or holds a deadline more than 240 min away (a
+wrong clock or a bad file), it arms now + 240 min instead (earlier than any such stored deadline), says so, and
+writes that back as the deadline. Leave the file alone; a re-run keeps the recorded deadline. A pending systemd schedule
+counts only if it is a power-off (`MODE=poweroff`) at or before the deadline; a reboot or a later one is replaced.
+With under a minute left it powers off at once.
 
 Verify:
 - `cat /var/lib/gcs-runbook/deadline; date +%s`. Expected: the deadline, about 14,400 s more than now on the first run.

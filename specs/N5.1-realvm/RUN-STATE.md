@@ -58,6 +58,15 @@
     passed with a stale schedule on record) kills it. 60 of 60, no orphaned processes after the run.
   - converge: PASS on every gate that applies (tests 282 passed, 2 skipped: the contract proof, and shellcheck when
     its binary is not on PATH; with the scratch shellcheck 0.12.0 on PATH that test runs and passes).
+- 2026-12-06: committed de884e6. Re-review: READY (code PASS), three minor cost-safeguard problems, each fixed with a
+  failing test first:
+  - an empty, corrupt or implausible deadline file (or a clock 2 h behind) made step 0 exit with nothing armed, and
+    its hint (remove the file) restarted the window. It now arms min(now + 240 min, stored deadline if readable)
+    (a readable one more than 240 min away is capped, which also covers a clock 1 h behind), says so, rewrites the file to that, and never suggests deleting it. A re-run 10 min later arms +230.
+  - a pending MODE=reboot schedule counted as armed; only MODE=poweroff does now.
+  - a test for the under-a-minute branch (power-off now, never `+0`).
+  - mutations on the changed lines: 29 breaks (R2, R3, N1-N5 adapted, S1-S9 new, plus the other N5.1 runbook
+    breaks): 29 of 29 killed, no orphaned processes. Converge PASS.
 
 ## Open
 - **Owner's go** for the paid session (D-16: AWS g6.xlarge, about $2.05 planned, $3.28 worst case per session).

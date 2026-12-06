@@ -257,9 +257,9 @@ def _clock(sandbox, now: int) -> dict:
     return env
 
 
-def _schedule(sandbox, usec: int) -> dict:
+def _schedule(sandbox, usec: int, mode: str = "poweroff") -> dict:
     sched = sandbox["tmp"] / "scheduled"
-    sched.write_text(f"USEC={usec}\nWARN_WALL=1\nMODE=poweroff\n")
+    sched.write_text(f"USEC={usec}\nWARN_WALL=1\nMODE={mode}\n")
     return {"GCS_SHUTDOWN_SCHEDULED_FILE": str(sched)}
 
 
@@ -314,12 +314,49 @@ def test_safeguard_shuts_down_now_once_the_deadline_has_passed(sandbox):
     assert "shutdown -h now" in calls(sandbox) and "has passed" in r.stdout
 
 
-@pytest.mark.parametrize("content", ["", "soon\n", f"{T0 + 400 * 60}\n"])
-def test_safeguard_refuses_a_bad_or_over_budget_deadline_file(content, sandbox):
+@pytest.mark.parametrize("content,why", [("", "unreadable"), ("soon\n", "unreadable"),
+                                         (f"{T0 + 270 * 60}\n", "more than"),
+                                         (f"{T0 + 400 * 60}\n", "more than")])
+def test_safeguard_never_exits_unarmed_on_a_bad_deadline_file(content, why, sandbox):
+    """An unreadable or implausible deadline still arms a power-off: at most now + 240 min, and never later than a
+    readable stored deadline. The file is rewritten to what was armed, so a re-run cannot start a fresh window."""
     (sandbox["tmp"] / "deadline").write_text(content)
     r = run("00-safeguard.sh", env=_clock(sandbox, T0))
-    assert r.returncode != 0 and "deadline" in r.stderr
-    assert "shutdown" not in calls(sandbox)
+    assert r.returncode == 0, r.stderr
+    assert f"shutdown -h +{V['GCS_AUTOSHUTDOWN_MIN']} " in calls(sandbox)
+    assert why in r.stdout and "remove" not in (r.stdout + r.stderr).lower()
+    armed = T0 + int(V["GCS_AUTOSHUTDOWN_MIN"]) * 60
+    assert (sandbox["tmp"] / "deadline").read_text().strip() == str(armed)
+    sandbox["log"].unlink()  # a re-run 10 min later keeps that deadline: 230 min left, not a fresh 240
+    run("00-safeguard.sh", env=_clock(sandbox, T0 + 600))
+    assert "shutdown -h +230 " in calls(sandbox)
+
+
+def test_safeguard_with_the_clock_two_hours_behind_still_arms_within_the_stored_deadline(sandbox):
+    stored = T0 + 240 * 60
+    (sandbox["tmp"] / "deadline").write_text(f"{stored}\n")
+    now = T0 - 2 * 3600  # 360 min before the stored deadline: implausible for a 240 min session
+    r = run("00-safeguard.sh", env=_clock(sandbox, now))
+    assert r.returncode == 0, r.stderr
+    assert "shutdown -h +240 " in calls(sandbox)  # min(now + 240 min, stored deadline)
+    assert int((sandbox["tmp"] / "deadline").read_text()) == now + 240 * 60 <= stored
+
+
+def test_safeguard_rearms_over_a_reboot_schedule(sandbox):
+    """A pending MODE=reboot is not a power-off: it would bring the VM back up, still billing."""
+    deadline = T0 + 240 * 60
+    (sandbox["tmp"] / "deadline").write_text(f"{deadline}\n")
+    env = dict(_clock(sandbox, T0 + 60), **_schedule(sandbox, (deadline - 30) * 10**6, mode="reboot"))
+    r = run("00-safeguard.sh", env=env)
+    assert r.returncode == 0
+    assert "shutdown -h +239 " in calls(sandbox) and "already scheduled" not in r.stdout
+
+
+def test_safeguard_powers_off_now_with_under_a_minute_left(sandbox):
+    (sandbox["tmp"] / "deadline").write_text(f"{T0 + 30}\n")
+    r = run("00-safeguard.sh", env=_clock(sandbox, T0))
+    assert "shutdown -h now" in calls(sandbox) and "+0" not in calls(sandbox)
+    assert "under a minute" in r.stdout
 
 
 def test_safeguard_dry_run_prints_the_deadline_it_would_write(sandbox):
