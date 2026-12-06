@@ -149,3 +149,9 @@ because of the annotations.
   priority ordering.
 
 **Now:** GC-04 left `building` for the verifier.
+
+## Verification (2026-12-06)
+- Verifier round 1 (950dcc4): FAIL. Every number reproduced (345 per-run fields, 72 comparison values). Findings: untested run_set refusals; the fake squeue ignored `-t all`; D-13 time-limit range wrong and the backfill caveat missing; SLURM p50 misattributed to priority; no set-2 annotation; stale set-1 annotation; realtime_t0 not stored.
+- Builder fixes in 6e74c3a (and a real bug found: a jobcomp file missing a polled job was accepted).
+- Verifier round 2 (6e74c3a): PASS. 35/35 + 3 new mutations killed; all 30 run.json/events.jsonl byte-identical to 950dcc4.
+- GC-04 flipped green.
