@@ -229,13 +229,19 @@ def derive(events: list[dict], jobs: list[TraceJob], capacities: dict[str, int],
     return Derived(job_rows, node_rows, summary)
 
 
-def _first_full(ms: list[PodSpan], gang: int) -> float | None:
-    """First full placement: the first time `gang` of the job's pods are placed at once. A pod counts from its bind;
-    one that ended without finishing (preempted, deleted, failed) stops counting when it ends, while a finished pod
-    keeps counting, since its share of the work is done. With one attempt per pod this is the last bind (N2.1)."""
-    edges = sorted([(s.bound, 1) for s in ms if s.bound is not None]
+def _placed(s: PodSpan, attr: str) -> bool:
+    return getattr(s, attr) is not None
+
+
+def _first_full(ms: list[PodSpan], gang: int, attr: str = "bound") -> float | None:
+    """First full placement (attr="bound") or first full start (attr="started"): the first time `gang` of the job's
+    pods are placed (started) at once. A pod counts from its bind (start); one that ended without finishing
+    (preempted, deleted, failed) stops counting when it ends, while a finished pod keeps counting, since its share
+    of the work is done. At the same instant an end applies before a bind, so a pod that ends as another binds was
+    never placed with it. With one attempt per pod this is N2.1's last bind (start)."""
+    edges = sorted([(getattr(s, attr), 1) for s in ms if _placed(s, attr)]
                    + [(s.ended, -1) for s in ms
-                      if s.bound is not None and s.ended is not None and s.end_event != "finished"],
+                      if _placed(s, attr) and s.ended is not None and s.end_event != "finished"],
                    key=lambda x: (x[0], x[1]))
     n = 0
     for t, d in edges:
@@ -243,6 +249,24 @@ def _first_full(ms: list[PodSpan], gang: int) -> float | None:
         if n >= gang:
             return t
     return None
+
+
+def _partial_gpu_s(ms: list[PodSpan], gang: int) -> float:
+    """GPUs held by members while another member waited, over the job's whole life: the GPUs of bound, not yet ended
+    pods, integrated over every interval in which fewer than `gang` members are placed (as in `_first_full`: a
+    finished member keeps counting, one that ended without finishing does not). That includes a gang partly placed
+    again after an eviction. With one attempt per pod it is N2.1's sum_p g_p * (min(max bind, e_p) - b_p)."""
+    if gang <= 1:
+        return 0.0
+    bound = [s for s in ms if s.bound is not None]
+    points = sorted({s.bound for s in bound} | {s.ended for s in bound})
+    total = 0.0
+    for a, b in itertools.pairwise(points):
+        live = [s for s in bound if s.bound <= a and s.ended >= b]
+        placed = sum(1 for s in bound if s.bound <= a and (s.end_event == "finished" or s.ended >= b))
+        if placed < gang:
+            total += sum(s.gpus for s in live) * (b - a)
+    return total
 
 
 def _partial_gang(ms: list[PodSpan]) -> bool:
@@ -253,17 +277,18 @@ def _partial_gang(ms: list[PodSpan]) -> bool:
 
 def _job_row(j: TraceJob, submit: float | None, ms: list[PodSpan],
              job_events: list[tuple[float, str]] | None = None) -> dict:
-    """bind_s is the first full placement (`_first_full`). With one attempt per pod (N2.1) that is the last bind. A pod replaced after preemption (N3.1)
-    makes more pods than gang_size; completion then needs gang_size finished pods, and end_s is the last of those."""
+    """bind_s and start_s are the first full placement and the first full start (`_first_full`); with one attempt
+    per pod (N2.1) they are the last bind and start. A pod replaced after preemption (N3.1) makes more pods than
+    gang_size; completion then needs gang_size finished pods, and end_s is the last of those. Partial-gang GPU time
+    covers the job's whole life (`_partial_gpu_s`)."""
     binds = sorted(s.bound for s in ms if s.bound is not None)
     starts = sorted(s.started for s in ms if s.started is not None)
     done = [s for s in ms if s.end_event == "finished"]
     completed = len(ms) >= j.gang_size and len(done) >= j.gang_size
     bind_s = _first_full(ms, j.gang_size)
     end_s = max(s.ended for s in done) if completed else None
-    cutoff = bind_s if bind_s is not None else math.inf
-    partial = sum(s.gpus * max(0.0, min(cutoff, s.ended) - s.bound) for s in ms if s.bound is not None) \
-        if j.gang_size > 1 else 0.0
+    start_s = _first_full(ms, j.gang_size, "started")
+    partial = _partial_gpu_s(ms, j.gang_size)
     reasons = list(dict.fromkeys(msg for s in ms for _, msg in s.pending))
     nodes = sorted({s.node for s in ms if s.node})
     return {
@@ -273,7 +298,7 @@ def _job_row(j: TraceJob, submit: float | None, ms: list[PodSpan],
         "admit_s": _r(next((t for t, k in job_events or [] if k == "admitted"), None)),
         "first_bind_s": _r(min(binds)) if binds else None, "bind_s": _r(bind_s),
         "first_start_s": _r(min(starts)) if starts else None,
-        "start_s": _r(starts[j.gang_size - 1]) if len(starts) >= j.gang_size else None,
+        "start_s": _r(start_s),
         "end_s": _r(end_s),
         "wait_s": _r(bind_s - submit) if bind_s is not None and submit is not None else None,
         "jct_s": _r(end_s - submit) if end_s is not None and submit is not None else None,

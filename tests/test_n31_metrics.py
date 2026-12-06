@@ -1,6 +1,8 @@
 """N3.1: metric extensions for re-run pods, Kueue job events and time-sliced GPUs. Each reduces to the N2.1 formula
 for a run with one attempt per pod and no shared GPUs (the committed N2.1 and N4.1 runs re-derive unchanged:
 tests/test_n21_results.py::test_report_re_derives_every_committed_number)."""
+from itertools import pairwise
+
 import pytest
 
 from gcs import collect, metrics
@@ -40,11 +42,12 @@ REQUEUED = [
 def test_a_re_run_gang_waits_until_its_first_full_placement_and_completes_on_its_replacements():
     d = metrics.derive(REQUEUED, [tj("t1", "train", 2, 2, 0, 100)], CAP)
     [j] = d.jobs
-    assert j["bind_s"] == 2 and j["wait_s"] == 2, "wait = the gang_size-th bind, the first full placement"
+    assert j["bind_s"] == 2 and j["wait_s"] == 2, "wait ends at the first full placement (both pods bound at 2)"
     assert j["completed"] is True, "two pods finished: the gang completed on its replacements"
     assert j["end_s"] == 163 and j["jct_s"] == 163
     assert j["admit_s"] == 0.05, "admit_s = the first Kueue admission"
-    assert j["partial_gang_gpu_s"] == 2.0, "only t1-a's second before t1-b bound; later attempts add nothing"
+    assert j["partial_gang_gpu_s"] == 4.0, \
+        "every partial interval in the job's life: t1-a alone 1-2, then t1-c alone 61-62 after re-admission"
     s = d.summary
     assert s["evictions"] == 1
     assert s["lost_gpu_h"] == pytest.approx((2 * 50 + 2 * 49) / 3600, abs=1e-6), "GPU time of pods that never finished"
@@ -209,30 +212,163 @@ def test_bind_s_is_the_first_moment_the_whole_gang_is_bound_at_once():
     assert j["bind_s"] == 20 and j["wait_s"] == 20
 
 
-def test_on_the_committed_events_the_strict_bind_moves_one_job_only():
-    """The stricter first-full-placement rule (2026-12-06, verifier minor 3) against the old gang_size-th earliest
-    bind, on every committed run (jobs.jsonl is re-derived by the current code, tests/test_n21_results.py). Exactly
-    one job differs: quota-preempt r1 j013-train, whose first pod bound at 1981.619 and was deleted at 2424.945
-    before its partner bound, so the old rule counted it (3338.976); the gang was first whole at 3339.122."""
+def test_a_gang_waits_for_a_whole_placement_and_every_partial_interval_counts():
+    """GC-03 logical proof. A 2-pod gang: g-a binds at 1 and is deleted at 10, the moment g-b binds (an end and a bind
+    at the same instant: the end applies first, so the two were never placed together); g-c binds at 20, so the
+    gang is first whole at 20. g-b is deleted (preempted) at 40, g-d replaces it at 70. Wait and start use the first full
+    placement and the first full start; partial-gang GPU time counts every interval in which the gang is partly
+    placed (fewer than gang_size members placed, a finished member still counting), re-admission included."""
+    events = [ev(0, "g", None, "submit", gpus=2), *pod_life("g", "g-a", 1, "n1", 0, 1, 2, 10, "deleted"),
+              *pod_life("g", "g-b", 1, "n2", 5, 10, 12, 40, "deleted"),
+              *pod_life("g", "g-c", 1, "n1", 15, 20, 21, 100), *pod_life("g", "g-d", 1, "n2", 45, 70, 71, 130)]
+    [j] = metrics.derive(events, [tj("g", "train", 1, 2, 0, 60)], CAP).jobs
+    assert j["bind_s"] == 20 and j["wait_s"] == 20, "the old gang_size-th bind would say 10, counting the ended g-a"
+    assert j["start_s"] == 21, "first full start: g-b and g-c both started at 21 (the 2nd start overall was 12)"
+    assert j["partial_gang_gpu_s"] == 9 + 10 + 30, "g-a 1-10, g-b 10-20, g-c alone 40-70 after the preemption"
+    assert j["completed"] is True and j["end_s"] == 130
+
+
+def test_an_end_and_a_bind_at_the_same_instant_are_not_a_full_placement():
+    events = [ev(0, "g", None, "submit", gpus=2), *pod_life("g", "g-a", 1, "n1", 0, 1, 2, 10, "deleted"),
+              *pod_life("g", "g-b", 1, "n2", 5, 10, 12, 50), *pod_life("g", "g-c", 1, "n1", 15, 20, 21, 60)]
+    [j] = metrics.derive(events, [tj("g", "train", 1, 2, 0, 40)], CAP).jobs
+    assert j["bind_s"] == 20, "ends apply before binds at the same instant"
+
+
+def test_one_attempt_gangs_keep_the_n21_partial_gang_formula():
+    """N2.1: sum over members of g_p * (min(max bind, e_p) - b_p). With one attempt per pod the whole-life rule gives
+    exactly that, also when a member finishes before the last one binds."""
+    events = [ev(0, "g", None, "submit", gpus=2), *pod_life("g", "g-0", 2, "n1", 0.1, 1, 1.2, 20),
+              *pod_life("g", "g-1", 2, "n1", 0.1, 30, 30.2, 50), *pod_life("g", "g-2", 2, "n2", 0.1, 5, 5.2, 60)]
+    [j] = metrics.derive(events, [tj("g", "train", 2, 3, 0, 19)], CAP).jobs
+    assert j["partial_gang_gpu_s"] == 2 * (20 - 1) + 2 * (30 - 5)
+
+
+def _committed():
+    """Per committed run: (run id, pods by job from events.jsonl, jobs.jsonl rows, summary). Pods are rebuilt here from
+    the raw events, independently of gcs.metrics."""
     import json
     from pathlib import Path
     raw = Path(__file__).resolve().parents[1] / "results" / "raw"
-    checked, differ = 0, {}
     for d in sorted(raw.iterdir()):
-        binds: dict[str, list[float]] = {}
-        for ln in (d / "events.jsonl").read_text().splitlines():
-            e = json.loads(ln)
-            if e["event"] == "scheduled":
-                binds.setdefault(e["job_id"], []).append(e["t_s"])
-        for ln in (d / "jobs.jsonl").read_text().splitlines():
-            row = json.loads(ln)
-            b = sorted(binds.get(row["job_id"], []))
-            old = round(b[row["gang_size"] - 1], 3) if len(b) >= row["gang_size"] else None
-            if row["bind_s"] != old:
-                differ[(d.name, row["job_id"])] = (old, row["bind_s"], row["wait_s"], row["partial_gang_gpu_s"])
+        events = sorted((json.loads(ln) for ln in (d / "events.jsonl").read_text().splitlines()),
+                        key=lambda e: e["t_s"])
+        t_last = max(e["t_s"] for e in events)
+        pods: dict[str, dict] = {}
+        for e in events:
+            if e["pod"] is None:
+                continue
+            p = pods.setdefault(e["pod"], {"job": e["job_id"], "gpus": e["gpus"], "bound": None, "started": None,
+                                           "ended": None, "end": None})
+            if e["event"] == "scheduled" and p["bound"] is None:
+                p["bound"] = e["t_s"]
+            elif e["event"] == "started" and p["started"] is None:
+                p["started"] = e["t_s"]
+            elif e["event"] in metrics.END_EVENTS and p["ended"] is None:
+                p["ended"], p["end"] = e["t_s"], e["event"]
+        by_job: dict[str, list[dict]] = {}
+        for p in pods.values():
+            p["ended"] = t_last if p["ended"] is None else p["ended"]
+            by_job.setdefault(p["job"], []).append(p)
+        rows = [json.loads(ln) for ln in (d / "jobs.jsonl").read_text().splitlines()]
+        yield d.name, by_job, rows, json.loads((d / "summary.json").read_text())
+
+
+def _old_rule(ms: list[dict], gang: int, key: str) -> float | None:
+    """Until 2026-12-06: the gang_size-th earliest bind (or start), ended pods included."""
+    ts = sorted(p[key] for p in ms if p[key] is not None)
+    return round(ts[gang - 1], 3) if len(ts) >= gang else None
+
+
+def test_on_the_committed_events_the_strict_bind_and_start_move_one_job_only():
+    """Strict first full placement and first full start (2026-12-06, verifier minor 3 and re-review minor 3)
+    against the old gang_size-th earliest bind / start, on every committed run (jobs.jsonl is re-derived by the
+    current code, tests/test_n21_results.py). Exactly one job differs: quota-preempt r1 j013-train, whose first pod
+    bound at 1981.619 and was deleted at 2424.945 before its partner bound."""
+    checked, differ = 0, {}
+    for run, by_job, rows, _ in _committed():
+        for row in rows:
+            ms = by_job.get(row["job_id"], [])
+            old = (_old_rule(ms, row["gang_size"], "bound"), _old_rule(ms, row["gang_size"], "started"))
+            if (row["bind_s"], row["start_s"]) != old:
+                differ[(run, row["job_id"])] = (old, (row["bind_s"], row["start_s"]), row["wait_s"])
             checked += 1
     assert checked >= 30 * 29
     assert differ == {("quota-preempt-synthetic-v1-seed42-20261206T152705Z-r1", "j013-train"):
-                      (3338.976, 3339.122, round(3339.122 - 1980.25, 3), 1773.888)}
-    s = json.loads((raw / "quota-preempt-synthetic-v1-seed42-20261206T152705Z-r1" / "summary.json").read_text())
-    assert s["partial_gang_gpu_h"] == 0.895757, "was 0.895594 under the old rule"
+                      ((3338.976, 3343.284), (3339.122, 3343.294), round(3339.122 - 1980.25, 3))}
+
+
+def _whole_life_partial(ms: list[dict], gang: int) -> float:
+    if gang <= 1:
+        return 0.0
+    bound = [p for p in ms if p["bound"] is not None]
+    pts = sorted({p["bound"] for p in bound} | {p["ended"] for p in bound})
+    total = 0.0
+    for a, b in pairwise(pts):
+        live = [p for p in bound if p["bound"] <= a and p["ended"] >= b]
+        placed = sum(1 for p in bound if p["bound"] <= a and (p["end"] == "finished" or p["ended"] >= b))
+        if placed < gang:
+            total += sum(p["gpus"] for p in live) * (b - a)
+    return total
+
+
+def _until_first_full(ms: list[dict], gang: int, bind_s: float | None) -> float:
+    """The published formula until 2026-12-06: GPU time of members up to the first full placement only."""
+    if gang <= 1:
+        return 0.0
+    cut = bind_s if bind_s is not None else float("inf")
+    return sum(p["gpus"] * max(0.0, min(cut, p["ended"]) - p["bound"]) for p in ms if p["bound"] is not None)
+
+
+QP = "quota-preempt-synthetic-v1-seed42-20261206T152705Z"
+
+
+def test_on_the_committed_events_partial_gang_time_counts_every_partial_interval():
+    """Re-review B1 (2026-12-06): partial-gang GPU time is every interval in which a gang is partly placed, over the
+    job's whole life. Only re-admitted quota-preempt jobs move; every other committed run is unchanged at full
+    precision (the old and new formulas agree to 1e-9 before rounding). j013-train in quota-preempt r1 gains its
+    re-admission interval: pod x22vc held 4 GPUs from 7189.354 to 7610.494 while std8v waited."""
+    moved, sums = {}, {}
+    for run, by_job, rows, summary in _committed():
+        published = 0.0
+        for row in rows:
+            ms = by_job.get(row["job_id"], [])
+            new = _whole_life_partial(ms, row["gang_size"])
+            old = _until_first_full(ms, row["gang_size"], row["bind_s"])
+            assert row["partial_gang_gpu_s"] == round(new, 3), (run, row["job_id"])
+            if abs(new - old) > 1e-9:
+                moved[(run, row["job_id"])] = (round(old, 3), round(new, 3))
+            published += row["partial_gang_gpu_s"]
+        assert summary["partial_gang_gpu_h"] == round(published / 3600, 6), run
+        sums[run] = summary["partial_gang_gpu_h"]
+    assert moved == {
+        (f"{QP}-r0", "j013-train"): (251.088, 1683.64), (f"{QP}-r0", "j017-train"): (0.368, 3.35),
+        (f"{QP}-r0", "j032-train"): (0.13, 0.391),
+        (f"{QP}-r1", "j013-train"): (1773.888, 3458.744), (f"{QP}-r1", "j017-train"): (0.47, 1.996),
+        (f"{QP}-r1", "j032-train"): (0.099, 0.297),
+        (f"{QP}-r2", "j013-train"): (0.56, 1684.784)}
+    assert round((7610.494 - 7189.354) * 4, 3) == 1684.56, "the j013-train r1 re-admission interval"
+    assert 3458.744 == round(1773.304 + 0.584 + 0.296 + 1684.56, 3), \
+        "j013 r1: first admission alone, 2x8dq before bk7tl, 2x8dq after bk7tl's deletion, re-admission"
+    assert [sums[f"{QP}-r{i}"] for i in range(3)] == [0.470293, 1.364251, 0.81453]
+
+
+def test_27_committed_gang_runs_were_never_all_bound_at_one_moment():
+    """Re-review minor 4, reproduced before it went into the spec: in 27 (run, job) pairs a gang was never wholly bound
+    at one moment (a member finished before the last one bound). The rule keeps finished pods counting, so these get
+    N2.1's max bind and are placed; a rule dropping finished pods would leave them unplaced."""
+    never = []
+    for run, by_job, rows, _ in _committed():
+        for row in rows:
+            ms = [p for p in by_job.get(row["job_id"], []) if p["bound"] is not None]
+            if row["gang_size"] < 2 or row["bind_s"] is None:
+                continue
+            edges = sorted([(p["bound"], 1) for p in ms] + [(p["ended"], -1) for p in ms])
+            n = most = 0
+            for _, d in edges:
+                n += d
+                most = max(most, n)
+            if most < row["gang_size"]:
+                never.append(run)
+                assert row["bind_s"] == round(max(p["bound"] for p in ms), 3), (run, row["job_id"])
+    assert len(never) == 27

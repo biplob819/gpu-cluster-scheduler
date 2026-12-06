@@ -78,7 +78,7 @@
       "inference_p95_ms": 548.1,
       "inference_worst_job_p95_ms": 548.1,
       "lost_gpu_h": 4.009544,
-      "partial_gang_gpu_h": 0.34669,
+      "partial_gang_gpu_h": 0.81453,
       "repeat_verdict": "fail",
       "set_id": "20261206T152705Z",
       "setup": "16 dedicated GPUs, Kueue team quotas 6/4/6 with preemption",

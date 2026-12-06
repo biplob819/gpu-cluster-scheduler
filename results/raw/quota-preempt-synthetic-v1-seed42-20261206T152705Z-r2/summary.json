@@ -29,7 +29,7 @@
   "n_completed": 40,
   "n_jobs": 40,
   "n_pods": 67,
-  "partial_gang_gpu_h": 0.34669,
+  "partial_gang_gpu_h": 0.81453,
   "partial_gang_jobs": 2,
   "policy": "quota-preempt",
   "preemptions": 2,

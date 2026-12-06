@@ -65,7 +65,7 @@ runs `default-synthetic-v1-seed42-20261205T190829Z-r0`, `-r1`, `-r2`:
 | Share of inference requests that arrived while their service was down | 5.7% | 5.7%, 6.0%, 5.3% |
 
 Prereg repeatability verdict on the three planned repeats:
-**fail (3 of 3 prereg metrics evaluated; inference p95 outside 5%: 154.88%)**. Spreads ((max - min) / median): utilisation 1.5%, p95 wait 4.96%, training p95 wait 3.7%, inference p95 154.9%. Of the 5.7% down time (median repeat), 5.56% of requests arrived before the service's pods were bound and 0.17% between bind and start, so the down time is waiting for placement, not container start stretched by x30 (N3.1 table below).
+**fail (3 of 3 prereg metrics evaluated; inference p95 outside 5%: 154.88%)**. Spreads ((max - min) / median): utilisation 1.5%, p95 wait 4.96%, training p95 wait 3.7%, inference p95 154.9%. Of the 5.7% down time (median repeat), 5.56% of requests arrived before the service's pods were bound and 0.17% between bind and start, so for the baseline the down time is mostly waiting for placement, not container start stretched by x30 (N3.1 table below).
 
 **Note, 2026-12-06: this verdict changed.** The set was first published as
 **pass (2 of 3 prereg metrics; inference p95 not evaluable, D-9)**. On 2026-12-06 the engineering manager
@@ -118,14 +118,19 @@ leaves out GPU time lost to preemption. Times are trace seconds.
 | default | 16 dedicated GPUs, default kube-scheduler | 0.654 | 0.654 | 5,543 | 4.72 | 0.00 | 29,738.2 | 391,237.2 | fail |
 | gang | 16 dedicated GPUs, Volcano gang | 0.684 | 0.684 | 5,510 | 0.00 | 0.00 | 548.1 | 217,033.2 | pass |
 | pack | 16 dedicated GPUs, kube-scheduler MostAllocated on GPUs | 0.656 | 0.656 | 5,493 | 4.37 | 0.00 | 83,923.7 | 415,742.2 | fail |
-| quota-preempt | 16 dedicated GPUs, Kueue team quotas 6/4/6 with preemption | 0.699 | 0.635 | 6,538 | 0.35 | 4.01 | 548.1 | 548.1 | fail |
+| quota-preempt | 16 dedicated GPUs, Kueue team quotas 6/4/6 with preemption | 0.699 | 0.635 | 6,538 | 0.81 | 4.01 | 548.1 | 548.1 | fail |
 | spread | 16 dedicated GPUs, kube-scheduler LeastAllocated on GPUs | 0.637 | 0.637 | 5,842 | 4.01 | 0.00 | 16,075.0 | 393,925.2 | fail |
 | timeslice | 12 dedicated GPUs plus 8 time-shared slots on 4 GPUs (gcs-worker2, D-21) | 0.608 | 0.608 | 7,953 | 5.69 | 0.00 | 237,594.0 | 688,353.2 | pass |
 
 The worst job's p95 is each inference job's own p95, the largest of them (D-19), next to the pooled p95. Down time,
 split by where the service was when a request arrived (parts from the median repeat, so they add up before rounding; the per-column
-medians are in the verdict file): default 5.73% = 5.56% before bind + 0.17% bind to start; gang 2.15% = 1.98% before bind + 0.17% bind to start; pack 6.41% = 6.24% before bind + 0.17% bind to start; quota-preempt 0.60% = 0.42% before bind + 0.18% bind to start; spread 5.39% = 5.23% before bind + 0.16% bind to start; timeslice 12.15% = 11.98% before bind + 0.18% bind to start. Container start stretched by x30 (bind to start) is under 0.2% of requests everywhere;
-the rest is waiting for placement.
+medians are in the verdict file): default 5.73% = 5.56% before bind + 0.17% bind to start; gang 2.15% = 1.98% before bind + 0.17% bind to start; pack 6.41% = 6.24% before bind + 0.17% bind to start; quota-preempt 0.60% = 0.42% before bind + 0.18% bind to start; spread 5.39% = 5.23% before bind + 0.16% bind to start; timeslice 12.15% = 11.98% before bind + 0.18% bind to start. Bind to start (container start, stretched by x30) is at most 0.2% of
+requests in every run. The down time is mostly waiting for placement for the baseline, gang, pack, spread and timeslice
+(before bind is over 90% of it). For quota-preempt the 0.42% before bind is not placement waiting that the split can
+explain: it is control-plane delay stretched by x30. Most inference jobs were bound 0.87-2.33 trace s after submit
+(Kueue admission, then the bind); five waited 29.9-32.7 trace s for admission after Kueue evicted a workload to make room
+(j022, j025, j029 in r0; j022, j025 in r1), although the victims' pods were gone within 1.8 trace s of the submit (j029 r0's victim had no running pod). The split cannot
+separate those delays. Compression bias of this kind only pushes latency up, so the inference verdict stands.
 
 Prereg thresholds (reading in D-22), published as they came out:
 - **utilisation: fail**. The best policy is quota-preempt: 0.699209 against the baseline's 0.653774, a gain of +4.54 points where +10 is needed. Its useful utilisation is 0.635226, -1.85 points against the baseline, because preemption threw away 4.009544 GPU-hours (median) of work that then ran again.
@@ -139,12 +144,19 @@ repeats differ (pack's utilisation ranges from 0.636 to 0.708; Kueue evicted wor
 within 3 trace s, D-15). These are SIMULATED GPUs, a SYNTHETIC trace and SYNTHETIC service times on a laptop cluster at 30x
 compression, which multiplies control-plane delays by 30: they compare the policies on this trace, not on any real cluster.
 
-Under gang, Volcano tended to place pods on the most-allocated node that fit. Counting binds where the nodes that fit
-differed in allocated share, the binds on the most-allocated one were gang 15/22, 21/28, 9/16 (repeats 0-2),
-against default 7/16, 7/18, 8/15. (The verifier, counting ties as a choice, got 22/30, 15/32, 11/21 against about
-9-10/19.) So part of gang's +3 utilisation points over the baseline may come from that placement, not from gang
-semantics. Every gang in the committed gang runs bound all its pods within one Volcano schedule period (largest
-spread 0.069, 0.172, 0.07 trace s against the 3 trace s period at x30); in every baseline run 7 of 14 gangs did not.
+Corrections (2026-12-06), from the review of the published sets, with the old and new values in
+specs/N3.1-policies/RUN-STATE.md: wait and start now use the first full placement and first full start as defined
+(one job moved, j013-train in quota-preempt r1, by 0.146 s and 0.010 s), and partial-gang GPU-hours now count a gang
+partly placed again after re-admission (quota-preempt only: median 0.35 to 0.81).
+
+Under gang, Volcano tended to place pods on the most-allocated node that fit. Two readings of the committed events,
+counting a bind on the most-allocated feasible node (one with enough free GPUs) by allocated share before the bind.
+Reading 1, only binds where the feasible nodes differed in share: gang 15/22, 21/28, 9/16 against default 7/16, 7/18,
+8/15 (repeats 0-2). Reading 2, every bind with two or more feasible nodes, a bind on a node tied for most-allocated
+counted as most: gang 23/30, 25/32, 14/21 against default 10/19, 10/21, 11/18. Both are recomputed by
+tests/test_n31_results.py. So part of gang's +3 utilisation points over the baseline may come from that placement,
+not from gang semantics. Every gang in the committed gang runs bound all its pods within one Volcano schedule period
+(largest spread 0.069, 0.172, 0.07 trace s against the 3 trace s period at x30); in every baseline run 7 of 14 gangs did not.
 
 ## Limits
 

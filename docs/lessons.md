@@ -126,3 +126,35 @@ It also found:
 - Step 1 and the README say to re-run step 0 after the reboot, and a test checks both.
 - A safeguard is checked against every later step that restarts, reboots or replaces what it relies on.
 
+
+## L-13: A decision promised an output that was never published
+
+**What happened:** D-19 ("Why it loses", objection 1) and the N3.1 spec said the down-time split (down before bind, and from bind to start) was published. It was not in any run summary, set summary, verdict file or README line until the N3.1 verifier found the gap.
+**Why:** The promise was written while the model was designed. Tests checked the outputs that the code produced, not the claims made in the prose, so nothing linked the two.
+**Control:**
+- Every "is published", "shows" or "is reported" claim in a decision or spec gets a test that finds it in the outputs: the field in the committed results and, where the claim says so, the line in the README (as `tests/test_n31_results.py::test_the_readme_publishes_the_down_split_for_every_policy`).
+- When such a claim is reworded, the test changes in the same commit.
+
+## L-14: A mutation count was claimed for a guard that had an untested key
+
+**What happened:** N3.1's RUN-STATE said "64 of 64 mutations caught". Dropping only `inqueue` from the Volcano queue refusal (`running`, `pending`, `inqueue`, `unknown`) survived the full suite. The listed mutation had dropped three keys at once, and the `running` case caught it.
+**Why:** The mutations were written per guard, not per key. A mutation that removes several keys is caught by any one of them, so it hides the keys that have no test.
+**Control:**
+- A mutation count is claimed only after a single-key mutation for every key in every refusal set (every tuple or set a guard loops over).
+- The parametrised refusal tests list one case per key (`tests/test_n31_policies.py::test_each_leftover_state_is_refused`).
+
+## L-15: A reviewer's numbers went into the repo without being reproduced
+
+**What happened:** The first N3.1 review said the strict bind rule changes no committed number. It moves one job (j013-train in quota-preempt r1). The same review's placement counts (22/30, 15/32, 11/21) could not be reproduced and were quoted in the README. The re-review's explanation of the long quota-preempt admission waits ("victims terminating") did not hold either: the victims' pods were gone within 1.8 trace s.
+**Why:** Numbers from a reviewer were treated as checked because a reviewer wrote them.
+**Control:**
+- A reviewer's number, count or explanation goes into the repo only after the builder reproduces it from the committed events with a test (as `tests/test_n31_results.py::test_quota_preempt_inference_waits_are_admission_and_post_preemption_delays` and `tests/test_n31_metrics.py::test_27_committed_gang_runs_were_never_all_bound_at_one_moment`).
+- A number that cannot be reproduced is left out, and the report says so.
+
+## L-16: A per-job metric was cut off for jobs that ran more than once
+
+**What happened:** Partial-gang GPU time was defined in N2.1 as "GPUs held by members while another member waited". When N3.1 added re-run jobs, the code stopped counting at the first full placement, so a gang partly placed again after a Kueue re-admission added nothing (quota-preempt r1 j013-train: 1684.56 GPU-s missing). The median moved from 0.35 to 0.81 GPU-h once it was corrected.
+**Why:** The N2.1 formula assumed one attempt per pod. The N3.1 extension kept that formula's cut-off and wrote a test ("later attempts add nothing") that pinned the gap as intended behaviour.
+**Control:**
+- Every per-job metric states, in the spec, what it does for retried, preempted or re-admitted jobs (N3.1 spec, "Metric extensions").
+- A test with a re-admitted gang checks each per-job metric (`tests/test_n31_metrics.py::test_a_gang_waits_for_a_whole_placement_and_every_partial_interval_counts`), and a committed-events test lists exactly which jobs a change moves.

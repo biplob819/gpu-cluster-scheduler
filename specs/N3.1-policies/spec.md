@@ -63,13 +63,25 @@ Kueue webhook; the gcs-scheduler for pack/spread), so no in-memory cache survive
 test that removes nothing else (L-10).
 
 ## Metric extensions (all reduce to the N2.1 formulas)
-- **Attempts.** A job may have more pods than `gang_size` (a preempted pod is replaced). Bind time
-  `bind_s` = the first full placement: the first time `gang_size` of the job's pods are placed at once, where a pod
-  counts from its bind, stops counting if it ends without `finished` (preempted, deleted, failed), and keeps
-  counting once finished. Wait `W_j = bind_s - s_j`. (Until 2026-12-06 this read "the `gang_size`-th earliest bind";
-  the verifier showed that can count a pod that had already ended. On the committed events both give the same
-  values, checked by a test.) Completed = at least `gang_size` pods ended with `finished`; `end_s` = the latest end among them.
-  With one attempt per pod these are N2.1's "max bind" and "all finished".
+- **Attempts.** A job may have more pods than `gang_size` (a preempted pod is replaced, or a Kueue-evicted job is
+  admitted again with new pods). Bind time `bind_s` = the first full placement: walk the job's binds and ends in time
+  order; a pod counts from its bind, stops counting if it ends without `finished` (preempted, deleted, failed), and
+  keeps counting once finished; `bind_s` is the first moment the count reaches `gang_size`. At the same instant an end
+  applies before a bind. Because finished pods keep counting, for a job with one attempt per pod this is N2.1's max
+  bind even when its pods were never all placed at the same moment (27 job runs in the committed results,
+  tests/test_n31_metrics.py::test_27_committed_gang_runs_were_never_all_bound_at_one_moment). `start_s` follows the same
+  rule over starts (first full start). Wait `W_j = bind_s - s_j`. Until 2026-12-06 both read "the `gang_size`-th
+  earliest bind (start)", which can count a pod that had already ended. The strict rule moves exactly one committed
+  job, j013-train in quota-preempt r1 (bind 3338.976 -> 3339.122, start 3343.284 -> 3343.294), checked by
+  tests/test_n31_metrics.py::test_on_the_committed_events_the_strict_bind_and_start_move_one_job_only.
+  Completed = at least `gang_size` pods ended with `finished`; `end_s` = the latest end among them. With one attempt
+  per pod these are N2.1's "max bind" and "all finished".
+- **Partial gang, for jobs that run more than once.** N2.1's definition, "GPUs held by members while another member
+  waited", over the job's whole life: the GPUs held by bound, not yet ended pods, integrated over every interval in
+  which fewer than `gang_size` members are placed (counted as for `bind_s`). A gang partly placed again after an
+  eviction or preemption counts again. With one attempt per pod it equals N2.1's sum_p g_p * (min(max bind, e_p) -
+  b_p). Until 2026-12-06 it stopped at the first full placement; only re-admitted quota-preempt jobs moved
+  (tests/test_n31_metrics.py::test_on_the_committed_events_partial_gang_time_counts_every_partial_interval).
 - **Job events.** `admitted` and `evicted` (Kueue Workload conditions `Admitted` and `Evicted`, with the reason in
   `detail`) are job-level events with `pod: null`, like `submit`. `admit_s` = first `admitted` (null otherwise).
   `evictions` (summary) counts `evicted` events.
@@ -121,8 +133,10 @@ baseline events (not written to any result; the model is not approved): down tim
 s (5.7% / 6.0% / 5.3%), inference p95 29,738 / 57,990 / 11,932 ms. The baseline fails the threshold under this
 model, and quota-preempt passes only if preemption gets inference running within about 3 real seconds of its
 arrival on average. Time compression multiplies control-plane delays (container start, victim termination) by 30,
-which can only push the latency up, never down; the published decomposition (down time before bind, and from bind
-to start) shows how much of it is that.
+which can only push the latency up, never down. The published split (down time before bind, and from bind to start)
+bounds the container-start part (bind to start, at most 0.2% of requests in every run); it cannot separate
+compressed control-plane delay before bind (Kueue admission, waits after a preemption) from waiting for free GPUs.
+(Corrected 2026-12-06: this read "shows how much of it is that".)
 
 ## Prereg evaluation (D-22: approved by the engineering manager 2026-12-06, before any measured run; docs/prereg.md is not edited)
 `gcs.verdicts` reads only committed set summaries of `synthetic-v1-seed42`:

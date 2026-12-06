@@ -14,7 +14,7 @@
     "jct_p95_s": 7799.483,
     "lost_gpu_h": 4.009544,
     "makespan_s": 14034.575,
-    "partial_gang_gpu_h": 0.34669,
+    "partial_gang_gpu_h": 0.81453,
     "useful_utilisation": 0.635226,
     "utilisation": 0.699209,
     "wait_p50_s": 5.459,
@@ -90,9 +90,9 @@
       13661.785
     ],
     "partial_gang_gpu_h": [
-      0.071461,
-      0.895757,
-      0.34669
+      0.470293,
+      1.364251,
+      0.81453
     ],
     "useful_utilisation": [
       0.595979,

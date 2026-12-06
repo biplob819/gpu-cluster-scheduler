@@ -100,7 +100,8 @@
   - pack: 0.656 / 0.656 / 5,493 / 4.37 / 0 / 83,924 / fail (utilisation 0.636-0.708 across repeats)
   - spread: 0.637 / 0.637 / 5,842 / 4.01 / 0 / 16,075 / fail (inference p95 spread)
   - timeslice: 0.608 / 0.608 / 7,953 / 5.69 / 0 / 237,594 / pass (12 dedicated GPUs plus 8 time-shared slots)
-  - quota-preempt: 0.699 / 0.635 / 6,538 / 0.35 / 4.01 / 548.1 / fail (10, 8, 6 evictions)
+  - quota-preempt: 0.699 / 0.635 / 6,538 / 0.35 / 4.01 / 548.1 / fail (10, 8, 6 evictions); partial-gang GPU-h
+    corrected to 0.81 on 2026-12-06 (re-review, below)
   Prereg (D-22): utilisation FAIL (best quota-preempt +4.54 points; useful -1.85); gang FAIL (0.59% fall, needs 30%);
   inference PASS (548.1 ms in each quota-preempt repeat, services down 0.3-0.7%). No set was re-run.
 - 2026-12-06: the first `make report` after the sets raised KeyError while printing (it assumed every comparison
@@ -116,7 +117,7 @@
     repeat), in the verdict file (per-column medians and `down_split_median_repeat`, whose parts add up), and in the
     README ("parts from the median repeat"). Baseline per repeat 0.057257 = 0.055561 + 0.001696, 0.0602 = 0.058454 +
     0.001746, 0.053317 = 0.051571 + 0.001746; quota-preempt 0.007282 = 0.005486 + 0.001796, 0.005985 = 0.00419 +
-    0.001796, 0.002893 = 0.000948 + 0.001945. Bind to start is 0.16-0.19% of requests in every policy; the
+    0.001796, 0.002893 = 0.000948 + 0.001945. Bind to start is 0.16-0.20% of requests in every policy run (re-review: first written 0.16-0.19%; gang r1 is 0.1995%); the
     baseline's 5.3-6.0% down time is waiting for placement.
   - B2: `inqueue` and `unknown` cases in the leftover-state test; both single-key mutations now caught.
   - Minor 3, published change: `bind_s` is now the first full placement as the spec defines it (gang_size pods
@@ -140,4 +141,41 @@
   - Mutation round 3: 8 new mutations (inqueue, unknown, old bind rule, finished pods stop counting, all-null p95,
     split parts swapped, failing metric not named, first repeat as median): 8 caught.
 
-**Now:** GC-03 building, verifier fixes committed; waiting for the engineering manager's fresh verifier.
+- 2026-12-06: re-review FAIL (3 blocking, 8 minor; the first-review fixes hold, every recomputed number right).
+  Fixed test-first, re-derived from the committed events (no cluster run). Published corrections, decided by the
+  engineering manager as corrections to the stated definitions (no threshold uses them; no verdict moved):
+  - Partial-gang GPU time now covers the job's whole life ("GPUs held by members while another member waited", N2.1
+    spec); it stopped at the first full placement, missing a gang partly placed again after re-admission. Every value
+    that moved (all quota-preempt; default, gang, pack, spread, timeslice and the N2.1/N4.1 runs are unchanged at
+    full precision, tested):
+    - r0: j013-train 251.088 -> 1683.64 GPU-s, j017-train 0.368 -> 3.35, j032-train 0.13 -> 0.391; run
+      partial_gang_gpu_h 0.071461 -> 0.470293.
+    - r1: j013-train 1773.888 -> 3458.744 (adds 7189.354-7610.494, x22vc holding 4 GPUs while std8v waited, and
+      0.296 GPU-s after the second eviction), j017-train 0.47 -> 1.996, j032-train 0.099 -> 0.297; run 0.895757 ->
+      1.364251.
+    - r2: j013-train 0.56 -> 1684.784; run 0.34669 -> 0.81453.
+    - Set median 0.34669 -> 0.81453 (summary, verdict-file table, README table 0.35 -> 0.81).
+  - `start_s` uses the strict rule too (first full start): j013-train r1 3343.284 -> 3343.294. Nothing else moves.
+  - Spec: the strict-rule paragraph said both rules give the same values on the committed events; false, it moves
+    j013-train r1 only (named test). The partial-gang definition for jobs that run more than once is added.
+  - README: down time is mostly waiting for placement for the baseline, gang, pack, spread and timeslice; for
+    quota-preempt the before-bind part is compressed control-plane delay (inference bound 0.87-2.33 trace s after
+    submit; five waited 29.9-32.7 trace s for admission after Kueue evicted a workload, though the victims' pods
+    were gone within 1.8 trace s, so the reviewer's "victims terminating" did not hold). D-19 and the spec no longer
+    say the split shows the compression bias's size. Placement caveat: two readings with their rules, both
+    recomputed by tests; the first reviewer's counts removed. A line points to these corrections.
+  - Tests: tie order (an end applies before a bind at the same instant), submit lag (largest 0.435, quota-preempt
+    r1, every run valid), the bind-to-start range above, pack/spread placement (pack chose the most-allocated
+    feasible node in 17/17, 15/15, 14/14 binds with a choice, spread the least in 19/19, 20/20, 17/17, scored as
+    the kube-scheduler scores, share after adding the pod).
+  - GC-03 proofs: the harness takes one test per dimension. Logical is now the unit test of the strict bind, strict
+    start, tie order and whole-life partial gang; the contract proof also checks policy behaviour on the committed
+    events (gang within one schedule period and the baseline not; pack and spread placement).
+  - Lessons L-13 to L-16 in docs/lessons.md.
+  - Mutation round 4: 4 mutations of the new metric code (ends before binds at a tie, old start rule, partial gang
+    stopping at the first full placement, finished members not counting in partial gang): 4 caught. Single-key
+    mutations for every key of both refusal sets (Volcano running, pending, inqueue, unknown; Kueue
+    admittedWorkloads, reservingWorkloads, pendingWorkloads): 7 of 7 caught (L-14). No total over all rounds is
+    claimed: earlier rounds were not re-run against this code.
+
+**Now:** GC-03 building, re-review fixes committed; waiting for the engineering manager's fresh verifier.
