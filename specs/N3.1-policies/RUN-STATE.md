@@ -83,13 +83,17 @@
   N4.1 assertions that pinned the old wording now derive the verdict from the data. GC-02 proofs: 3 passed.
 - 2026-12-06: mutation testing round 2: 64 mutations (the new code included), 63 caught; the survivor (an incomplete
   set counted) was caught earlier only because of the stray results files, so a direct test was added: 64 of 64.
+  (Correction, 2026-12-06: that count was wrong. The verifier found a mutation I had not tried, dropping only
+  `inqueue` from the Volcano queue refusal, which survived the full suite; mutation 46 dropped three keys at once and
+  was caught by the `running` case. `inqueue` and `unknown` now have their own cases, see the verifier fixes below.)
 
 - 2026-12-06: commits. The engineering manager accepted one results commit per set after the code commit 659f545:
   the replayer refuses a dirty tree (D-8) and each set adds results, as in N4.1. Code 659f545; sets gang d6b17e2,
   pack 1328968, spread 4d903b4, timeslice 8c8f8d5, quota-preempt fc661c4 (src identical throughout); then a records
   commit. Nothing pushed.
 - 2026-12-06: measured sets (synthetic-v1-seed42, x30, 3 repeats each, a fresh cluster per policy, 13:31-15:52 UTC;
-  every run labelled valid, submit lag <= 0.33 trace s). Medians (utilisation / useful / training p95 wait s /
+  every run labelled valid, submit lag <= 0.435 trace s, the largest in quota-preempt r1; first written here as
+  <= 0.33, corrected 2026-12-06). Medians (utilisation / useful / training p95 wait s /
   partial-gang GPU-h / lost GPU-h / inference p95 ms / 5% rule):
   - default (baseline): 0.654 / 0.654 / 5,543 / 4.72 / 0 / 29,738 / fail
   - gang: 0.684 / 0.684 / 5,510 / 0.0002 / 0 / 548.1 / pass
@@ -104,4 +108,36 @@
   README section "Scheduling policies (N3.1)", every table row and verdict checked against the verdict file
   (tests/test_n31_results.py). Compute log: 5 rows. Cluster deleted, `colima stop -p gcs`.
 
-**Now:** GC-03 building, results committed; waiting for the engineering manager's fresh verifier.
+- 2026-12-06: verifier FAIL (2 blocking, 10 minor; no wrong number or verdict). Fixed test-first, re-derived from
+  the committed events (no cluster run):
+  - B1: down time split per run into `inference_down_frac_before_bind` (fewer than gang_size pods bound when the
+    request arrived) and `inference_down_frac_bind_to_start` (bound, not all started); they add up to
+    `inference_down_frac` (tested on every committed run). In set medians, beside the inference verdict (per
+    repeat), in the verdict file (per-column medians and `down_split_median_repeat`, whose parts add up), and in the
+    README ("parts from the median repeat"). Baseline per repeat 0.057257 = 0.055561 + 0.001696, 0.0602 = 0.058454 +
+    0.001746, 0.053317 = 0.051571 + 0.001746; quota-preempt 0.007282 = 0.005486 + 0.001796, 0.005985 = 0.00419 +
+    0.001796, 0.002893 = 0.000948 + 0.001945. Bind to start is 0.16-0.19% of requests in every policy; the
+    baseline's 5.3-6.0% down time is waiting for placement.
+  - B2: `inqueue` and `unknown` cases in the leftover-state test; both single-key mutations now caught.
+  - Minor 3, published change: `bind_s` is now the first full placement as the spec defines it (gang_size pods
+    placed at once; a pod that ended without finishing stops counting). The verifier reported that this changes no
+    committed number; it missed one job, which I found on re-deriving: quota-preempt r1 (set 20261206T152705Z)
+    j013-train, whose first pod bound at 1981.619 and was deleted at 2424.945 before its partner bound. bind_s and
+    wait_s +0.146 s (bind 3338.976 -> 3339.122), partial_gang_gpu_s 1773.304 -> 1773.888, and r1 partial_gang_gpu_h
+    0.895594 -> 0.895757. The engineering manager approved publishing it as a correction to the stated definition.
+    No median, percentile or verdict moved; every other field of every committed file was checked against the
+    previous commit. A test pins this case and checks that no other committed job changes.
+  - Minor 2: an all-null quota-preempt p95 fails when the model was applied (`latency_model` set) and is not
+    evaluable only when it was not. Minor 5: verdict text names the metrics outside 5%, e.g. the baseline "fail (3
+    of 3 prereg metrics evaluated; inference p95 outside 5%: 154.88%)" (N2.1 and N4.1 notes updated). Minor 6: N4.1
+    test pins the literal verdict. Minor 7: the verdict note says D-22 approved the reading. Minor 8: worst job p95
+    in set medians, the verdict file (per repeat beside the inference verdict) and the README table. Minors 4, 9, 10:
+    README inference bullet (gang also 548.1 ms in all 3 repeats, spread in 1 of 3), the Volcano placement caveat
+    (gang 15/22, 21/28, 9/16 binds on the most-allocated node against default 7/16, 7/18, 8/15, counting only binds
+    where the fitting nodes differed in share; the verifier's tie-counting gave 22/30, 15/32, 11/21) and a test that
+    committed gang runs bind each gang within one schedule period (largest 0.069, 0.172, 0.07 trace s) while every
+    baseline run breaks it (7 of 14 gangs). Minor 1: the submit-lag line above.
+  - Mutation round 3: 8 new mutations (inqueue, unknown, old bind rule, finished pods stop counting, all-null p95,
+    split parts swapped, failing metric not named, first repeat as median): 8 caught.
+
+**Now:** GC-03 building, verifier fixes committed; waiting for the engineering manager's fresh verifier.

@@ -26,7 +26,8 @@ SETUP = {"default": "16 dedicated GPUs, default kube-scheduler", "gang": "16 ded
          "timeslice": "12 dedicated GPUs plus 8 time-shared slots on 4 GPUs (gcs-worker2, D-21)",
          "quota-preempt": "16 dedicated GPUs, Kueue team quotas 6/4/6 with preemption"}
 TABLE = ("utilisation", "useful_utilisation", "wait_p95_s_train", "partial_gang_gpu_h", "lost_gpu_h",
-         "inference_p95_ms")
+         "inference_p95_ms", "inference_worst_job_p95_ms", "inference_down_frac", "inference_down_frac_before_bind",
+         "inference_down_frac_bind_to_start")
 DOWN_NEEDED = ("the model passes only if the services' pooled down time is under about 5% of their demand "
                "(D-19, \"what makes it fail\")")
 UTIL_GAIN = 0.10
@@ -59,18 +60,32 @@ def _rule(s: dict) -> str:
     return f"{s['policy']} set {s['set_id']} 5% rule: {s['verdict_status']}"
 
 
+def down_split_median_repeat(s: dict) -> dict | None:
+    """The down-time split of the repeat whose down fraction is the median, so its parts add up to its total. The
+    per-column medians (inference_down_frac*, in the table) are taken separately and need not add up."""
+    pr = s.get("per_repeat") or {}
+    tot = pr.get("inference_down_frac") or []
+    if not tot or any(v is None for v in tot):
+        return None
+    i = sorted(range(len(tot)), key=lambda k: (tot[k], k))[(len(tot) - 1) // 2]
+    return {"repeat": i, "inference_down_frac": tot[i],
+            "before_bind": (pr.get("inference_down_frac_before_bind") or [None] * len(tot))[i],
+            "bind_to_start": (pr.get("inference_down_frac_bind_to_start") or [None] * len(tot))[i]}
+
+
 def evaluate(summaries: list[dict], trace_id: str) -> dict:
     base, why = _one(summaries, trace_id, "default")
     out = {"trace_id": trace_id, "baseline_set": base["set_id"] if base else None, "thresholds": {},
            "service_times": "synthetic", "simulated": True, "synthetic": True,
            "note": ("SIMULATED GPUs, SYNTHETIC trace; inference latency modelled with SYNTHETIC service times (D-18, "
-                    "D-19); thresholds read as proposed in specs/N3.1-policies/spec.md")}
+                    "D-19); thresholds read as approved by the engineering manager in D-22")}
     t = out["thresholds"]
     out["policies"] = {}
     for p in ("default", *N31_POLICIES):
         s = base if p == "default" else _one(summaries, trace_id, p)[0]
         if s is not None:
             out["policies"][p] = {"set_id": s["set_id"], **{k: s["medians"].get(k) for k in TABLE},
+                                  "down_split_median_repeat": down_split_median_repeat(s),
                                   "repeat_verdict": s["verdict_status"], "setup": SETUP[p]}
     if base is None:
         for k in PREREG:
@@ -134,17 +149,25 @@ def evaluate(summaries: list[dict], trace_id: str) -> dict:
         t["inference"] = _incomplete("inference", _one(summaries, trace_id, "quota-preempt")[1])
     else:
         vals = list(q["per_repeat"].get("inference_p95_ms") or [])
-        down = list(q["per_repeat"].get("inference_down_frac") or [])
-        if not vals or all(v is None for v in vals):
-            status, text = "not evaluable", "not evaluable: no inference p95 in the runs (the D-19 model not applied)"
+        pr = q["per_repeat"]
+        down = list(pr.get("inference_down_frac") or [])
+        before, bound = list(pr.get("inference_down_frac_before_bind") or []), \
+            list(pr.get("inference_down_frac_bind_to_start") or [])
+        worst = list(pr.get("inference_worst_job_p95_ms") or [])
+        if not q.get("latency_model"):
+            status, text = "not evaluable", "not evaluable: the D-19 model was not applied to this set"
+        elif not vals or all(v is None for v in vals):
+            status, text = "fail", f"fail: every repeat's inference p95 is null, requests never served (D-19) {vals}"
         elif any(v is None for v in vals):
             status, text = "fail", f"fail: a repeat's inference p95 is null (unserved requests) {vals}"
         else:
             status = "pass" if all(v < INFER_LIMIT_MS for v in vals) else "fail"
             text = f"{status}: quota-preempt inference p95 per repeat {vals} ms (each must be < 1000)"
         t["inference"] = {"prereg": PREREG["inference"], "status": status, "per_repeat": vals,
-                          "down_frac_per_repeat": down,
-                          "verdict": f"{text}; down fraction per repeat {down}: {DOWN_NEEDED}; {_rule(q)}"}
+                          "down_frac_per_repeat": down, "down_before_bind_per_repeat": before,
+                          "down_bind_to_start_per_repeat": bound, "worst_job_p95_per_repeat": worst,
+                          "verdict": (f"{text}; down fraction per repeat {down} (before bind {before}, bind to start "
+                                      f"{bound}): {DOWN_NEEDED}; worst job p95 {worst} ms; {_rule(q)}")}
     return out
 
 

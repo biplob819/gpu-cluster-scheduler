@@ -12,7 +12,10 @@
     "fragmentation_mean": 0.356641,
     "idle_gpu_h": 22.141171,
     "inference_down_frac": null,
+    "inference_down_frac_before_bind": null,
+    "inference_down_frac_bind_to_start": null,
     "inference_p95_ms": null,
+    "inference_worst_job_p95_ms": null,
     "jct_p50_s": 1260.454,
     "jct_p95_s": 4243.557,
     "lost_gpu_h": 0.0,
@@ -54,7 +57,22 @@
       null,
       null
     ],
+    "inference_down_frac_before_bind": [
+      null,
+      null,
+      null
+    ],
+    "inference_down_frac_bind_to_start": [
+      null,
+      null,
+      null
+    ],
     "inference_p95_ms": [
+      null,
+      null,
+      null
+    ],
+    "inference_worst_job_p95_ms": [
       null,
       null,
       null
@@ -165,6 +183,6 @@
   "speedup": 30.0,
   "synthetic": true,
   "trace_id": "trainexp-synthetic-v1-seed42",
-  "verdict": "fail (2 of 3 prereg metrics; inference p95 not evaluable, no inference jobs in this trace)",
+  "verdict": "fail (2 of 3 prereg metrics evaluated; utilisation outside 5%: 32.57%; p95 wait outside 5%: 383.49%; training p95 wait outside 5%: 206.70%; inference p95 not evaluable, no inference jobs in this trace)",
   "verdict_status": "fail"
 }

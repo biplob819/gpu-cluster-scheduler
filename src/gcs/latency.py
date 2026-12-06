@@ -24,18 +24,20 @@ NOTE = ("modelled (D-19, approved 2026-12-06): requests arrive from submit, one 
 NO_INFER_NOTE = "no inference jobs in this trace, so no inference latency (D-19)"
 REQUEST_EVERY_S = 1.0
 UP_ENDS = ("finished", "failed", "deleted", "preempted")
-FIELDS = ("inference_p50_ms", "inference_p95_ms", "inference_p99_ms", "inference_down_frac", "inference_unserved",
+FIELDS = ("inference_p50_ms", "inference_p95_ms", "inference_p99_ms", "inference_down_frac",
+          "inference_down_frac_before_bind", "inference_down_frac_bind_to_start", "inference_unserved",
           "inference_worst_job_p95_ms", "inference_model")
 
 
-def up_intervals(events: list[dict], job: TraceJob) -> list[tuple[float, float]]:
-    """Times when at least gang_size of the job's pods are running (started, not yet ended)."""
+def up_intervals(events: list[dict], job: TraceJob, begin: str = "started") -> list[tuple[float, float]]:
+    """Times when at least gang_size of the job's pods are running (started, not yet ended). With
+    begin="scheduled": times when at least gang_size are bound (the split of down time, D-19)."""
     start: dict[str, float] = {}
     end: dict[str, float] = {}
     for e in sorted(events, key=lambda e: e["t_s"]):
         if e["job_id"] != job.job_id or e["pod"] is None:
             continue
-        if e["event"] == "started":
+        if e["event"] == begin:
             start.setdefault(e["pod"], e["t_s"])
         elif e["event"] in UP_ENDS:
             end.setdefault(e["pod"], e["t_s"])
@@ -84,6 +86,27 @@ def request_latencies(events: list[dict], jobs: list[TraceJob]) -> dict[str, lis
     return out
 
 
+def down_split(events: list[dict], jobs: list[TraceJob]) -> tuple[int, int, int]:
+    """(requests, arrived down before bind, arrived down from bind to start), pooled over the inference jobs. Down
+    before bind: fewer than gang_size pods bound; from bind to start: bound, but not all started (D-19)."""
+    submits = _submits(events)
+    n = before = bound = 0
+    for j in jobs:
+        if j.kind != "infer" or j.job_id not in submits:
+            continue
+        ups, binds = up_intervals(events, j), up_intervals(events, j, "scheduled")
+        for k in range(math.ceil(j.duration_s / REQUEST_EVERY_S)):
+            a = submits[j.job_id] + k * REQUEST_EVERY_S
+            n += 1
+            if any(lo <= a < hi for lo, hi in ups):
+                continue
+            if any(lo <= a < hi for lo, hi in binds):
+                bound += 1
+            else:
+                before += 1
+    return n, before, bound
+
+
 def down_seconds(events: list[dict], jobs: list[TraceJob]) -> float:
     """Trace seconds of the pooled demand windows [submit, submit + duration_s) when the service was down."""
     submits = _submits(events)
@@ -121,9 +144,12 @@ def fields(events: list[dict], jobs: list[TraceJob]) -> dict:
     by_job = [_pct(vs, 0.95) for vs in lat.values()]
     service = {j.job_id: j.service_ms for j in jobs}
     down = sum(1 for jid, vs in lat.items() for v in vs if v is None or v > service[jid])
+    n, before, bound = down_split(events, jobs)
+    assert n == len(pooled) and before + bound == down, "the down split must cover exactly the down requests"
     return {
         "inference_p50_ms": _r(_pct(pooled, 0.5)), "inference_p95_ms": _r(_pct(pooled, 0.95)),
         "inference_p99_ms": _r(_pct(pooled, 0.99)), "inference_down_frac": _r(down / len(pooled), 6),
+        "inference_down_frac_before_bind": _r(before / n, 6), "inference_down_frac_bind_to_start": _r(bound / n, 6),
         "inference_unserved": sum(v is None for v in pooled),
         "inference_worst_job_p95_ms": None if None in by_job else _r(max(by_job)),
         "inference_model": MODEL,

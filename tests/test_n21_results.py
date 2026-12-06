@@ -43,6 +43,10 @@ def test_baseline_is_three_complete_repeats_of_the_default_scheduler():
             assert r["gpus_total"] == 16 and r["image"] and r["k8s_version"].startswith("v")
 
 
+LABEL = {"utilisation": "utilisation", "wait_p95_s": "p95 wait", "wait_p95_s_train": "training p95 wait",
+         "inference_p95_ms": "inference p95"}
+
+
 def test_cross_repeat_summary_states_the_prereg_verdict():
     paths = sorted((RES / "summaries").glob(f"default-{TRACE_ID}-*.json"))
     assert paths, "no baseline summary committed"
@@ -58,7 +62,9 @@ def test_cross_repeat_summary_states_the_prereg_verdict():
         verdicts = [v["within_5pct"] for v in s["repeatability"].values()]
         status = "incomplete" if len(s["runs"]) < 3 else "pass" if all(verdicts) else "fail"
         assert s["verdict_status"] == status
-        assert s["verdict"] == f"{status} (3 of 3 prereg metrics)"
+        outside = [f"{LABEL[k]} outside 5%: {100 * v['spread']:.2f}%" for k, v in s["repeatability"].items()
+                   if not v["within_5pct"]]
+        assert s["verdict"] == f"{status} (3 of 3 prereg metrics evaluated" + "".join(f"; {o}" for o in outside) + ")"
         assert s["not_evaluable"] == {}
 
 

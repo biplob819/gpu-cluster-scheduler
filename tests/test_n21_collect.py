@@ -170,8 +170,8 @@ def fake_set(values, key="wait_p95_s"):
     return runs
 
 
-BASELINE_VERDICT = "({n} of 3 prereg metrics; inference p95 not evaluable, D-9)"   # before D-19 was approved
-APPROVED_VERDICT = "(3 of 3 prereg metrics)"   # D-19 approved 2026-12-06: inference p95 is the third metric
+BASELINE_VERDICT = "({n} of 3 prereg metrics evaluated; inference p95 not evaluable, D-9)"   # model not applied
+APPROVED_VERDICT = "(3 of 3 prereg metrics evaluated)"   # D-19 approved 2026-12-06: inference p95 is the third
 
 
 def test_set_summary_fails_when_a_metric_spreads_more_than_five_percent():
@@ -180,9 +180,14 @@ def test_set_summary_fails_when_a_metric_spreads_more_than_five_percent():
     assert ok["verdict_status"] == "pass" and ok["verdict"] == "pass " + APPROVED_VERDICT
     bad = collect.set_summary(fake_set([100.0, 106.0, 102.0]))      # (106 - 100) / 102 = 5.9%
     assert bad["repeatability"]["wait_p95_s"]["within_5pct"] is False
-    assert bad["verdict_status"] == "fail" and bad["verdict"] == "fail " + APPROVED_VERDICT
+    assert bad["verdict_status"] == "fail"
+    assert bad["verdict"] == "fail (3 of 3 prereg metrics evaluated; p95 wait outside 5%: 5.88%)", \
+        "the verdict names the metric that failed, with its spread"
     infer = collect.set_summary(fake_set([1.0, 1.0, 1.06], key="inference_p95_ms"))
     assert infer["repeatability"]["inference_p95_ms"]["within_5pct"] is False and infer["verdict_status"] == "fail"
+    assert infer["verdict"] == "fail (3 of 3 prereg metrics evaluated; inference p95 outside 5%: 6.00%)"
+    two = collect.set_summary(fake_set([1.0, 1.06, 1.0], key="utilisation"))
+    assert two["verdict"] == "fail (3 of 3 prereg metrics evaluated; utilisation outside 5%: 6.00%)"
     train = collect.set_summary(fake_set([1.0, 1.0, 1.06], key="wait_p95_s_train"))
     assert train["verdict_status"] == "fail"
     two = collect.set_summary(fake_set([100.0, 101.0]))

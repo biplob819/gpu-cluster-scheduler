@@ -129,3 +129,6 @@ PASSED tests_integration/test_n21_replay_live.py::test_replay_runs_a_trace_on_th
   verdict: "pass (2 of 3 prereg metrics; inference p95 not evaluable, D-9)". New verdict: "fail (3 of 3 prereg
   metrics)". Why: inference p95 per repeat 29,738 / 57,990 / 11,932 ms, a spread of 154.9% against the 5% rule. The
   events and every other number are unchanged; utilisation and both p95 waits stay within 5%.
+- 2026-12-06 (N3.1 verifier, minor 5): the verdict text now names the metrics outside 5%. The baseline reads "fail
+  (3 of 3 prereg metrics evaluated; inference p95 outside 5%: 154.88%)"; "fail (3 of 3 prereg metrics)" read as if all
+  three failed. Wording only; no number or status changed.

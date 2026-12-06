@@ -6,7 +6,10 @@
     "fragmentation_mean": 0.255822,
     "idle_gpu_h": 18.311259,
     "inference_down_frac": 0.021546,
+    "inference_down_frac_before_bind": 0.01985,
+    "inference_down_frac_bind_to_start": 0.001895,
     "inference_p95_ms": 548.1,
+    "inference_worst_job_p95_ms": 217033.2,
     "jct_p50_s": 1525.769,
     "jct_p95_s": 6811.214,
     "lost_gpu_h": 0.0,
@@ -46,10 +49,25 @@
       0.021496,
       0.033267
     ],
+    "inference_down_frac_before_bind": [
+      0.01985,
+      0.019501,
+      0.031372
+    ],
+    "inference_down_frac_bind_to_start": [
+      0.001696,
+      0.001995,
+      0.001895
+    ],
     "inference_p95_ms": [
       548.1,
       548.1,
       548.1
+    ],
+    "inference_worst_job_p95_ms": [
+      217033.2,
+      213573.2,
+      227909.2
     ],
     "jct_p50_s": [
       1521.81,
@@ -169,6 +187,6 @@
   "speedup": 30.0,
   "synthetic": true,
   "trace_id": "synthetic-v1-seed42",
-  "verdict": "pass (3 of 3 prereg metrics)",
+  "verdict": "pass (3 of 3 prereg metrics evaluated)",
   "verdict_status": "pass"
 }

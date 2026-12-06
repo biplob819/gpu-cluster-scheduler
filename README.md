@@ -65,7 +65,7 @@ runs `default-synthetic-v1-seed42-20261205T190829Z-r0`, `-r1`, `-r2`:
 | Share of inference requests that arrived while their service was down | 5.7% | 5.7%, 6.0%, 5.3% |
 
 Prereg repeatability verdict on the three planned repeats:
-**fail (3 of 3 prereg metrics)**. Spreads ((max - min) / median): utilisation 1.5%, p95 wait 4.96%, training p95 wait 3.7%, inference p95 154.9%.
+**fail (3 of 3 prereg metrics evaluated; inference p95 outside 5%: 154.88%)**. Spreads ((max - min) / median): utilisation 1.5%, p95 wait 4.96%, training p95 wait 3.7%, inference p95 154.9%. Of the 5.7% down time (median repeat), 5.56% of requests arrived before the service's pods were bound and 0.17% between bind and start, so the down time is waiting for placement, not container start stretched by x30 (N3.1 table below).
 
 **Note, 2026-12-06: this verdict changed.** The set was first published as
 **pass (2 of 3 prereg metrics; inference p95 not evaluable, D-9)**. On 2026-12-06 the engineering manager
@@ -73,7 +73,9 @@ approved N3.1's inference latency model (docs/decisions.md D-19), and D-9 says t
 `make report` adds it to these runs. The events did not change. Re-derived, the inference p95 per repeat is 29,738 /
 57,990 / 11,932 ms (requests arrive from submit and wait while their service is down; services were down for 5.7%,
 6.0% and 5.3% of their requests). That spread is far over 5%, so the 3-metric rule gives fail. The old verdict
-stays in git history and in specs/N2.1-replay/RUN-STATE.md.
+stays in git history and in specs/N2.1-replay/RUN-STATE.md. Later on 2026-12-06 the verdict wording was changed so
+it names the metric that failed: it first read "fail (3 of 3 prereg metrics)", which looked as if all three had
+failed.
 
 The original 2-metric pass was fragile. The repeats differ because kube-scheduler picks a node
 at random among equally scored nodes: the pods' CPU and memory requests are tiny and the simulated GPUs are not
@@ -111,19 +113,24 @@ Medians over 3 repeats, from
 (set summaries and run IDs in `results/summaries/`). Utilisation is the allocated share (D-9); useful utilisation
 leaves out GPU time lost to preemption. Times are trace seconds.
 
-| Policy | Setup | Utilisation | Useful utilisation | Training p95 wait (s) | Partial-gang GPU-h | Lost GPU-h | Inference p95 (ms) | 5% repeat rule |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| default | 16 dedicated GPUs, default kube-scheduler | 0.654 | 0.654 | 5,543 | 4.72 | 0.00 | 29,738.2 | fail |
-| gang | 16 dedicated GPUs, Volcano gang | 0.684 | 0.684 | 5,510 | 0.00 | 0.00 | 548.1 | pass |
-| pack | 16 dedicated GPUs, kube-scheduler MostAllocated on GPUs | 0.656 | 0.656 | 5,493 | 4.37 | 0.00 | 83,923.7 | fail |
-| quota-preempt | 16 dedicated GPUs, Kueue team quotas 6/4/6 with preemption | 0.699 | 0.635 | 6,538 | 0.35 | 4.01 | 548.1 | fail |
-| spread | 16 dedicated GPUs, kube-scheduler LeastAllocated on GPUs | 0.637 | 0.637 | 5,842 | 4.01 | 0.00 | 16,075.0 | fail |
-| timeslice | 12 dedicated GPUs plus 8 time-shared slots on 4 GPUs (gcs-worker2, D-21) | 0.608 | 0.608 | 7,953 | 5.69 | 0.00 | 237,594.0 | pass |
+| Policy | Setup | Utilisation | Useful utilisation | Training p95 wait (s) | Partial-gang GPU-h | Lost GPU-h | Inference p95 (ms) | Worst job's inference p95 (ms) | 5% repeat rule |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| default | 16 dedicated GPUs, default kube-scheduler | 0.654 | 0.654 | 5,543 | 4.72 | 0.00 | 29,738.2 | 391,237.2 | fail |
+| gang | 16 dedicated GPUs, Volcano gang | 0.684 | 0.684 | 5,510 | 0.00 | 0.00 | 548.1 | 217,033.2 | pass |
+| pack | 16 dedicated GPUs, kube-scheduler MostAllocated on GPUs | 0.656 | 0.656 | 5,493 | 4.37 | 0.00 | 83,923.7 | 415,742.2 | fail |
+| quota-preempt | 16 dedicated GPUs, Kueue team quotas 6/4/6 with preemption | 0.699 | 0.635 | 6,538 | 0.35 | 4.01 | 548.1 | 548.1 | fail |
+| spread | 16 dedicated GPUs, kube-scheduler LeastAllocated on GPUs | 0.637 | 0.637 | 5,842 | 4.01 | 0.00 | 16,075.0 | 393,925.2 | fail |
+| timeslice | 12 dedicated GPUs plus 8 time-shared slots on 4 GPUs (gcs-worker2, D-21) | 0.608 | 0.608 | 7,953 | 5.69 | 0.00 | 237,594.0 | 688,353.2 | pass |
+
+The worst job's p95 is each inference job's own p95, the largest of them (D-19), next to the pooled p95. Down time,
+split by where the service was when a request arrived (parts from the median repeat, so they add up before rounding; the per-column
+medians are in the verdict file): default 5.73% = 5.56% before bind + 0.17% bind to start; gang 2.15% = 1.98% before bind + 0.17% bind to start; pack 6.41% = 6.24% before bind + 0.17% bind to start; quota-preempt 0.60% = 0.42% before bind + 0.18% bind to start; spread 5.39% = 5.23% before bind + 0.16% bind to start; timeslice 12.15% = 11.98% before bind + 0.18% bind to start. Container start stretched by x30 (bind to start) is under 0.2% of requests everywhere;
+the rest is waiting for placement.
 
 Prereg thresholds (reading in D-22), published as they came out:
 - **utilisation: fail**. The best policy is quota-preempt: 0.699209 against the baseline's 0.653774, a gain of +4.54 points where +10 is needed. Its useful utilisation is 0.635226, -1.85 points against the baseline, because preemption threw away 4.009544 GPU-hours (median) of work that then ran again.
 - **gang: fail**. The gang policy's median training p95 wait is 5,509.7 s against the baseline's 5,542.604 s, a 0.59% fall where 30% (at most 3,879.823 s) is needed. Gang scheduling did remove the partly started gangs: 0.000225 GPU-hours held by partly started gangs against the baseline's 4.719345. Training waits barely changed.
-- **inference: pass**. Under quota-preempt the inference p95 is 548.1, 548.1, 548.1 ms in the 3 repeats, the trace's largest service time. Services were down for 0.7%, 0.6%, 0.3% of their requests, under the roughly 5% the model needs.
+- **inference: pass**. Under quota-preempt the inference p95 is 548.1, 548.1, 548.1 ms in the 3 repeats, the trace's largest service time. Services were down for 0.7%, 0.6%, 0.3% of their requests, under the roughly 5% the model needs. This does not show that preemption protected the services: gang, with no preemption, also got 548.1 ms in all 3 repeats (down 2.1-3.3%), and spread did in 1 of 3. The pass shows the inference services stayed up under quota-preempt, nothing more.
 
 Timeslice runs with 12 dedicated GPUs plus 8 time-shared slots on 4 GPUs. Keeping one node for sharing costs the
 gangs dedicated GPUs: it leaves 5.687832 GPU-hours held by partly started gangs (median), the most of any policy, and the
@@ -131,6 +138,13 @@ longest training p95 wait (7,953.219 s). The 5% repeat rule fails for pack, spre
 repeats differ (pack's utilisation ranges from 0.636 to 0.708; Kueue evicted work 10, 8 and 6 times in the quota-preempt repeats). Every run is labelled valid (submit lag
 within 3 trace s, D-15). These are SIMULATED GPUs, a SYNTHETIC trace and SYNTHETIC service times on a laptop cluster at 30x
 compression, which multiplies control-plane delays by 30: they compare the policies on this trace, not on any real cluster.
+
+Under gang, Volcano tended to place pods on the most-allocated node that fit. Counting binds where the nodes that fit
+differed in allocated share, the binds on the most-allocated one were gang 15/22, 21/28, 9/16 (repeats 0-2),
+against default 7/16, 7/18, 8/15. (The verifier, counting ties as a choice, got 22/30, 15/32, 11/21 against about
+9-10/19.) So part of gang's +3 utilisation points over the baseline may come from that placement, not from gang
+semantics. Every gang in the committed gang runs bound all its pods within one Volcano schedule period (largest
+spread 0.069, 0.172, 0.07 trace s against the 3 trace s period at x30); in every baseline run 7 of 14 gangs did not.
 
 ## Limits
 
@@ -170,7 +184,9 @@ Runs: set 1 `slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r0..r2
 `default-trainexp-synthetic-v1-seed42-20261205T211746Z-r0..r2`; set 2
 `slurm-backfill-trainexp-synthetic-v1-seed42-20261206T043006Z-r0..r2` and
 `default-trainexp-synthetic-v1-seed42-20261206T045113Z-r0..r2`. Each verdict is on 2 of 3 prereg metrics:
-inference p95 is not evaluable because the subset has no inference jobs. The prereg sets no SLURM threshold, so
+inference p95 is not evaluable because the subset has no inference jobs. Since 2026-12-06 each set's verdict text
+names the metrics outside 5% (in `results/summaries/`), e.g. kube set 2: "fail (2 of 3 prereg metrics evaluated;
+p95 wait outside 5%: 17.52%; training p95 wait outside 5%: 17.13%; ...)". The prereg sets no SLURM threshold, so
 the comparison is descriptive: it reports differences and passes no verdict on them. In both sets SLURM has the
 lower training p95 wait, higher utilisation, less fragmentation and the shorter makespan; the kube default has
 the lower median wait. Kube's set 2 fails the 5% rule on p95 wait (spread 17.5%). Every run in that set is

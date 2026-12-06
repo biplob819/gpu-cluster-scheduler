@@ -6,7 +6,10 @@
     "fragmentation_mean": 0.279371,
     "idle_gpu_h": 18.743587,
     "inference_down_frac": 0.005985,
+    "inference_down_frac_before_bind": 0.00419,
+    "inference_down_frac_bind_to_start": 0.001796,
     "inference_p95_ms": 548.1,
+    "inference_worst_job_p95_ms": 548.1,
     "jct_p50_s": 1468.78,
     "jct_p95_s": 7799.483,
     "lost_gpu_h": 4.009544,
@@ -46,7 +49,22 @@
       0.005985,
       0.002893
     ],
+    "inference_down_frac_before_bind": [
+      0.005486,
+      0.00419,
+      0.000948
+    ],
+    "inference_down_frac_bind_to_start": [
+      0.001796,
+      0.001796,
+      0.001945
+    ],
     "inference_p95_ms": [
+      548.1,
+      548.1,
+      548.1
+    ],
+    "inference_worst_job_p95_ms": [
       548.1,
       548.1,
       548.1
@@ -73,7 +91,7 @@
     ],
     "partial_gang_gpu_h": [
       0.071461,
-      0.895594,
+      0.895757,
       0.34669
     ],
     "useful_utilisation": [
@@ -169,6 +187,6 @@
   "speedup": 30.0,
   "synthetic": true,
   "trace_id": "synthetic-v1-seed42",
-  "verdict": "fail (3 of 3 prereg metrics)",
+  "verdict": "fail (3 of 3 prereg metrics evaluated; p95 wait outside 5%: 23.38%; training p95 wait outside 5%: 21.82%)",
   "verdict_status": "fail"
 }

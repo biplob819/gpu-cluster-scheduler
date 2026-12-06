@@ -1,9 +1,19 @@
 {
   "baseline_set": "20261205T190829Z",
-  "note": "SIMULATED GPUs, SYNTHETIC trace; inference latency modelled with SYNTHETIC service times (D-18, D-19); thresholds read as proposed in specs/N3.1-policies/spec.md",
+  "note": "SIMULATED GPUs, SYNTHETIC trace; inference latency modelled with SYNTHETIC service times (D-18, D-19); thresholds read as approved by the engineering manager in D-22",
   "policies": {
     "default": {
+      "down_split_median_repeat": {
+        "before_bind": 0.055561,
+        "bind_to_start": 0.001696,
+        "inference_down_frac": 0.057257,
+        "repeat": 0
+      },
+      "inference_down_frac": 0.057257,
+      "inference_down_frac_before_bind": 0.055561,
+      "inference_down_frac_bind_to_start": 0.001746,
       "inference_p95_ms": 29738.175,
+      "inference_worst_job_p95_ms": 391237.2,
       "lost_gpu_h": 0.0,
       "partial_gang_gpu_h": 4.719345,
       "repeat_verdict": "fail",
@@ -14,7 +24,17 @@
       "wait_p95_s_train": 5542.604
     },
     "gang": {
+      "down_split_median_repeat": {
+        "before_bind": 0.01985,
+        "bind_to_start": 0.001696,
+        "inference_down_frac": 0.021546,
+        "repeat": 0
+      },
+      "inference_down_frac": 0.021546,
+      "inference_down_frac_before_bind": 0.01985,
+      "inference_down_frac_bind_to_start": 0.001895,
       "inference_p95_ms": 548.1,
+      "inference_worst_job_p95_ms": 217033.2,
       "lost_gpu_h": 0.0,
       "partial_gang_gpu_h": 0.000225,
       "repeat_verdict": "pass",
@@ -25,7 +45,17 @@
       "wait_p95_s_train": 5509.7
     },
     "pack": {
+      "down_split_median_repeat": {
+        "before_bind": 0.062444,
+        "bind_to_start": 0.001696,
+        "inference_down_frac": 0.06414,
+        "repeat": 0
+      },
+      "inference_down_frac": 0.06414,
+      "inference_down_frac_before_bind": 0.062444,
+      "inference_down_frac_bind_to_start": 0.001696,
       "inference_p95_ms": 83923.725,
+      "inference_worst_job_p95_ms": 415742.2,
       "lost_gpu_h": 0.0,
       "partial_gang_gpu_h": 4.366831,
       "repeat_verdict": "fail",
@@ -36,7 +66,17 @@
       "wait_p95_s_train": 5493.33
     },
     "quota-preempt": {
+      "down_split_median_repeat": {
+        "before_bind": 0.00419,
+        "bind_to_start": 0.001796,
+        "inference_down_frac": 0.005985,
+        "repeat": 1
+      },
+      "inference_down_frac": 0.005985,
+      "inference_down_frac_before_bind": 0.00419,
+      "inference_down_frac_bind_to_start": 0.001796,
       "inference_p95_ms": 548.1,
+      "inference_worst_job_p95_ms": 548.1,
       "lost_gpu_h": 4.009544,
       "partial_gang_gpu_h": 0.34669,
       "repeat_verdict": "fail",
@@ -47,7 +87,17 @@
       "wait_p95_s_train": 6537.831
     },
     "spread": {
+      "down_split_median_repeat": {
+        "before_bind": 0.052319,
+        "bind_to_start": 0.001596,
+        "inference_down_frac": 0.053915,
+        "repeat": 2
+      },
+      "inference_down_frac": 0.053915,
+      "inference_down_frac_before_bind": 0.052319,
+      "inference_down_frac_bind_to_start": 0.001696,
       "inference_p95_ms": 16074.96,
+      "inference_worst_job_p95_ms": 393925.2,
       "lost_gpu_h": 0.0,
       "partial_gang_gpu_h": 4.011828,
       "repeat_verdict": "fail",
@@ -58,7 +108,17 @@
       "wait_p95_s_train": 5841.719
     },
     "timeslice": {
+      "down_split_median_repeat": {
+        "before_bind": 0.119751,
+        "bind_to_start": 0.001796,
+        "inference_down_frac": 0.121546,
+        "repeat": 0
+      },
+      "inference_down_frac": 0.121546,
+      "inference_down_frac_before_bind": 0.119751,
+      "inference_down_frac_bind_to_start": 0.001796,
       "inference_p95_ms": 237594.025,
+      "inference_worst_job_p95_ms": 688353.2,
       "lost_gpu_h": 0.0,
       "partial_gang_gpu_h": 5.687832,
       "repeat_verdict": "pass",
@@ -83,6 +143,16 @@
       "verdict": "fail: gang median training p95 wait 5509.7 s vs baseline 5542.604 s (need <= 3879.823 s, a 30% fall); gang set 20261206T133822Z 5% rule: pass"
     },
     "inference": {
+      "down_before_bind_per_repeat": [
+        0.005486,
+        0.00419,
+        0.000948
+      ],
+      "down_bind_to_start_per_repeat": [
+        0.001796,
+        0.001796,
+        0.001945
+      ],
       "down_frac_per_repeat": [
         0.007282,
         0.005985,
@@ -95,7 +165,12 @@
       ],
       "prereg": "Inference p95 latency stays under 1000 ms with preemption on.",
       "status": "pass",
-      "verdict": "pass: quota-preempt inference p95 per repeat [548.1, 548.1, 548.1] ms (each must be < 1000); down fraction per repeat [0.007282, 0.005985, 0.002893]: the model passes only if the services' pooled down time is under about 5% of their demand (D-19, \"what makes it fail\"); quota-preempt set 20261206T152705Z 5% rule: fail"
+      "verdict": "pass: quota-preempt inference p95 per repeat [548.1, 548.1, 548.1] ms (each must be < 1000); down fraction per repeat [0.007282, 0.005985, 0.002893] (before bind [0.005486, 0.00419, 0.000948], bind to start [0.001796, 0.001796, 0.001945]): the model passes only if the services' pooled down time is under about 5% of their demand (D-19, \"what makes it fail\"); worst job p95 [548.1, 548.1, 548.1] ms; quota-preempt set 20261206T152705Z 5% rule: fail",
+      "worst_job_p95_per_repeat": [
+        548.1,
+        548.1,
+        548.1
+      ]
     },
     "utilisation": {
       "baseline_median": 0.653774,

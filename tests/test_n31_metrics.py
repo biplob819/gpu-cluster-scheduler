@@ -198,3 +198,41 @@ def test_a_timeslice_set_summary_states_its_gpu_setup():
                  "summary": dict(base)} for i in range(3)]
     assert "12 dedicated GPUs plus 8 time-shared slots on 4 GPUs" in collect.set_summary(one_set("timeslice"))["note"]
     assert "time-shared" not in collect.set_summary(one_set("pack"))["note"]
+
+
+def test_bind_s_is_the_first_moment_the_whole_gang_is_bound_at_once():
+    """Spec: wait ends at the first full placement, all gang_size members bound at the same time. g-a ended before
+    g-b bound, so the gang was first whole when g-c bound at 20 (the gang_size-th earliest bind would say 10)."""
+    events = [ev(0, "g", None, "submit", gpus=2), *pod_life("g", "g-a", 1, "n1", 0, 1, 1.2, 5, "failed"),
+              *pod_life("g", "g-b", 1, "n2", 0, 10, 10.2, 50), *pod_life("g", "g-c", 1, "n1", 5.1, 20, 20.2, 60)]
+    [j] = metrics.derive(events, [tj("g", "train", 1, 2, 0, 40)], CAP).jobs
+    assert j["bind_s"] == 20 and j["wait_s"] == 20
+
+
+def test_on_the_committed_events_the_strict_bind_moves_one_job_only():
+    """The stricter first-full-placement rule (2026-12-06, verifier minor 3) against the old gang_size-th earliest
+    bind, on every committed run (jobs.jsonl is re-derived by the current code, tests/test_n21_results.py). Exactly
+    one job differs: quota-preempt r1 j013-train, whose first pod bound at 1981.619 and was deleted at 2424.945
+    before its partner bound, so the old rule counted it (3338.976); the gang was first whole at 3339.122."""
+    import json
+    from pathlib import Path
+    raw = Path(__file__).resolve().parents[1] / "results" / "raw"
+    checked, differ = 0, {}
+    for d in sorted(raw.iterdir()):
+        binds: dict[str, list[float]] = {}
+        for ln in (d / "events.jsonl").read_text().splitlines():
+            e = json.loads(ln)
+            if e["event"] == "scheduled":
+                binds.setdefault(e["job_id"], []).append(e["t_s"])
+        for ln in (d / "jobs.jsonl").read_text().splitlines():
+            row = json.loads(ln)
+            b = sorted(binds.get(row["job_id"], []))
+            old = round(b[row["gang_size"] - 1], 3) if len(b) >= row["gang_size"] else None
+            if row["bind_s"] != old:
+                differ[(d.name, row["job_id"])] = (old, row["bind_s"], row["wait_s"], row["partial_gang_gpu_s"])
+            checked += 1
+    assert checked >= 30 * 29
+    assert differ == {("quota-preempt-synthetic-v1-seed42-20261206T152705Z-r1", "j013-train"):
+                      (3338.976, 3339.122, round(3339.122 - 1980.25, 3), 1773.888)}
+    s = json.loads((raw / "quota-preempt-synthetic-v1-seed42-20261206T152705Z-r1" / "summary.json").read_text())
+    assert s["partial_gang_gpu_h"] == 0.895757, "was 0.895594 under the old rule"

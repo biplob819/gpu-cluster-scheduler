@@ -64,8 +64,11 @@ test that removes nothing else (L-10).
 
 ## Metric extensions (all reduce to the N2.1 formulas)
 - **Attempts.** A job may have more pods than `gang_size` (a preempted pod is replaced). Bind time
-  `bind_s` = the `gang_size`-th earliest bind among the job's pods; wait `W_j = bind_s - s_j` (first full
-  placement). Completed = at least `gang_size` pods ended with `finished`; `end_s` = the latest end among them.
+  `bind_s` = the first full placement: the first time `gang_size` of the job's pods are placed at once, where a pod
+  counts from its bind, stops counting if it ends without `finished` (preempted, deleted, failed), and keeps
+  counting once finished. Wait `W_j = bind_s - s_j`. (Until 2026-12-06 this read "the `gang_size`-th earliest bind";
+  the verifier showed that can count a pod that had already ended. On the committed events both give the same
+  values, checked by a test.) Completed = at least `gang_size` pods ended with `finished`; `end_s` = the latest end among them.
   With one attempt per pod these are N2.1's "max bind" and "all finished".
 - **Job events.** `admitted` and `evicted` (Kueue Workload conditions `Admitted` and `Evicted`, with the reason in
   `detail`) are job-level events with `pod: null`, like `submit`. `admit_s` = first `admitted` (null otherwise).
@@ -150,7 +153,8 @@ versions, e.g. `volcano v1.16.1`), `latency_model` once approved. Every row keep
    summary and the verdict file; its partial-gang waste is published as a result of the policy.
 3. The prereg reading approved: D-22.
 4. The baseline's verdict change is published (re-derived: "fail (3 of 3 prereg metrics)"; it was "pass (2 of 3
-   prereg metrics; inference p95 not evaluable, D-9)").
+   prereg metrics; inference p95 not evaluable, D-9)"). Since the verifier fixes it reads "fail (3 of 3 prereg
+   metrics evaluated; inference p95 outside 5%: 154.88%)".
 5. D-9's utilisation stays the headline; `useful_utilisation` is added and the verdict says if the pass depends on
    lost work.
 6. MIG-style partitions cut by the owner, recorded as a limit (D-23).

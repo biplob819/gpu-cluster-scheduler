@@ -120,8 +120,8 @@
   "pairing": "one comparison per pair of sets: the n-th complete SLURM set (repeats 0, 1, 2) against the n-th complete kube set, in run order. Sets are never pooled and none is chosen over another; each keeps its own prereg 5% verdict and its per-run replay_valid labels (owner, 2026-12-06; D-15).",
   "parent_trace_id": "synthetic-v1-seed42",
   "repeatability": {
-    "kube": "fail (2 of 3 prereg metrics; inference p95 not evaluable, no inference jobs in this trace)",
-    "slurm": "pass (2 of 3 prereg metrics; inference p95 not evaluable, no inference jobs in this trace)"
+    "kube": "fail (2 of 3 prereg metrics evaluated; utilisation outside 5%: 32.57%; p95 wait outside 5%: 383.49%; training p95 wait outside 5%: 206.70%; inference p95 not evaluable, no inference jobs in this trace)",
+    "slurm": "pass (2 of 3 prereg metrics evaluated; inference p95 not evaluable, no inference jobs in this trace)"
   },
   "rows": {
     "fairness_jain_team": {
@@ -532,7 +532,7 @@
         null
       ],
       "policy": "default",
-      "repeatability": "fail (2 of 3 prereg metrics; inference p95 not evaluable, no inference jobs in this trace)",
+      "repeatability": "fail (2 of 3 prereg metrics evaluated; utilisation outside 5%: 32.57%; p95 wait outside 5%: 383.49%; training p95 wait outside 5%: 206.70%; inference p95 not evaluable, no inference jobs in this trace)",
       "replay_valid": [
         false,
         false,
@@ -573,7 +573,7 @@
         null
       ],
       "policy": "slurm-backfill",
-      "repeatability": "pass (2 of 3 prereg metrics; inference p95 not evaluable, no inference jobs in this trace)",
+      "repeatability": "pass (2 of 3 prereg metrics evaluated; inference p95 not evaluable, no inference jobs in this trace)",
       "replay_valid": [
         true,
         false,

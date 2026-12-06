@@ -35,10 +35,14 @@ REPEAT_RULE = ("Across 3 repeats of the same policy on the same trace, utilisati
                "agree within 5% ((max - min) / median).")
 HEADLINE = ["utilisation", "wait_p50_s", "wait_p95_s", "wait_p95_s_train", "jct_p50_s", "jct_p95_s", "makespan_s",
             "fragmentation_mean", "frag_blocked_s", "partial_gang_gpu_h", "idle_gpu_h", "fairness_jain_team",
-            "lost_gpu_h", "useful_utilisation", "inference_p95_ms", "inference_down_frac"]
+            "lost_gpu_h", "useful_utilisation", "inference_p95_ms", "inference_down_frac",
+            "inference_down_frac_before_bind", "inference_down_frac_bind_to_start", "inference_worst_job_p95_ms"]
 # The prereg's 3-repeat rule names three metrics; repeat keys map onto them.
 PREREG_LABELS = {"utilisation": "utilisation", "wait_p95_s": "p95 wait", "wait_p95_s_train": "p95 wait",
                  "inference_p95_ms": "inference p95"}
+# How a verdict names a repeat metric that broke the 5% rule (the two waits are told apart here).
+OUTSIDE_LABELS = {"utilisation": "utilisation", "wait_p95_s": "p95 wait", "wait_p95_s_train": "training p95 wait",
+                  "inference_p95_ms": "inference p95"}
 ANNOTATION_ABOUT = ("hand-written context from results/annotations.json, not derived from the runs; it never "
                     "changes a number or the verdict")
 FLAGS = {"simulated": "bool", "synthetic": "bool"}
@@ -74,6 +78,7 @@ SUMMARY_FIELDS: dict[str, str] = {
     "start_overhead_p50_s": "num?", "submit_lag_max_s": "num", "replay_valid": "bool", "preemptions": "int", "gpu_h_by_team": "str",
     "evictions": "int", "lost_gpu_h": "num", "useful_utilisation": "num",
     "inference_p50_ms": "num?", "inference_p95_ms": "num?", "inference_p99_ms": "num?", "inference_down_frac": "num?",
+    "inference_down_frac_before_bind": "num?", "inference_down_frac_bind_to_start": "num?",
     "inference_unserved": "int?", "inference_worst_job_p95_ms": "num?", "inference_model": "str?",
     "inference_p95_note": "str", **FLAGS,
 }
@@ -408,7 +413,9 @@ def prereg_verdict(rep: dict, not_evaluable: dict, n_runs: int, why: dict | None
         status = "pass"
     labels = list(dict.fromkeys(PREREG_LABELS.values()))
     skipped = list(dict.fromkeys(PREREG_LABELS[k] for k in not_evaluable))
-    parts = [f"{len(labels) - len(skipped)} of {len(labels)} prereg metrics"]
+    parts = [f"{len(labels) - len(skipped)} of {len(labels)} prereg metrics evaluated"]
+    parts += [f"{OUTSIDE_LABELS[k]} outside 5%: {100 * v['spread']:.2f}%" for k, v in rep.items()
+              if v["within_5pct"] is False and v["spread"] is not None]
     why = why or {}
     parts += [f"{PREREG_LABELS[k]} not evaluable, {why.get(k, 'D-9')}"
               for k in dict.fromkeys(k for k in not_evaluable if PREREG_LABELS[k] in skipped)]

@@ -227,6 +227,8 @@ def test_a_clean_state_passes_every_policys_reset_check():
     ("gang", {"podgroups": None}, "Volcano"),
     ("gang", {"volcano_queues": [{"name": "default", "status": {"running": 1, "allocated": {"cpu": "0"}}}]}, "running"),
     ("gang", {"volcano_queues": [{"name": "default", "status": {"pending": 2}}]}, "pending"),
+    ("gang", {"volcano_queues": [{"name": "default", "status": {"inqueue": 1}}]}, "inqueue"),
+    ("gang", {"volcano_queues": [{"name": "default", "status": {"unknown": 1}}]}, "unknown"),
     ("gang", {"volcano_queues": [{"name": "default", "status": {"allocated": {"nvidia.com/gpu": "2"}}}]}, "allocated"),
     ("quota-preempt", {"workloads": 3}, "Workload"),
     ("quota-preempt", {"workloads": None}, "Kueue"),

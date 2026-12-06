@@ -51,17 +51,18 @@ def fake_runs(scheduler, kinds=("train", "exp"), policy="slurm-backfill", trace_
 def test_set_summary_names_the_scheduler_and_why_inference_is_not_evaluable():
     s = collect.set_summary(fake_runs("slurm"))
     assert s["scheduler"] == "slurm" and "SLURM" in s["note"] and "SIMULATED" in s["note"]
-    assert s["verdict"] == "pass (2 of 3 prereg metrics; inference p95 not evaluable, no inference jobs in this trace)"
+    assert s["verdict"] == ("pass (2 of 3 prereg metrics evaluated; inference p95 not evaluable, no inference jobs in "
+                            "this trace)")
     assert set(s["repeatability"]) == {"utilisation", "wait_p95_s", "wait_p95_s_train"}
     assert "no inference jobs" in s["not_evaluable"]["inference_p95_ms"]
     k = collect.set_summary(fake_runs("kubernetes", policy="default"))
     assert k["scheduler"] == "kubernetes" and k["note"].startswith("SIMULATED GPUs on a laptop kind cluster")
     assert k["verdict"].endswith("inference p95 not evaluable, no inference jobs in this trace)")
     full = collect.set_summary(fake_runs("kubernetes", kinds=("train", "infer", "exp"), policy="default"))
-    # D-19 approved 2026-12-06: a trace with inference jobs is judged on all 3 prereg metrics
+    # D-19 approved 2026-12-06: a trace with inference jobs is judged on all 3 prereg metrics. Every repeat of
+    # fake_runs has the same values (1.0), so every spread is 0 and the verdict is a pass, pinned literally.
     assert "inference_p95_ms" in full["repeatability"] and full["not_evaluable"] == {}
-    expected = "pass" if all(v["within_5pct"] for v in full["repeatability"].values()) else "fail"
-    assert full["verdict"] == f"{expected} (3 of 3 prereg metrics)"
+    assert full["verdict"] == "pass (3 of 3 prereg metrics evaluated)"
     bad = collect.set_summary(fake_runs("slurm", vals=(100.0, 106.0, 102.0)))
     assert bad["verdict_status"] == "fail"
 

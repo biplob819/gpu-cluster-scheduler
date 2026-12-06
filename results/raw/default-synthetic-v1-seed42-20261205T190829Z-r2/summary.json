@@ -7,6 +7,8 @@
   "gpus_total": 16,
   "idle_gpu_h": 21.021291,
   "inference_down_frac": 0.053317,
+  "inference_down_frac_before_bind": 0.051571,
+  "inference_down_frac_bind_to_start": 0.001746,
   "inference_model": "D-19 v1, synthetic service_ms",
   "inference_p50_ms": 437.5,
   "inference_p95_ms": 11931.725,

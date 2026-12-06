@@ -120,3 +120,26 @@ def test_the_numbers_quoted_in_d19_and_the_spec_are_what_the_model_gives_on_the_
     for text in ((ROOT / "docs" / "decisions.md").read_text(), (ROOT / "specs" / "N3.1-policies" / "spec.md").read_text()):
         for quoted in ("29,738", "57,990", "11,932", "5.7%", "6.0%", "5.3%", "20,050", "171-548 ms"):
             assert quoted in text, quoted
+
+
+def test_down_time_splits_into_before_bind_and_from_bind_to_start():
+    """D-19 / spec "What makes it fail": a request that arrives while its service is down is counted as down before
+    bind (fewer than gang_size pods bound) or down from bind to start (bound, not all started). The parts add up."""
+    events = [ev(0, "x", None, "submit"), ev(0, "x", "x-0", "created"), ev(0.5, "x", "x-0", "scheduled", "n1"),
+              ev(2.5, "x", "x-0", "started", "n1"), ev(20, "x", "x-0", "finished", "n1")]
+    f = latency.fields(events, [tj("x", "infer", 0, 5, 100.0)])
+    assert f["inference_down_frac"] == 0.6, "requests at 0, 1, 2 arrive while down"
+    assert f["inference_down_frac_before_bind"] == 0.2 and f["inference_down_frac_bind_to_start"] == 0.4
+    f = latency.fields(EVENTS, JOBS)
+    assert f["inference_down_frac_before_bind"] == pytest.approx(7 / 20), "i2 was preempted: down until re-bound"
+    assert f["inference_down_frac_bind_to_start"] == 0
+
+
+def test_the_published_down_split_adds_up_on_every_committed_run():
+    for d in sorted((ROOT / "results" / "raw").iterdir()):
+        s = json.loads((d / "summary.json").read_text())
+        parts = (s["inference_down_frac_before_bind"], s["inference_down_frac_bind_to_start"])
+        if s["inference_down_frac"] is None:
+            assert parts == (None, None), d.name
+        else:
+            assert sum(parts) == pytest.approx(s["inference_down_frac"], abs=2e-6), d.name

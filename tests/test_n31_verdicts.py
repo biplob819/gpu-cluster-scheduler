@@ -11,15 +11,22 @@ BASE_U, BASE_TRAIN = 0.653774, 5542.604
 
 
 def summary(policy, util, train, infer=(None, None, None), status="pass", set_id="s1", n=3, useful=None,
-            lost=0.0, partial=0.0, down=(None, None, None)):
+            lost=0.0, partial=0.0, down=(None, None, None), before=(None, None, None), bind=(None, None, None),
+            worst=(None, None, None), model=None):
     useful = util if useful is None else useful
+    # as collect writes it: a set the model was applied to carries latency_model
+    model = model or ("D-19 v1, synthetic service_ms" if any(v is not None for v in infer) else None)
     return {"policy": policy, "scheduler": "kubernetes", "trace_id": "synthetic-v1-seed42", "set_id": set_id,
             "runs": [f"{policy}-r{i}" for i in range(n)], "verdict_status": status, "verdict": f"{status} (...)",
             "medians": {"utilisation": util, "useful_utilisation": useful, "wait_p95_s_train": train,
                         "lost_gpu_h": lost, "partial_gang_gpu_h": partial, "inference_p95_ms": None},
             "per_repeat": {"utilisation": [util] * n, "useful_utilisation": [useful] * n,
                            "wait_p95_s_train": [train] * n, "inference_p95_ms": list(infer)[:n],
-                           "inference_down_frac": list(down)[:n], "lost_gpu_h": [lost] * n}}
+                           "inference_down_frac": list(down)[:n], "lost_gpu_h": [lost] * n,
+                           "inference_down_frac_before_bind": list(before)[:n],
+                           "inference_down_frac_bind_to_start": list(bind)[:n],
+                           "inference_worst_job_p95_ms": list(worst)[:n]},
+            **({"latency_model": model} if model else {})}
 
 
 def all_sets(**over):
@@ -154,3 +161,41 @@ def test_make_report_prints_a_policies_verdict_file():
     slurm = {"verdict": "descriptive", "rows": {k: {"slurm": {"median": 1}, "kube": {"median": 2}}
                                                 for k in ("wait_p95_s", "utilisation", "makespan_s")}}
     assert collect.describe_comparison("slurm-vs-kube-x.json", slurm).startswith("slurm-vs-kube-x.json: descriptive")
+
+
+def test_all_null_inference_repeats_fail_when_the_model_was_applied():
+    """D-19: a null p95 means the 95th percentile request was never served, a fail. Only a set the model was not
+    applied to (no `latency_model`) is not evaluable."""
+    applied = summary("quota-preempt", 0.7, 5000.0, infer=(None, None, None), model="D-19 v1, synthetic service_ms")
+    i = verdicts.evaluate(all_sets(**{"quota-preempt": applied}), "synthetic-v1-seed42")["thresholds"]["inference"]
+    assert i["status"] == "fail" and "never served" in i["verdict"]
+    unapplied = summary("quota-preempt", 0.7, 5000.0, infer=(None, None, None))
+    i = verdicts.evaluate(all_sets(**{"quota-preempt": unapplied}), "synthetic-v1-seed42")["thresholds"]["inference"]
+    assert i["status"] == "not evaluable"
+
+
+def test_the_inference_verdict_publishes_the_down_split_and_the_worst_job():
+    q = summary("quota-preempt", 0.74, 5200.0, infer=(560.0, 548.1, 990.0), down=(0.01, 0.02, 0.049),
+                before=(0.004, 0.02, 0.04), bind=(0.006, 0.0, 0.009), worst=(600.0, 700.0, 990.0))
+    i = verdicts.evaluate(all_sets(**{"quota-preempt": q}), "synthetic-v1-seed42")["thresholds"]["inference"]
+    assert i["down_before_bind_per_repeat"] == [0.004, 0.02, 0.04]
+    assert i["down_bind_to_start_per_repeat"] == [0.006, 0.0, 0.009]
+    assert i["worst_job_p95_per_repeat"] == [600.0, 700.0, 990.0]
+    assert "before bind [0.004, 0.02, 0.04]" in i["verdict"] and "bind to start [0.006, 0.0, 0.009]" in i["verdict"]
+    assert "worst job p95 [600.0, 700.0, 990.0]" in i["verdict"]
+
+
+def test_the_verdict_file_says_d22_approved_the_reading_and_tabulates_the_worst_job():
+    v = verdicts.evaluate(all_sets(), "synthetic-v1-seed42")
+    assert "D-22" in v["note"] and "approved" in v["note"] and "proposed" not in v["note"]
+    assert all("inference_worst_job_p95_ms" in r for r in v["policies"].values())
+
+
+def test_the_median_repeat_down_split_adds_up_and_the_column_medians_stay():
+    q = summary("quota-preempt", 0.74, 5200.0, infer=(560.0, 548.1, 990.0), down=(0.03, 0.01, 0.02),
+                before=(0.025, 0.004, 0.019), bind=(0.005, 0.006, 0.001))
+    r = verdicts.evaluate(all_sets(**{"quota-preempt": q}), "synthetic-v1-seed42")["policies"]["quota-preempt"]
+    assert r["down_split_median_repeat"] == {"repeat": 2, "inference_down_frac": 0.02, "before_bind": 0.019,
+                                             "bind_to_start": 0.001}
+    assert "inference_down_frac_before_bind" in r and "inference_down_frac_bind_to_start" in r
+    assert verdicts.down_split_median_repeat(summary("gang", 0.7, 5000.0)) is None

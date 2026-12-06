@@ -21,7 +21,8 @@
   - `...-r1`: 29/29, utilisation 0.661685, wait p95 2151.56 s, makespan 10370.356 s, jobcomp 1.24 s, wall 347 s
   - `...-r2`: 29/29, utilisation 0.666503, wait p95 2170.478 s, makespan 10395.21 s, jobcomp 1.93 s, wall 348 s
   - prereg 5% verdict **pass (2 of 3 prereg metrics; inference p95 not evaluable, no inference jobs in this
-    trace)**; spreads utilisation 0.73%, wait_p95_s 1.75%, wait_p95_s_train 2.28%.
+    trace)**; spreads utilisation 0.73%, wait_p95_s 1.75%, wait_p95_s_train 2.28%. (2026-12-06: the wording is now
+    "pass (2 of 3 prereg metrics evaluated; ...)", and a failing set names its metrics outside 5%; N3.1 verifier.)
   - Host load: the macOS load average climbed to about 300 by the end of r2 (jamf security extension at 100-145%
     CPU plus other sessions). The agent's median squeue call went 3.5 ms (r0), 4.4 ms (r1), 93 ms (r2); r2's submit
     lag reached 20.5 trace s and its finish lag p50 11.6 trace s. The jobcomp test bound was 1.5 s when written;
