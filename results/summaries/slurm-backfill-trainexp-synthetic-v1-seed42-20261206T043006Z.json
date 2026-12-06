@@ -1,0 +1,139 @@
+{
+  "medians": {
+    "fairness_jain_team": 0.997314,
+    "frag_blocked_s": 267.861,
+    "fragmentation_mean": 0.219428,
+    "idle_gpu_h": 15.546114,
+    "jct_p50_s": 1122.376,
+    "jct_p95_s": 3784.501,
+    "makespan_s": 10323.711,
+    "partial_gang_gpu_h": 0.0,
+    "utilisation": 0.66118,
+    "wait_p50_s": 17.977,
+    "wait_p95_s": 2133.526,
+    "wait_p95_s_train": 2660.87
+  },
+  "not_evaluable": {
+    "inference_p95_ms": "no inference jobs in this trace: the SLURM comparison runs the train + exp subset only (Tech Spec section 5)"
+  },
+  "note": "SLURM in containers with SIMULATED GPUs (gres.conf over placeholder devices); SYNTHETIC trace",
+  "per_repeat": {
+    "fairness_jain_team": [
+      0.997638,
+      0.997314,
+      0.996881
+    ],
+    "frag_blocked_s": [
+      267.861,
+      218.827,
+      270.798
+    ],
+    "fragmentation_mean": [
+      0.217782,
+      0.220109,
+      0.219428
+    ],
+    "idle_gpu_h": [
+      15.471948,
+      15.572455,
+      15.546114
+    ],
+    "jct_p50_s": [
+      1130.373,
+      1120.132,
+      1122.376
+    ],
+    "jct_p95_s": [
+      3784.501,
+      3788.86,
+      3771.55
+    ],
+    "makespan_s": [
+      10305.858,
+      10325.663,
+      10323.711
+    ],
+    "partial_gang_gpu_h": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "utilisation": [
+      0.662213,
+      0.66067,
+      0.66118
+    ],
+    "wait_p50_s": [
+      18.957,
+      17.791,
+      17.977
+    ],
+    "wait_p95_s": [
+      2133.526,
+      2139.316,
+      2120.291
+    ],
+    "wait_p95_s_train": [
+      2660.87,
+      2679.768,
+      2657.171
+    ]
+  },
+  "policy": "slurm-backfill",
+  "prereg_rule": "Across 3 repeats of the same policy on the same trace, utilisation, p95 wait and inference p95 agree within 5% ((max - min) / median).",
+  "prereg_sha": "5783f5ba8a2c8aa321881293bb101e3b42ab8425",
+  "repeatability": {
+    "utilisation": {
+      "median": 0.66118,
+      "note": null,
+      "spread": 0.0023337064037025805,
+      "values": [
+        0.662213,
+        0.66067,
+        0.66118
+      ],
+      "within_5pct": true
+    },
+    "wait_p95_s": {
+      "median": 2133.526,
+      "note": null,
+      "spread": 0.00891716341867858,
+      "values": [
+        2133.526,
+        2139.316,
+        2120.291
+      ],
+      "within_5pct": true
+    },
+    "wait_p95_s_train": {
+      "median": 2660.87,
+      "note": null,
+      "spread": 0.008492335213670795,
+      "values": [
+        2660.87,
+        2679.768,
+        2657.171
+      ],
+      "within_5pct": true
+    }
+  },
+  "replay_valid": [
+    true,
+    true,
+    true
+  ],
+  "replay_valid_bound_s": 3.0,
+  "runs": [
+    "slurm-backfill-trainexp-synthetic-v1-seed42-20261206T043006Z-r0",
+    "slurm-backfill-trainexp-synthetic-v1-seed42-20261206T043006Z-r1",
+    "slurm-backfill-trainexp-synthetic-v1-seed42-20261206T043006Z-r2"
+  ],
+  "scheduler": "slurm",
+  "set_id": "20261206T043006Z",
+  "simulated": true,
+  "speedup": 30.0,
+  "synthetic": true,
+  "trace_id": "trainexp-synthetic-v1-seed42",
+  "verdict": "pass (2 of 3 prereg metrics; inference p95 not evaluable, no inference jobs in this trace)",
+  "verdict_status": "pass"
+}
