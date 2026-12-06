@@ -1,0 +1,53 @@
+{
+  "baseline_set": "20261205T190829Z",
+  "note": "SIMULATED GPUs, SYNTHETIC trace; inference latency modelled with SYNTHETIC service times (D-18, D-19); thresholds read as proposed in specs/N3.1-policies/spec.md",
+  "policies": {
+    "default": {
+      "inference_p95_ms": 29738.175,
+      "lost_gpu_h": 0.0,
+      "partial_gang_gpu_h": 4.719345,
+      "repeat_verdict": "fail",
+      "set_id": "20261205T190829Z",
+      "setup": "16 dedicated GPUs, default kube-scheduler",
+      "useful_utilisation": 0.653774,
+      "utilisation": 0.653774,
+      "wait_p95_s_train": 5542.604
+    },
+    "gang": {
+      "inference_p95_ms": 548.1,
+      "lost_gpu_h": 0.0,
+      "partial_gang_gpu_h": 0.000225,
+      "repeat_verdict": "pass",
+      "set_id": "20261206T133822Z",
+      "setup": "16 dedicated GPUs, Volcano gang",
+      "useful_utilisation": 0.684104,
+      "utilisation": 0.684104,
+      "wait_p95_s_train": 5509.7
+    }
+  },
+  "service_times": "synthetic",
+  "simulated": true,
+  "synthetic": true,
+  "thresholds": {
+    "gang": {
+      "baseline_median_s": 5542.604,
+      "fall_pct": 0.59,
+      "gang_median_s": 5509.7,
+      "limit_s": 3879.823,
+      "prereg": "p95 wait time for multi-GPU training jobs falls by at least 30% with gang scheduling.",
+      "status": "fail",
+      "verdict": "fail: gang median training p95 wait 5509.7 s vs baseline 5542.604 s (need <= 3879.823 s, a 30% fall); gang set 20261206T133822Z 5% rule: pass"
+    },
+    "inference": {
+      "prereg": "Inference p95 latency stays under 1000 ms with preemption on.",
+      "status": "incomplete",
+      "verdict": "incomplete: no complete set of quota-preempt"
+    },
+    "utilisation": {
+      "prereg": "The best policy raises GPU utilisation by at least 10 points over the baseline on the replayed trace.",
+      "status": "incomplete",
+      "verdict": "incomplete: no complete set of pack; no complete set of spread; no complete set of timeslice; no complete set of quota-preempt"
+    }
+  },
+  "trace_id": "synthetic-v1-seed42"
+}
