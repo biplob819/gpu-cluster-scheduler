@@ -54,7 +54,8 @@ def sandbox(tmp_path):
     os_release.write_text('ID=ubuntu\nVERSION_ID="24.04"\n')
     env = {"PATH": f"{bindir}:/usr/bin:/bin", "HOME": str(tmp_path), "GCS_OS_RELEASE": str(os_release),
            "GCS_SHUTDOWN_SCHEDULED_FILE": str(tmp_path / "no-schedule"), "GCS_STATE_DIR": str(tmp_path / "state"),
-           "GCS_NVIDIA_PROC_VERSION": str(tmp_path / "no-proc"), **FAKE_SECRETS}
+           "GCS_NVIDIA_PROC_VERSION": str(tmp_path / "no-proc"), "GCS_DEADLINE_FILE": str(tmp_path / "deadline"),
+           "GCS_APT_CONF_DIR": str(tmp_path / "apt.conf.d"), "GCS_EFIVARS_DIR": str(tmp_path / "no-efivars"), **FAKE_SECRETS}
     return {"bin": bindir, "log": log, "env": env, "tmp": tmp_path}
 
 
@@ -103,7 +104,9 @@ def test_shellcheck_is_clean_when_installed():
 EXPECT = {
     "00-safeguard.sh": [f"shutdown -h +{V['GCS_AUTOSHUTDOWN_MIN']}"],
     "01-driver.sh": [V["GCS_CUDA_KEYRING_DEB"], V["GCS_CUDA_KEYRING_SHA256"], V["GCS_DRIVER_PINNING_PKG"],
-                     f"apt-get install -y {V['GCS_DRIVER_PKG']}", "linux-headers-"],
+                     f"apt-get install -y --no-install-recommends {V['GCS_DRIVER_PKG']}",
+                     f"apt-get install -y --no-install-recommends {V['GCS_DRIVER_PINNING_PKG']}",
+                     "apt-get install -y --no-install-recommends linux-headers-"],
     "02-cuda.sh": [f"{V['GCS_CUDA_TOOLKIT_PKG']}={V['GCS_CUDA_TOOLKIT_VERSION']}", V["GCS_CUDA_SAMPLES_TAG"],
                    "deviceQuery", "vectorAdd", "CMAKE_CUDA_ARCHITECTURES"],
     "03-container-toolkit.sh": [f"nvidia-container-toolkit={V['GCS_NCT_VERSION']}",
@@ -206,7 +209,7 @@ def test_driver_step_installs_when_another_driver_is_loaded(sandbox):
     _stub(sandbox["bin"], "nvidia-smi", 'echo "580.196.11"')
     r = run("01-driver.sh", "--dry-run", env=sandbox["env"])
     assert r.returncode == 0
-    assert f"apt-get install -y {V['GCS_DRIVER_PINNING_PKG']}" in r.stdout
+    assert f"apt-get install -y --no-install-recommends {V['GCS_DRIVER_PINNING_PKG']}" in r.stdout
     assert "580.196.11" in r.stdout  # it says what it found
 
 
@@ -244,16 +247,96 @@ def test_dcgm_step_replaces_an_exporter_with_another_image(sandbox):
     assert "docker rm -f gcs-dcgm-exporter" in r.stdout and "docker run" in r.stdout
 
 
-def test_safeguard_never_extends_an_existing_shutdown(sandbox):
+T0 = 1_800_000_000  # fake clock, epoch seconds
+
+
+def _clock(sandbox, now: int) -> dict:
+    """Fake root and a fake `date +%s`; shutdown is a logging stub. The deadline file is real, in tmp."""
+    env = _fake_root(sandbox)
+    _stub(sandbox["bin"], "date", f'if [ "$1" = "+%s" ]; then echo {now}; else /bin/date "$@"; fi')
+    return env
+
+
+def _schedule(sandbox, usec: int) -> dict:
     sched = sandbox["tmp"] / "scheduled"
-    sched.write_text("USEC=1765000000000000\nWARN_WALL=1\nMODE=poweroff\n")
-    env = dict(sandbox["env"], GCS_SHUTDOWN_SCHEDULED_FILE=str(sched))
-    r = run("00-safeguard.sh", "--dry-run", env=env)
+    sched.write_text(f"USEC={usec}\nWARN_WALL=1\nMODE=poweroff\n")
+    return {"GCS_SHUTDOWN_SCHEDULED_FILE": str(sched)}
+
+
+def test_safeguard_arms_once_and_writes_the_deadline(sandbox):
+    env = _clock(sandbox, T0)
+    r = run("00-safeguard.sh", env=env)
+    assert r.returncode == 0, r.stderr
+    deadline = T0 + int(V["GCS_AUTOSHUTDOWN_MIN"]) * 60
+    assert (sandbox["tmp"] / "deadline").read_text().strip() == str(deadline)
+    assert f"shutdown -h +{V['GCS_AUTOSHUTDOWN_MIN']}" in calls(sandbox)
+
+
+def test_safeguard_rearms_to_the_same_deadline_after_a_reboot(sandbox):
+    """/run is cleared on reboot, so the systemd schedule is gone; the deadline on disk is not. Re-arming uses the
+    time left, rounded down, never a fresh window, whatever GCS_AUTOSHUTDOWN_MIN now says."""
+    deadline = T0 + 240 * 60
+    (sandbox["tmp"] / "deadline").write_text(f"{deadline}\n")
+    env = dict(_clock(sandbox, T0 + 100 * 60 + 30), GCS_AUTOSHUTDOWN_MIN="300")
+    r = run("00-safeguard.sh", env=env)
+    assert r.returncode == 0, r.stderr
+    assert "shutdown -h +139 " in calls(sandbox)  # 139.5 min left, rounded down
+    assert (sandbox["tmp"] / "deadline").read_text().strip() == str(deadline)
+
+
+def test_safeguard_keeps_a_schedule_at_or_before_the_deadline(sandbox):
+    deadline = T0 + 240 * 60
+    (sandbox["tmp"] / "deadline").write_text(f"{deadline}\n")
+    env = dict(_clock(sandbox, T0 + 60), **_schedule(sandbox, (deadline - 30) * 10**6))
+    r = run("00-safeguard.sh", env=env)
+    assert r.returncode == 0 and "already scheduled" in r.stdout
+    assert "shutdown" not in calls(sandbox)
+
+
+def test_safeguard_pulls_a_later_schedule_back_to_the_deadline(sandbox):
+    deadline = T0 + 240 * 60
+    (sandbox["tmp"] / "deadline").write_text(f"{deadline}\n")
+    env = dict(_clock(sandbox, T0 + 60), **_schedule(sandbox, (deadline + 3600) * 10**6))
+    r = run("00-safeguard.sh", env=env)
     assert r.returncode == 0
-    assert "already scheduled" in r.stdout
-    assert "shutdown -h" not in r.stdout
-    r = run("00-safeguard.sh", "--dry-run", env=sandbox["env"])  # no schedule yet: schedules one
+    assert "shutdown -h +239 " in calls(sandbox)
+
+
+def test_safeguard_shuts_down_now_once_the_deadline_has_passed(sandbox):
+    (sandbox["tmp"] / "deadline").write_text(f"{T0}\n")
+    r = run("00-safeguard.sh", env=_clock(sandbox, T0 + 5))
+    assert "shutdown -h now" in calls(sandbox)
+    assert "deadline" in r.stdout + r.stderr
+    # even with a stale schedule on record that claims to be at or before the deadline
+    sandbox["log"].unlink()
+    env = dict(_clock(sandbox, T0 + 5), **_schedule(sandbox, (T0 - 60) * 10**6))
+    r = run("00-safeguard.sh", env=env)
+    assert "shutdown -h now" in calls(sandbox) and "has passed" in r.stdout
+
+
+@pytest.mark.parametrize("content", ["", "soon\n", f"{T0 + 400 * 60}\n"])
+def test_safeguard_refuses_a_bad_or_over_budget_deadline_file(content, sandbox):
+    (sandbox["tmp"] / "deadline").write_text(content)
+    r = run("00-safeguard.sh", env=_clock(sandbox, T0))
+    assert r.returncode != 0 and "deadline" in r.stderr
+    assert "shutdown" not in calls(sandbox)
+
+
+def test_safeguard_dry_run_prints_the_deadline_it_would_write(sandbox):
+    r = run("00-safeguard.sh", "--dry-run", env=sandbox["env"])
+    assert r.returncode == 0
+    assert f"+ write {sandbox['tmp'] / 'deadline'}" in r.stdout
     assert f"+ shutdown -h +{V['GCS_AUTOSHUTDOWN_MIN']}" in r.stdout
+    assert not (sandbox["tmp"] / "deadline").exists()
+
+
+def test_step_1_and_the_readme_say_to_rerun_step_0_after_the_reboot(sandbox):
+    r = run("01-driver.sh", "--dry-run", env=sandbox["env"])
+    tail = r.stdout[r.stdout.index("REBOOT REQUIRED"):]
+    assert "00-safeguard.sh" in tail
+    readme = (RB / "README.md").read_text()
+    step1 = readme[readme.index("## Step 1"):readme.index("## Step 2")]
+    assert "sudo bash runbook/00-safeguard.sh" in step1.split("sudo reboot", 1)[1]
 
 
 def test_safeguard_refuses_a_window_beyond_the_budget(sandbox):
@@ -261,6 +344,78 @@ def test_safeguard_refuses_a_window_beyond_the_budget(sandbox):
     r = run("00-safeguard.sh", "--dry-run", env=env)
     assert r.returncode != 0
     assert "budget" in r.stderr
+
+
+def _keyring_env(sandbox, content: bytes) -> dict:
+    """A real run of step 1 (fake root, stub apt/dpkg) whose curl writes CONTENT as the keyring; sha256sum is real."""
+    env = _fake_root(sandbox)
+    _stub(sandbox["bin"], "curl", f'echo "curl $*" >> "{sandbox["log"]}"; while [ $# -gt 0 ]; do '
+                                  f'if [ "$1" = -o ]; then printf "%s" "{content.decode()}" > "$2"; fi; shift; done')
+    _stub(sandbox["bin"], "sha256sum", 'shasum -a 256 "$@"')
+    (sandbox["tmp"] / "apt.conf.d").mkdir()  # exists on any Ubuntu
+    return dict(env, GCS_STATE_DIR=str(sandbox["tmp"] / "state"))
+
+
+def test_driver_step_dies_on_a_keyring_with_the_wrong_hash(sandbox):
+    (sandbox["tmp"] / "state").mkdir()
+    r = run("01-driver.sh", env=_keyring_env(sandbox, b"not the keyring"))
+    assert r.returncode != 0
+    assert "sha256" in r.stderr and "refusing to install" in r.stderr
+    assert "dpkg -i" not in calls(sandbox) and "nvidia-open" not in calls(sandbox)
+
+
+def test_driver_step_installs_a_keyring_whose_hash_matches(sandbox):
+    import hashlib
+    (sandbox["tmp"] / "state").mkdir()
+    env = dict(_keyring_env(sandbox, b"fake keyring"), GCS_CUDA_KEYRING_SHA256=hashlib.sha256(b"fake keyring").hexdigest())
+    r = run("01-driver.sh", env=env)
+    assert r.returncode == 0, r.stderr
+    assert "dpkg -i" in calls(sandbox) and f"--no-install-recommends {V['GCS_DRIVER_PKG']}" in calls(sandbox)
+
+
+@pytest.mark.parametrize("value,refused", [(b"\x06\x00\x00\x00\x01", True), (b"\x06\x00\x00\x00\x00", False)])
+def test_driver_step_reads_secure_boot_from_efivars_without_mokutil(value, refused, sandbox):
+    efi = sandbox["tmp"] / "efivars"
+    efi.mkdir()
+    (efi / "SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c").write_bytes(value)
+    _stub(sandbox["bin"], "mokutil", "exit 127")  # absent or unusable: the efivars file decides
+    r = run("01-driver.sh", "--dry-run", env=dict(sandbox["env"], GCS_EFIVARS_DIR=str(efi)))
+    if refused:
+        assert r.returncode != 0 and "Secure Boot is enabled" in r.stderr
+    else:
+        assert r.returncode == 0 and "Secure Boot is off" in r.stdout
+
+
+def test_driver_step_says_when_it_cannot_tell_the_secure_boot_state(sandbox):
+    _stub(sandbox["bin"], "mokutil", "exit 127")
+    r = run("01-driver.sh", "--dry-run", env=sandbox["env"])
+    assert r.returncode == 0 and "Secure Boot state unknown" in r.stdout + r.stderr
+
+
+def _in_multiplexer() -> bool:
+    if os.environ.get("TMUX") or os.environ.get("STY"):
+        return True
+    pid = os.getpid()
+    while pid > 1:
+        out = subprocess.run(["ps", "-o", "ppid=,comm=", "-p", str(pid)], capture_output=True, text=True,
+                             check=False).stdout.split(None, 1)
+        if len(out) < 2:
+            return False
+        if re.search(r"(^|/)(tmux|screen)", out[1]):
+            return True
+        pid = int(out[0])
+    return False
+
+
+def test_workloads_warn_outside_tmux_or_screen(sandbox):
+    r = run("05-workloads.sh", "--dry-run", env=sandbox["env"])
+    if not _in_multiplexer():
+        assert "not inside tmux or screen" in r.stderr
+    r = run("05-workloads.sh", "--dry-run", env=dict(sandbox["env"], TMUX="/tmp/tmux-1/default,1,0"))
+    assert "not inside tmux or screen" not in r.stderr
+    readme = (RB / "README.md").read_text()
+    step5 = readme[readme.index("## Step 5"):readme.index("## Step 6")]
+    assert "tmux new -s gcs" in step5 and "tmux attach -t gcs" in step5
 
 
 def test_workloads_refuse_without_the_session_facts(sandbox):
@@ -311,7 +466,28 @@ def test_runbook_check_refuses_without_an_nvidia_gpu(sandbox):
         assert real.returncode != 0 and f"{msg} (nvidia-smi not found)" in real.stderr
 
 
-def _gpu_vm(sandbox, *, driver=None, device_query="Result = PASS", vector_add="Test PASSED",
+# What the pinned cuda-samples print on success, read from NVIDIA's source at the tag (L-11), never assumed.
+VENDOR_OUTPUT = {
+    "deviceQuery": ("Result = PASS", "cpp/1_Utilities/deviceQuery/deviceQuery.cpp", 331),
+    "vectorAdd": ("Unified Memory: CPU and GPU answers match", "cpp/0_Introduction/vectorAdd/vectorAdd.cu", 128),
+}
+VECTORADD_FAIL = "Unified Memory: Error - CPU and GPU answers do not match"  # vectorAdd.cu line 132
+
+
+def test_expected_sample_output_is_the_vendors_and_cited():
+    readme = (RB / "README.md").read_text()
+    check = (RB / "runbook-check.sh").read_text()
+    cuda = (RB / "02-cuda.sh").read_text()
+    for name, (text, path, line) in VENDOR_OUTPUT.items():
+        assert text in check and text in cuda and text in readme, name
+        url = f"https://github.com/NVIDIA/cuda-samples/blob/{V['GCS_CUDA_SAMPLES_TAG']}/{path}#L{line}"
+        assert url in readme, f"README must cite {url}"
+    for f in (readme, check, cuda):
+        assert "Test PASSED" not in f  # what older vectorAdd printed; v13.5 does not
+
+
+def _gpu_vm(sandbox, *, driver=None, device_query="Result = PASS",
+            vector_add="Unified Memory: CPU and GPU answers match",
             container_gpu="GPU 0: NVIDIA L4 (UUID: GPU-x)", metrics=None) -> dict:
     driver = driver or V["GCS_DRIVER_VERSION"]
     proc = sandbox["tmp"] / "proc-version"
@@ -350,7 +526,8 @@ def test_runbook_check_passes_on_a_vm_that_has_everything(sandbox):
 @pytest.mark.parametrize("broken,check", [
     ({"driver": "580.196.11"}, "nvidia-smi"),
     ({"device_query": "Result = FAIL"}, "cuda-samples"),
-    ({"vector_add": "Test FAILED"}, "cuda-samples"),
+    ({"vector_add": VECTORADD_FAIL}, "cuda-samples"),
+    ({"vector_add": "Test PASSED"}, "cuda-samples"),  # an old sample's output is not this tag's success line
     ({"container_gpu": "Failed to initialize NVML: Unknown Error"}, "gpu-container"),
     ({"metrics": "# no metrics"}, "dcgm-exporter"),
     ({"metrics": 'DCGM_FI_DEV_GPU_UTIL_RATIO{gpu="0"} 0\n'}, "dcgm-exporter"),  # memory metric missing

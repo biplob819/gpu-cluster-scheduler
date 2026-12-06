@@ -107,3 +107,22 @@ It also found:
 - Fakes reproduce the flags the real tool needs.
 - Numbers quoted in caveats and decisions are checked against the results by a test (`tests/test_n41_caveats.py`).
 - After an owner decision changes the facts, reread the annotations and decisions it touches.
+
+## L-11: Vendor output was assumed, not read from the vendor's source
+
+**What happened:** The N5.1 pre-run review found that `runbook-check.sh`, `02-cuda.sh`, the README and the test fake all expected cuda-samples' vectorAdd to print "Test PASSED". At the pinned tag (v13.5) it prints "Unified Memory: CPU and GPU answers match" (vectorAdd.cu line 128). On the real VM a working CUDA install would have failed runbook-check, and the paid session would have stopped before measuring anything. The same review found that the exporter's host label has been `hostname`, not `Hostname`, since 4.8.3.
+**Why:** The expected strings came from memory of older samples, and the fake was written from the same memory, so the test agreed with the bug.
+**Control:**
+- Every expected output of a vendor tool comes from the vendor's source at the pinned version, and the README cites the file and line.
+- `tests/test_n51_runbook.py::test_expected_sample_output_is_the_vendors_and_cited` pins each string with its source path and line, checks that the scripts and README use it, and fails on the old string.
+- Fakes copy the vendor's strings from that table, never from memory.
+
+## L-12: A safeguard was lost to a step of the runbook it protects
+
+**What happened:** The auto-shutdown lived only in systemd's schedule, which is under `/run` and is cleared by the reboot that step 1 itself requires. Re-running step 0 would then have armed a fresh 240 min, so the stated $3.28 worst case did not hold. The pre-run review caught it.
+**Why:** The safeguard was tested on its own, not across the steps of the runbook that run after it.
+**Control:**
+- The deadline is absolute and kept on disk (`/var/lib/gcs-runbook/deadline`); step 0 re-arms to it, never later, and powers off once it has passed. Tests drive it with a fake clock across a simulated reboot.
+- Step 1 and the README say to re-run step 0 after the reboot, and a test checks both.
+- A safeguard is checked against every later step that restarts, reboots or replaces what it relies on.
+

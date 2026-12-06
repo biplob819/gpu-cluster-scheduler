@@ -126,7 +126,11 @@ def test_label_sets_are_compared_with_the_simulators():
     real = {"gpu", "UUID", "pci_bus_id", "device", "modelName", "Hostname", "DCGM_FI_SYSTEM_DRIVER_VERSION"}
     out = realvm.label_comparison(real)
     assert out == {"shared": ["Hostname", "UUID", "gpu", "modelName"], "simulated_only": ["namespace", "pod", "simulated"],
-                   "real_only": ["DCGM_FI_SYSTEM_DRIVER_VERSION", "device", "pci_bus_id"]}
+                   "real_only": ["DCGM_FI_SYSTEM_DRIVER_VERSION", "device", "pci_bus_id"], "aliases": {}}
+    # exporter >= 4.8.3 names it `hostname` (dcgm-exporter 4.10.0 internal/pkg/metriclabels/labels.go)
+    new = realvm.label_comparison(real - {"Hostname"} | {"hostname"})
+    assert new["shared"] == ["Hostname", "UUID", "gpu", "modelName"] and "hostname" not in new["real_only"]
+    assert new["aliases"] == {"hostname": "Hostname"}
 
 
 # ---- the simulator's prediction ----------------------------------------------------------------------------------
@@ -224,7 +228,7 @@ def make_run(tmp_path, util_for, used_mib_for, *, gpu_total=L4_MIB, fail_at=()) 
                     'DCGM_FI_DEV_FB_CAPACITY_BYTES{gpu="0"}': gpu_total * 2**20,
                     'DCGM_FI_DEV_BOARD_POWER_WATTS{gpu="0"}': 30.0}
             f.write(json.dumps({"wall_s": t0 + t + 0.5, "ok": True, "values": vals}) + "\n")
-    lab = {"gpu": "0", "UUID": "GPU-x", "modelName": "NVIDIA L4", "Hostname": "ip-10-0-0-1", "device": "nvidia0",
+    lab = {"gpu": "0", "UUID": "GPU-x", "modelName": "NVIDIA L4", "hostname": "ip-10-0-0-1", "device": "nvidia0",
            "pci_bus_id": "00000000:31:00.0", "DCGM_FI_SYSTEM_DRIVER_VERSION": "620.70.10"}
     names = ["DCGM_FI_DEV_GPU_UTIL_RATIO", "DCGM_FI_DEV_FB_USED_BYTES", "DCGM_FI_DEV_FB_FREE_BYTES",
              "DCGM_FI_DEV_FB_CAPACITY_BYTES", "DCGM_FI_DEV_BOARD_POWER_WATTS"]
@@ -271,6 +275,7 @@ def test_comparison_on_a_hand_made_capture(tmp_path):
     assert idle["metrics"]["gcs_simulated_dcgm_fi_dev_fb_used"]["real_minus_simulated"] == 400  # driver/context
     assert idle["gpu_allocated"]["simulated"] == 0 and "no DCGM counterpart" in idle["gpu_allocated"]["real"]
     assert out["labels"]["shared"] == ["Hostname", "UUID", "gpu", "modelName"]
+    assert out["labels"]["aliases"] == {"hostname": "Hostname"}
     assert "DCGM_FI_DEV_BOARD_POWER_WATTS" in out["real_only"]
     assert out["scrapes"] == {"total": 140, "ok": 140, "failed": 0}
 

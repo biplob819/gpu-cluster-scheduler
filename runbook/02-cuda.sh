@@ -9,7 +9,7 @@ parse_args "$@"
 guards
 
 NVCC="$GCS_CUDA_HOME/bin/nvcc"
-if [ -x "$NVCC" ] && "$NVCC" --version 2>/dev/null | grep -q "release $GCS_CUDA_RELEASE,"; then
+if [ -x "$NVCC" ] && grep -q "release $GCS_CUDA_RELEASE," <<< "$("$NVCC" --version 2> /dev/null || true)"; then
   say "CUDA $GCS_CUDA_RELEASE already installed ($NVCC)"
 else
   run apt-get install -y "$GCS_CUDA_TOOLKIT_PKG=$GCS_CUDA_TOOLKIT_VERSION" cmake build-essential git
@@ -44,4 +44,4 @@ for sample in 1_Utilities/deviceQuery 0_Introduction/vectorAdd; do
   fi
   run install -m 0755 "$bin" "$BUILD/$name"
 done
-say "verify: $BUILD/deviceQuery (ends 'Result = PASS'), $BUILD/vectorAdd (ends 'Test PASSED')"
+say "verify: $BUILD/deviceQuery (last line 'Result = PASS'), $BUILD/vectorAdd (prints 'Unified Memory: CPU and GPU answers match')"

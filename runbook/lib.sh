@@ -14,6 +14,8 @@ SCRIPT="$(basename "$0")"
 GCS_STATE_DIR="${GCS_STATE_DIR:-/opt/gcs-runbook}"
 GCS_OS_RELEASE="${GCS_OS_RELEASE:-/etc/os-release}"
 GCS_SHUTDOWN_SCHEDULED_FILE="${GCS_SHUTDOWN_SCHEDULED_FILE:-/run/systemd/shutdown/scheduled}"
+GCS_APT_CONF_DIR="${GCS_APT_CONF_DIR:-/etc/apt/apt.conf.d}"
+GCS_EFIVARS_DIR="${GCS_EFIVARS_DIR:-/sys/firmware/efi/efivars}"
 
 load_versions() {
   # versions.env holds every pin. A variable already set in the environment wins (tests, deliberate overrides);

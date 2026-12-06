@@ -37,6 +37,27 @@
     its own message, with comparison.json recomputed where the break touches the capture.
   - runbook-check's framebuffer grep was not pinned to a sample line; two more fake-exporter cases.
   Second pass: 46 of 46 killed.
+- 2026-12-06: committed 61bc337. Pre-run review: NOT READY (code FAIL). Fixes, each with a failing test first:
+  - vectorAdd at v13.5 prints "Unified Memory: CPU and GPU answers match" (vectorAdd.cu line 128), not "Test
+    PASSED". runbook-check, 02-cuda, README and the fake corrected; README cites deviceQuery.cpp#L331 and
+    vectorAdd.cu#L128 at the tag; lesson L-11.
+  - the auto-shutdown lived in /run and the step-1 reboot cleared it. Step 0 now writes an absolute deadline to
+    /var/lib/gcs-runbook/deadline once and re-arms to it (rounded down, never later; at once if passed). Step 1 and
+    the README say to re-run step 0 after the reboot. Fake-clock tests across a simulated reboot; lesson L-12.
+  - keyring sha256: a real-run test with a mismatched hash (dies, no dpkg -i) and a matching one.
+  - shellcheck 0.12.0 (static binary in the scratchpad, no install): 9 SC2337 grep-in-pipefail races fixed with
+    here-strings; now clean, and the shellcheck test runs when the binary is on PATH.
+  - the exporter's host label is `hostname` since 4.8.3: the comparison aliases it to the simulator's `Hostname`.
+  - step 5 warns outside tmux or screen (walks the process tree, since sudo drops $TMUX); README runs it in tmux.
+  - 01-driver installs with --no-install-recommends; Secure Boot falls back to the SecureBoot efivar and warns when
+    it cannot tell.
+  - the contract checks the compute-log cost against hours x hourly_usd (5% or $0.05).
+  - the mutation runner now kills each run's whole process group, on timeout or not (no orphans).
+  - mutations: 60 breaks (the 46 before, adapted, plus 14 for these fixes). 59 of 60 killed on the first pass;
+    the survivor (no "deadline passed" branch) was masked by the under-a-minute branch, and a new case (deadline
+    passed with a stale schedule on record) kills it. 60 of 60, no orphaned processes after the run.
+  - converge: PASS on every gate that applies (tests 282 passed, 2 skipped: the contract proof, and shellcheck when
+    its binary is not on PATH; with the scratch shellcheck 0.12.0 on PATH that test runs and passes).
 
 ## Open
 - **Owner's go** for the paid session (D-16: AWS g6.xlarge, about $2.05 planned, $3.28 worst case per session).

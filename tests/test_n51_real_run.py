@@ -16,6 +16,7 @@ from gcs import realvm
 ROOT = Path(__file__).resolve().parents[1]
 CAP_USD = 10.0  # this repo's paid GPU cap (PRD "Compute"; workspace CLAUDE.md)
 JOB_PHASES = ("train", "infer")
+COST_TOLERANCE = 0.05  # disk (about $0.011/h) and public IPv4 ($0.005/h) on top of the instance price
 MIN_COVERAGE = 0.9  # ok scrapes per job phase, as a share of its seconds (1 Hz capture)
 
 
@@ -91,6 +92,16 @@ def real_run_problems(root: Path, run: Path) -> list[str]:
     rows = [r for r in compute_log_rows(root) if run.name in r[6]]
     if not rows:
         problems.append("docs/compute-log.md has no row naming the run")
+    for r in rows:  # the logged cost is the hours at the price paid; disk and IP add about 2% (D-16)
+        try:
+            hours, cost = float(r[3]), float(r[4])
+        except ValueError:
+            problems.append(f"compute-log hours {r[3]!r} or cost {r[4]!r} is not a number")
+            continue
+        expected = hours * float(meta.get("hourly_usd") or 0)
+        if abs(cost - expected) > max(0.05, COST_TOLERANCE * expected):
+            problems.append(f"compute-log cost {cost:.2f} is not hours x hourly_usd ({hours} x {meta.get('hourly_usd')}"
+                            f" = {expected:.2f}, within {COST_TOLERANCE:.0%})")
     paid = 0.0
     for r in compute_log_rows(root):
         if "realvm-" in r[6]:
@@ -169,6 +180,11 @@ def test_the_real_run_checks_pass_on_a_complete_run_and_fail_on_each_gap(tmp_pat
     assert broken(lambda: log.write_text(good_log.replace(run.name, "another-run")), "no row naming the run")
     assert broken(lambda: log.write_text(good_log.replace("| 2.01 |", "| 10.50 |")), "over the 10 USD cap")
     assert broken(lambda: log.write_text(good_log.replace("| 2.01 |", "| about 2 |")), "is not a number")
+    assert broken(lambda: log.write_text(good_log.replace("| 2.5 | 2.01 |", "| 2.5 | 1.20 |")),
+                  "not hours x hourly_usd")
+    assert broken(lambda: log.write_text(good_log.replace("| 2.5 | 2.01 |", "| 3.5 | 2.01 |")),
+                  "not hours x hourly_usd")
+    assert broken(lambda: log.write_text(good_log.replace("| 2.5 | 2.01 |", "| two | 2.01 |")), "is not a number")
 
     # a capture with a hole: drop half the train phase's scrapes, with comparison.json recomputed to match
     lines = (run / "dcgm.jsonl").read_text().splitlines()

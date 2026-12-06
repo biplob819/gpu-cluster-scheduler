@@ -45,7 +45,9 @@ at the latest: 4 x $0.821 = **$3.28** for the worst case of one session. A secon
 stays under $6.60. The $10 cap leaves room for both.
 
 **Safeguards:**
-1. `00-safeguard.sh` schedules an OS power-off 240 min after you log in. It never moves an existing schedule later.
+1. `00-safeguard.sh` writes an absolute deadline (240 min after you log in) to `/var/lib/gcs-runbook/deadline` and
+   arms an OS power-off at it. Re-run after the reboot in step 1, it re-arms to the same deadline; it never moves the
+   deadline later.
 2. The VM is launched with **shutdown behaviour = Terminate**, so that power-off ends all billing (the instance
    and, with delete-on-termination, its disk). The price: anything not copied back is lost. That is why step 6
    (copy back) comes straight after step 5.
@@ -111,13 +113,21 @@ ssh $VM
 cd gcs
 ```
 
-## Step 0: the auto-shutdown (first thing)
+## Step 0: the auto-shutdown (first thing, and again after every reboot)
 
 ```
 sudo bash runbook/00-safeguard.sh
 ```
-Verify: `cat /run/systemd/shutdown/scheduled`. Expected: a `USEC=` line (the power-off time in microseconds since
-1970) and `MODE=poweroff`. Re-running prints "auto-shutdown already scheduled ... not extended".
+The first run writes the session's absolute deadline (now + 240 min, epoch seconds) to
+`/var/lib/gcs-runbook/deadline` and arms an OS power-off at it. A reboot clears systemd's schedule (it lives in
+`/run`) but not the deadline file, so re-running this step re-arms the power-off to the **same** deadline. It never
+moves the deadline later, and once the deadline has passed it powers off at once.
+
+Verify:
+- `cat /var/lib/gcs-runbook/deadline; date +%s`. Expected: the deadline, about 14,400 s more than now on the first run.
+- `cat /run/systemd/shutdown/scheduled`. Expected: a `USEC=` line (the power-off time in microseconds since 1970),
+  at or before the deadline, and `MODE=poweroff`. Re-running prints "auto-shutdown already scheduled ... not
+  extended".
 
 ## Step 1: NVIDIA driver 620.70.10 (open kernel modules)
 
@@ -125,7 +135,14 @@ Verify: `cat /run/systemd/shutdown/scheduled`. Expected: a `USEC=` line (the pow
 sudo bash runbook/01-driver.sh
 sudo reboot
 ```
-Verify after reconnecting:
+After reconnecting, **re-run step 0 first**: the reboot cleared the scheduled power-off.
+```
+cd gcs && sudo bash runbook/00-safeguard.sh
+```
+Expected: "deadline from /var/lib/gcs-runbook/deadline: ... not moved" and "auto-shutdown in N min", N being the
+time left, not 240.
+
+Verify the driver:
 - `nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader`. Expected:
   `NVIDIA L4, 620.70.10, 23034 MiB` (memory as reported for an L4 by nvidia-smi; record what you see).
 - `cat /proc/driver/nvidia/version`. Expected: a line with `NVIDIA UNIX Open Kernel Module` and `620.70.10`.
@@ -138,8 +155,13 @@ sudo bash runbook/02-cuda.sh
 ```
 Verify:
 - `/usr/local/cuda-13.5/bin/nvcc --version | tail -2`. Expected: `Cuda compilation tools, release 13.5, ...`.
-- `/opt/gcs-runbook/cuda-samples-build/deviceQuery | tail -1`. Expected ends with `Result = PASS`.
-- `/opt/gcs-runbook/cuda-samples-build/vectorAdd | tail -2`. Expected: `Test PASSED` then `Done`.
+- `/opt/gcs-runbook/cuda-samples-build/deviceQuery | tail -1`. Expected: `Result = PASS`
+  (source: https://github.com/NVIDIA/cuda-samples/blob/v13.5/cpp/1_Utilities/deviceQuery/deviceQuery.cpp#L331).
+- `/opt/gcs-runbook/cuda-samples-build/vectorAdd`. Expected: `Unified Memory: CPU and GPU answers match`
+  (source: https://github.com/NVIDIA/cuda-samples/blob/v13.5/cpp/0_Introduction/vectorAdd/vectorAdd.cu#L128; on a
+  mismatch it prints `Unified Memory: Error - CPU and GPU answers do not match`, line 132). Older cuda-samples
+  printed a different line, which is why every expected output here is taken from the source at the
+  pinned tag (L-11).
 
 ## Step 3: Docker and the NVIDIA Container Toolkit 1.20.2
 
@@ -165,9 +187,12 @@ Verify (wait about 10 s):
 
 ## Step 5: the measured session (about 45 min with the preparation)
 
-Use the price you are actually paying.
+Run it inside tmux, so a dropped SSH connection does not kill the run (the script warns if it is not inside tmux or
+screen). Use the price you are actually paying.
 
 ```
+tmux new -s gcs          # if the connection drops: ssh back in, then  tmux attach -t gcs
+cd ~/gcs
 export GCS_PROVIDER=aws GCS_INSTANCE_TYPE=g6.xlarge GCS_REGION=us-east-1 GCS_HOURLY_USD=0.8048
 sudo --preserve-env=GCS_PROVIDER,GCS_INSTANCE_TYPE,GCS_REGION,GCS_HOURLY_USD bash runbook/05-workloads.sh
 ```
@@ -203,8 +228,9 @@ Expected: `... matches a fresh comparison`.
 
 ## Step 8: record it (laptop)
 
-- A row in `docs/compute-log.md`: date, `AWS g6.xlarge us-east-1`, `1x NVIDIA L4`, hours, cost in USD (a number),
-  what ran, and the run id.
+- A row in `docs/compute-log.md`: date, `AWS g6.xlarge us-east-1`, `1x NVIDIA L4`, hours (a number), cost in USD
+  (a number: hours x the hourly price in run.json, plus disk and IP; a test allows 5% or $0.05 above or below), what
+  ran, and the run id.
 - Fill in "Failures and fixes" below with anything that went wrong, and how it was fixed.
 - Commit `results/real-vm/<run_id>/`, the compute log and this README; then `python3 harness/node_converge.py N5.1`.
 

@@ -13,6 +13,22 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 parse_args "$@"
 guards
 
+in_multiplexer() {  # inside tmux or screen? sudo drops $TMUX and $STY, so walk up the process tree too
+  [ -z "${TMUX:-}${STY:-}" ] || return 0
+  local pid=$$ line
+  while [ "$pid" -gt 1 ] 2> /dev/null; do
+    line="$(ps -o ppid=,comm= -p "$pid" 2> /dev/null || true)"
+    [ -n "$line" ] || return 1
+    case "$line" in *tmux* | *screen*) return 0 ;; esac
+    pid="$(awk '{print $1}' <<< "$line")"
+  done
+  return 1
+}
+if ! in_multiplexer; then
+  echo "WARNING ($SCRIPT): not inside tmux or screen. A dropped SSH connection would kill the run midway;" \
+    "start it inside 'tmux new -s gcs' (README step 5)." >&2
+fi
+
 REPO="$(cd "$HERE/.." && pwd)"
 METRICS_URL="http://127.0.0.1:$GCS_DCGM_EXPORTER_PORT/metrics"
 PYIMG="$GCS_PYTORCH_IMAGE@$GCS_PYTORCH_DIGEST"
@@ -101,7 +117,7 @@ if [ "$DRY_RUN" -eq 0 ]; then
   deadline=$(($(date +%s) + 900))
   until curl -fsS --max-time 5 "$VLLM_URL/v1/models" > /dev/null 2>&1; do
     [ "$(date +%s)" -lt "$deadline" ] || { docker logs --tail 50 gcs-vllm >&2 || true; die "vLLM did not start in 900 s"; }
-    docker inspect -f '{{.State.Running}}' gcs-vllm 2> /dev/null | grep -q true \
+    grep -q true <<< "$(docker inspect -f '{{.State.Running}}' gcs-vllm 2> /dev/null || true)" \
       || { docker logs --tail 50 gcs-vllm >&2 || true; die "the vLLM container exited"; }
     sleep 2
   done

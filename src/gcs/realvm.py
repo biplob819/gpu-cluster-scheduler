@@ -161,9 +161,17 @@ def simulated_label_names() -> set[str]:
     return {k for s in simgpu.samples([node], []) for k in s.labels}
 
 
-def label_comparison(real: set[str]) -> dict[str, list[str]]:
+# Real label -> the simulator's name for the same thing. Exporter 4.8.3 renamed `Hostname` to `hostname`
+# (dcgm-exporter release 4.6.0-4.8.3, PR #655; 4.10.0 internal/pkg/metriclabels/labels.go).
+REAL_LABEL_ALIASES = {"hostname": "Hostname"}
+
+
+def label_comparison(real: set[str]) -> dict:
     sim = simulated_label_names()
-    return {"shared": sorted(sim & real), "simulated_only": sorted(sim - real), "real_only": sorted(real - sim)}
+    aliases = {r: s for r, s in REAL_LABEL_ALIASES.items() if r in real}
+    norm = {aliases.get(x, x) for x in real}
+    return {"shared": sorted(sim & norm), "simulated_only": sorted(sim - norm), "real_only": sorted(norm - sim),
+            "aliases": aliases}
 
 
 def predict(model: str, capacity_mib: int, holding: bool) -> dict[str, float]:

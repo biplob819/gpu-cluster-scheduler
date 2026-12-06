@@ -80,8 +80,10 @@ old names. `gcs.realvm.METRIC_MAP` accepts both and converts to the simulator's 
 Real metrics with no simulated counterpart (clocks, temperatures, power, energy, PCIe, XID, framebuffer
 reserved/capacity, NVLink, vGPU licence, row remap, encoder/decoder and memory-copy utilisation, and every
 `DCGM_FI_PROF_*` profiling field) are listed by name in the comparison as `real_only`. Labels: both carry `gpu`,
-`UUID`, `modelName`, `Hostname`; only the simulator has `simulated`, `namespace`, `pod` (the real exporter adds pod
-labels only in Kubernetes mode); only the real exporter has `device`, `pci_bus_id` and the driver-version label.
+`UUID`, `modelName` and the host name, which the simulator calls `Hostname` and the real exporter, since 4.8.3,
+`hostname` (the comparison treats them as one and records the alias); only the simulator has `simulated`,
+`namespace`, `pod` (the real exporter adds pod labels only in Kubernetes mode); only the real exporter has `device`,
+`pci_bus_id` and the driver-version label.
 DCGM reports a blank (unsupported, not found) as a value at or above 9223372036854775792; it is read as missing,
 never as a number.
 
