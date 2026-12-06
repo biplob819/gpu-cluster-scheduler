@@ -1,4 +1,8 @@
 {
+  "annotations": {
+    "_about": "hand-written context from results/annotations.json, not derived from the runs; it never changes a number or the verdict",
+    "spread_cause": "a random tie-break between equally scored nodes, on a quiet host (load 11.0, 14.3, 11.8 before the set) with every run replay-valid. r0 placed j024 (2 x 4 GPUs) entirely on gcs-worker3, while r1 and r2 split it over gcs-worker2 and gcs-worker3. That delayed the 8-GPU jobs j031 and j026, which need all of gcs-worker3, by about 536 trace s each against r1 and r2, and the set fails the prereg 5% rule on p95 wait (spread 17.5%). Host load is not the cause."
+  },
   "medians": {
     "fairness_jain_team": 0.992451,
     "frag_blocked_s": 1279.904,

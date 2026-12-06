@@ -110,6 +110,7 @@ def test_plan_submits_at_compressed_times():
     assert [(j["job_id"], j["at"]) for j in p["jobs"]] == [("a-train", 1.0), ("b-exp", 3.0)]
     assert p["jobs"][0]["args"] == slurm.sbatch_args(t.jobs[0], SPEEDUP)
     assert p["poll_s"] == 0.05 and p["ev_dir"] == "/shared/ev" and p["timeout_s"] > 3 + 20
+    assert slurm.make_plan(t, SPEEDUP)["poll_s"] == 0.05, "D-13: the agent polls every 0.05 s by default"
 
 
 # ---------- parsing ----------
@@ -129,6 +130,8 @@ def test_allocation_is_read_from_scontrol_detail():
               "     Nodes=c3 CPU_IDs=0-1 Mem=0 GRES=gpu:2(IDX:0,3)"]
     assert slurm.parse_alloc(detail) == [("c1", 4), ("c2", 4), ("c3", 2)]
     assert slurm.parse_alloc(["     Nodes=c3 CPU_IDs=0 Mem=0 GRES=gpu:simulated:2(IDX:4-5)"]) == [("c3", 2)]
+    # some SLURM releases print the GPUs only as indices, with no count before them
+    assert slurm.parse_alloc(["     Nodes=c1 CPU_IDs=0 Mem=0 GRES=gpu(IDX:0-1,3)"]) == [("c1", 3)]
     assert slurm.parse_alloc(["   NumNodes=1 NumCPUs=1"]) == []
 
 
@@ -262,6 +265,9 @@ def test_slurm_replay_submits_trace_jobs_at_compressed_times_and_collects_their_
     assert [round(t - t0, 2) for t, _ in sb] == [0.0, 0.5, 1.0, 1.5], "submit at submit_s / speedup"
     assert [a[1:] for _, a in sb] == [["--parsable", *j["args"]] for j in plan["jobs"]]
     assert obs[-1]["type"] == "done" and obs[-1]["timed_out"] is False and obs[-1]["polls"] > 10
+    assert obs[-1]["poll_p50_s"] == pytest.approx(fake.cmd_cost), "median squeue call time, on the agent's clock"
+    squeues = [a for _, a in fake.calls if a[0] == "squeue"]
+    assert all(a[a.index("-t") + 1] == "all" for a in squeues), "finished jobs drop out of a plain squeue"
     conv = slurm.to_events(obs, TRACE, SPEEDUP)
     by = {}
     for e in conv.events:
@@ -312,6 +318,16 @@ def test_agent_only_follows_the_jobs_it_submitted():
     assert {o["job_id"] for o in obs if "job_id" in o} == {j.job_id for j in TRACE.jobs}
     squeues = [a for _, a in fake.calls if a[0] == "squeue"]
     assert squeues and all("100" not in a[a.index("-j") + 1].split(",") for a in squeues)
+
+
+def test_fake_squeue_hides_finished_jobs_unless_asked_for_all_states():
+    fake = FakeSlurm(CAP)
+    sid = fake.run(["sbatch", "--parsable", "--job-name=a", "--partition=training", "--ntasks=1",
+                    "--gpus-per-task=1", "--time=1", "--wrap=sleep 1"]).strip()
+    fake.advance(5)
+    assert fake.jobs[sid]["state"] == "COMPLETED"
+    assert fake.run(["squeue", "-h", "-j", sid, "-o", "%A|%T|%r"]) == ""
+    assert fake.run(["squeue", "-h", "-t", "all", "-j", sid, "-o", "%A|%T|%r"]) == f"{sid}|COMPLETED|None\n"
 
 
 def test_agent_is_standard_library_only():
@@ -407,11 +423,15 @@ def test_jobcomp_records_are_parsed_and_checked_against_the_polled_times():
     # agent t0 realtime 1700000000.0: polled start at t=4.0 -> 1700000004.0; end 6.2 -> 1700000006.2
     conv = slurm.to_events([{**o, "realtime": 1700000000.0} if o["type"] == "clock" else o for o in OBS],
                            OBS_TRACE, SPEEDUP)
-    dev = slurm.jobcomp_deviation([r], conv)
-    assert dev == pytest.approx(0.2)
+    g = {**r, "slurm_id": "7", "job_id": "g-train", "start_epoch": 1700000001, "end_epoch": 1700000011}
+    dev = slurm.jobcomp_deviation([g, r], conv)       # g-train: polled 1.0 and 11.3 -> 0.3; x-exp: 0.2
+    assert dev == pytest.approx(0.3)
     late = {**r, "start_epoch": 1700000009}
-    assert slurm.jobcomp_deviation([late], conv) == pytest.approx(5.0)
-    assert math.isinf(slurm.jobcomp_deviation([{**r, "slurm_id": "99"}], conv))
+    assert slurm.jobcomp_deviation([g, late], conv) == pytest.approx(5.0)
+    assert math.isinf(slurm.jobcomp_deviation([g, {**r, "slurm_id": "99"}], conv)), "a record of no polled job"
+    assert math.isinf(slurm.jobcomp_deviation([r], conv)), "a polled job without a record"
+    assert math.isinf(slurm.jobcomp_deviation([g, r, r], conv)), "a job recorded twice"
+    assert math.isinf(slurm.jobcomp_deviation([], conv))
 
 
 def test_slurm_live_tests_live_outside_the_default_suite():

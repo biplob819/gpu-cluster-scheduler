@@ -94,3 +94,16 @@ It also found:
 **Control:**
 - Every GPU node gets a pre-run review before the owner spends GPU hours.
 - Engine features the run records (prefix cache, quantisation) are set explicitly in both directions, never left to the engine's defaults.
+
+## L-10: Guards and caveats need tests, not just code and prose
+
+**What happened:** The N4.1 verifier reproduced every number but failed the node:
+- Deleting any of `run_set`'s refusals (busy cluster, GPU mix, prereg, jobcomp coverage) broke no test. One guard was also weaker than its message: a run whose jobcomp file lacked a polled job still passed.
+- The fake SLURM listed finished jobs without `squeue -t all`, so the agent's flag was untested. Nothing asserted `poll_p50_s`.
+- D-13 said the time limits overestimate runs "2x to 6x"; the subset gives 1.41x to 4.0x. The README credited SLURM's higher p50 to priority, when it is the 1 s scheduling tick compressed 30x. It did not say that backfill depends on the declared limits. An annotation still said that no second set had started, and it claimed load alone made the set fail.
+**Why:** Mutation checks were run only on the cited proofs. Prose numbers were written from memory of the analysis, not recomputed, and nobody reread them after D-15 changed the facts.
+**Control:**
+- Every refusal in a run path gets a test that removes nothing else (stub cluster, as in `tests/test_n41_run_set.py`).
+- Fakes reproduce the flags the real tool needs.
+- Numbers quoted in caveats and decisions are checked against the results by a test (`tests/test_n41_caveats.py`).
+- After an owner decision changes the facts, reread the annotations and decisions it touches.

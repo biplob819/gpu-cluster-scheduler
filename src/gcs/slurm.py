@@ -327,18 +327,45 @@ def parse_jobcomp(text: str) -> list[dict]:
 
 def jobcomp_deviation(rows: list[dict], conv: Conversion) -> float:
     """Largest gap (s) between SLURM's own whole-second start/end times and the agent's polled scheduled/finished
-    times; inf if a record has no polled job or there are no records."""
-    if not rows:
+    times; inf unless the records and the polled jobs match one to one."""
+    return _deviation(rows, {sid: job for job, sid in conv.slurm_ids.items()}, conv.realtime_t0, conv.scheduled,
+                      conv.ended)
+
+
+def _deviation(rows: list[dict], by_sid: dict[str, str], realtime_t0: float, scheduled: dict[str, float],
+               ended: dict[str, float]) -> float:
+    if not rows or {r["slurm_id"] for r in rows} != set(by_sid) or len(rows) != len(by_sid):
         return math.inf
-    by_sid = {sid: job for job, sid in conv.slurm_ids.items()}
     worst = 0.0
     for r in rows:
-        job = by_sid.get(r["slurm_id"])
-        if job is None or job not in conv.scheduled or job not in conv.ended:
+        job = by_sid[r["slurm_id"]]
+        if job not in scheduled or job not in ended:
             return math.inf
-        worst = max(worst, abs(r["start_epoch"] - (conv.realtime_t0 + conv.scheduled[job])),
-                    abs(r["end_epoch"] - (conv.realtime_t0 + conv.ended[job])))
+        worst = max(worst, abs(r["start_epoch"] - (realtime_t0 + scheduled[job])),
+                    abs(r["end_epoch"] - (realtime_t0 + ended[job])))
     return worst
+
+
+def jobcomp_deviation_from_run(d: Path) -> float | None:
+    """`jobcomp_max_dev_s` recomputed from a written run (run.json, events.jsonl, jobcomp.jsonl). None for runs
+    written before run.json stored the agent's wall-clock start (`realtime_t0`), i.e. every run up to 2026-12-06."""
+    d = Path(d)
+    run = json.loads((d / "run.json").read_text())
+    if "realtime_t0" not in run:
+        return None
+    rows = read_jobcomp(d)
+    scheduled: dict[str, float] = {}
+    ended: dict[str, float] = {}
+    for ln in (d / "events.jsonl").read_text().splitlines():
+        if not ln.strip():
+            continue
+        e = json.loads(ln)
+        if e["event"] == "scheduled":
+            scheduled.setdefault(e["job_id"], e["t_real_s"])
+        elif e["event"] in ("finished", "failed"):
+            ended[e["job_id"]] = max(ended.get(e["job_id"], e["t_real_s"]), e["t_real_s"])
+    by_sid = {r["slurm_id"]: r["job_id"] for r in rows}
+    return _deviation(rows, by_sid, run["realtime_t0"], scheduled, ended)
 
 
 def write_jobcomp(d: Path, run: dict, rows: list[dict]) -> None:
@@ -442,7 +469,8 @@ def run_record(*, run_id: str, set_id: str, repeat: int, trace: traces.Trace, tr
         "image": f"{IMAGE}@{image_id}", "prereg_sha": provenance["prereg_sha"], "timed_out": conv.timed_out,
         "wall_s": round(conv.wall_s, 3), "polls": conv.polls, "poll_p50_s": conv.poll_p50_s,
         "jobcomp_max_dev_s": round(jobcomp_max_dev_s, 3), "config_hash": config_hash(cfg),
-        "slurm_conf_sha256": conf_sha256(), "note": note, "simulated": True, "synthetic": synthetic,
+        "slurm_conf_sha256": conf_sha256(), "realtime_t0": conv.realtime_t0, "note": note, "simulated": True,
+        "synthetic": synthetic,
         **({"host_loadavg": provenance["host_loadavg"]} if "host_loadavg" in provenance else {}),
     }
 

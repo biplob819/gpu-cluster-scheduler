@@ -124,13 +124,23 @@ above), not the host.
 
 Read it with these caveats:
 - **Set 1 ran under heavy host load** (a security extension plus other sessions; load average about 215-300).
-  Kube r0 submitted up to 151 trace s late, and only SLURM r0 meets the replay-validity bound. Set 1 stays
-  published as measured; context is in [results/annotations.json](results/annotations.json).
+  Kube r0 submitted up to 151 trace s late, and only SLURM r0 meets the replay-validity bound. SLURM r1 (largest
+  submit lag 3.508 trace s) and kube r1 (3.093) sit just above the 3.0 s bound. Set 1 stays published as
+  measured; context is in [results/annotations.json](results/annotations.json).
 - **Priority is not the same on both sides.** SLURM carries queue priority (training ahead of experiments), while
-  the default kube policy treats it as a label (D-8, D-13). So SLURM's p50 wait is higher (every job waits for a
-  scheduling pass of up to about 1 real s, which is 30 trace s) and its training p95 is lower.
-- **Compression artefacts differ.** The kubelet holds GPUs for tens of trace seconds past a pod's end, while
-  SLURM frees them in a few. The per-run values are in the comparison files as `finish_lag_s`.
+  the default kube policy treats it as a label (D-8, D-13). That is one reason SLURM's training p95 wait is lower.
+- **Backfill relies on the declared time limits.** SLURM plans its reservations with each job's `--time`, which
+  overestimates the compressed run by 1.41x to 4.0x (whole minutes; D-13). In every SLURM run 10 jobs start ahead
+  of an earlier-submitted job of equal or higher priority that is still pending (5 exp and 5 training jobs, most
+  of them ahead of the 8-GPU j026). An overestimate can cost the job it plans around. In set-2 r0, j024 (2 x 4
+  GPUs on c1 and c3) had a limit that predicted its end at 8,260 trace s, so j032 and j034 (2 x 1 GPU each) were
+  backfilled onto c3 at 5,804 and 5,835 s, because their limits ended before that. j024 actually ended at 6,431,
+  and j026, which needs all 8 GPUs of c3, started only once j032 and j034 had finished: about 580 trace s later.
+- **Compression artefacts differ.** SLURM's higher p50 wait is the scheduling cadence compressed 30x, not
+  priority: SLURM's control loop works in roughly 1 real s ticks (30 trace s), so even a job that finds free GPUs
+  waits for the next pass. In set 2 the jobs that never pended waited 2 to 31 trace s, spread across that range.
+  The kubelet, for its part, holds GPUs for tens of trace seconds past a pod's end, while SLURM frees them in a
+  few. The per-run values are in the comparison files as `finish_lag_s`.
 - The N2.1 baseline restricted to the same 29 jobs is in the file as context only. Those jobs queued behind 11
   inference jobs, so their numbers are not comparable (D-14).
 

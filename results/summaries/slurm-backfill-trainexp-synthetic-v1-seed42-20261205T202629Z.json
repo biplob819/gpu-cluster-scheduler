@@ -1,7 +1,8 @@
 {
   "annotations": {
     "_about": "hand-written context from results/annotations.json, not derived from the runs; it never changes a number or the verdict",
-    "host_load": "host load rose during this set: the agent's median squeue call took 3.5 ms in r0, 4.4 ms in r1 and 93 ms in r2 (the host's 1-minute load average was about 300 at the end of r2). r2's submit lag reached 20.5 trace s and its finish lag p50 11.6 trace s (r0: 0.3 and 1.5). The set still passes the prereg 5% rule (spreads 0.7%, 1.8%, 2.3%)."
+    "host_load": "host load rose during this set: the agent's median squeue call took 3.5 ms in r0, 4.4 ms in r1 and 93 ms in r2 (the host's 1-minute load average was about 300 at the end of r2). r2's submit lag reached 20.5 trace s and its finish lag p50 11.6 trace s (r0: 0.3 and 1.5). The set still passes the prereg 5% rule (spreads 0.7%, 1.8%, 2.3%).",
+    "replay_valid": "r1's largest submit lag, 3.508 trace s, sits just above the 3.0 s replay-validity bound (D-15), so r1 is labelled invalid by a narrow margin; r2 (20.489) is well above it."
   },
   "medians": {
     "fairness_jain_team": 0.99754,

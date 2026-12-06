@@ -111,6 +111,37 @@ PASSED tests_integration_slurm/test_n41_slurm_live.py::test_replay_runs_a_trace_
 2 passed in 9.86s
 ```
 
+## Verifier FAIL (2026-12-06) and fixes (L-10)
+The verifier reproduced every number (345 per-run fields, 72 comparison values) and failed the node on untested
+guards and on caveats that were missing or wrong. These are code, test and wording fixes only. No new measured run was made,
+and no committed run.json or events.jsonl changed. Summaries and the manifest changed only through `make report`,
+because of the annotations.
+- `tests/test_n41_run_set.py`: a stub cluster runs the real agent on the fake SLURM. It covers each refusal:
+  prereg, GPU mix, busy before the first repeat and before a later one, and no or incomplete jobcomp records.
+  That last test found a real gap: a jobcomp file missing a polled job passed. `jobcomp_deviation` now needs one
+  record per polled job (all committed SLURM runs have 29 of 29).
+- The fake squeue lists finished jobs only with `-t all`. The contract proof asserts `poll_p50_s` and `-t all`.
+- New runs store `realtime_t0`, and `slurm.jobcomp_deviation_from_run(d)` recomputes the deviation from the files.
+  It returns None for the committed runs, which lack the field and are not rewritten.
+- `tests/test_n41_caveats.py` recomputes from results and the trace every number the new caveats quote:
+  - D-13's time limits are 1.41x to 4.0x a 15-59 s run, not 2x to 6x.
+  - The set-2 r0 backfill example: j024's limit end is 8,260 s, its real end 6,431 s, and j026 waited about
+    580 s longer.
+  - 10 jobs start out of priority order in every SLURM run. The verifier's estimate was about 5. The README states
+    the rule used: a job starts while an earlier-submitted job of equal or higher priority is pending.
+  - Set-2 waits for jobs that never pended range from 2 to 31 trace s.
+  - In the kube set-2 r0 placement, j031 and j026 waited 536 s longer.
+  - Kube set-1 r1 and r2 differ by 12.7% on p95 wait.
+  - The 3.508 and 3.093 submit lags sit just above the bound.
+  - spec.md and D-14 now name the per-pair comparison files.
+- Mutations: I ran the verifier's 36 breaks plus 7 new ones (jobcomp coverage, jobcomp duplicates, realtime_t0
+  missing or off by 1 s, the recompute ignoring the end, the fake listing every state, busy checked only once) in a
+  scratch clone, against the whole suite.
+  - First pass: 40 of 42 killed; one skipped because the code moved.
+  - Survivors: `plan poll 1s` and `parse_alloc ignores IDX`. Two tests now pin them: the 0.05 s poll default
+    (make_plan and run_set), and an index-only `GRES=gpu(IDX:...)` line.
+  - Re-run of those two plus the adapted `jobcomp dev start only`: all killed. 43 of 43.
+
 ## Open
 - D-12..D-14 are builder calls for engineering-manager review.
 - Subset settled: train + exp, per the Tech Spec (engineering manager, 2026-12-06).

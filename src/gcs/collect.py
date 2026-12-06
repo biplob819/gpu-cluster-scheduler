@@ -94,6 +94,8 @@ def scheduler_of(run: dict) -> str:
 def field_sets(run: dict) -> dict[str, dict[str, str]]:
     """The field lists a run's files are checked against: SLURM runs carry `scheduler` on every row."""
     load = {"host_loadavg": "str"} if "host_loadavg" in run else {}   # runs from 2026-12-06 on (D-15)
+    if "realtime_t0" in run:          # SLURM runs written after the N4.1 verification (agent's wall-clock start)
+        load["realtime_t0"] = "num"
     if scheduler_of(run) == "kubernetes":
         return {"run": {**RUN_FIELDS, **load}, "events": EVENT_FIELDS, "jobs": JOB_FIELDS, "nodes": NODE_FIELDS,
                 "summary": SUMMARY_FIELDS}

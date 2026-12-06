@@ -1,6 +1,7 @@
 """A stand-in for SLURM inside the controller container, on a fake clock (test helper, not a test module).
 
-It answers the three commands `gcs.slurm_agent` runs (`sbatch --parsable`, `squeue`, `scontrol show job -d`) and
+It answers the three commands `gcs.slurm_agent` runs (`sbatch --parsable`, `squeue`, `scontrol show job -d`; like
+the real squeue it lists finished jobs only with `-t all`) and
 runs a tiny all-or-nothing scheduler: at each scheduling pass (every `sched_every` fake seconds) pending jobs are
 taken in priority order (partition factor, then submit order) and each is placed only if all its tasks fit at
 once, first fit by node name. A started job writes the batch script's `/proc/uptime` stamps to the fake shared
@@ -13,6 +14,7 @@ from __future__ import annotations
 import re
 
 PRIORITY = {"training": 100, "experiments": 10, "inference": 1000}
+LISTED = ("PENDING", "RUNNING", "COMPLETING")      # what squeue shows without `-t all`
 
 
 class FakeSlurm:
@@ -98,7 +100,9 @@ class FakeSlurm:
             return f"{jid}\n"
         if args[0] == "squeue":
             want = set(args[args.index("-j") + 1].split(","))
-            return "".join(f"{j['id']}|{j['state']}|{j['reason']}\n" for j in self.jobs.values() if j["id"] in want)
+            every = "-t" in args and args[args.index("-t") + 1] == "all"   # plain squeue drops finished jobs
+            return "".join(f"{j['id']}|{j['state']}|{j['reason']}\n" for j in self.jobs.values()
+                           if j["id"] in want and (every or j["state"] in LISTED))
         if args[:3] == ["scontrol", "show", "job"]:
             j = self.jobs[args[-1]]
             lines = [f"JobId={j['id']} JobName={j['name']}", f"   JobState={j['state']} Reason={j['reason']}",

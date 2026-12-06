@@ -21,7 +21,8 @@ Delivers:
   inside the controller container: it submits each job at `submit_s / speedup` and polls `squeue`. D-13.
 - Results in the N2.1 layout (`results/raw/<run_id>/`), checked by the same writer, re-derived by the same
   `make report`, every row tagged `scheduler: slurm`, `simulated: true`, `synthetic: true`.
-- `gcs.compare` and `results/comparisons/slurm-vs-kube-trainexp-synthetic-v1-seed42.json`: SLURM backfill against
+- `gcs.compare` and `results/comparisons/slurm-vs-kube-trainexp-synthetic-v1-seed42-set<n>.json` (one per pair of
+  sets, D-15): SLURM backfill against
   the default kube-scheduler on the same subset, 3 repeats each, with the N2.1 baseline restricted to the same
   jobs as context. D-14.
 
