@@ -84,5 +84,24 @@
 - 2026-12-06: mutation testing round 2: 64 mutations (the new code included), 63 caught; the survivor (an incomplete
   set counted) was caught earlier only because of the stray results files, so a direct test was added: 64 of 64.
 
-**Now:** code committed locally; measured sets next (per policy: fresh cluster, `make policy P=<p>`,
-`make replay POLICY=<p>`, then a results commit, because the replayer refuses a dirty tree).
+- 2026-12-06: commits. The engineering manager accepted one results commit per set after the code commit 659f545:
+  the replayer refuses a dirty tree (D-8) and each set adds results, as in N4.1. Code 659f545; sets gang d6b17e2,
+  pack 1328968, spread 4d903b4, timeslice 8c8f8d5, quota-preempt fc661c4 (src identical throughout); then a records
+  commit. Nothing pushed.
+- 2026-12-06: measured sets (synthetic-v1-seed42, x30, 3 repeats each, a fresh cluster per policy, 13:31-15:52 UTC;
+  every run labelled valid, submit lag <= 0.33 trace s). Medians (utilisation / useful / training p95 wait s /
+  partial-gang GPU-h / lost GPU-h / inference p95 ms / 5% rule):
+  - default (baseline): 0.654 / 0.654 / 5,543 / 4.72 / 0 / 29,738 / fail
+  - gang: 0.684 / 0.684 / 5,510 / 0.0002 / 0 / 548.1 / pass
+  - pack: 0.656 / 0.656 / 5,493 / 4.37 / 0 / 83,924 / fail (utilisation 0.636-0.708 across repeats)
+  - spread: 0.637 / 0.637 / 5,842 / 4.01 / 0 / 16,075 / fail (inference p95 spread)
+  - timeslice: 0.608 / 0.608 / 7,953 / 5.69 / 0 / 237,594 / pass (12 dedicated GPUs plus 8 time-shared slots)
+  - quota-preempt: 0.699 / 0.635 / 6,538 / 0.35 / 4.01 / 548.1 / fail (10, 8, 6 evictions)
+  Prereg (D-22): utilisation FAIL (best quota-preempt +4.54 points; useful -1.85); gang FAIL (0.59% fall, needs 30%);
+  inference PASS (548.1 ms in each quota-preempt repeat, services down 0.3-0.7%). No set was re-run.
+- 2026-12-06: the first `make report` after the sets raised KeyError while printing (it assumed every comparison
+  file was SLURM-vs-kube); files were already written and unchanged. Fixed test-first (`describe_comparison`).
+  README section "Scheduling policies (N3.1)", every table row and verdict checked against the verdict file
+  (tests/test_n31_results.py). Compute log: 5 rows. Cluster deleted, `colima stop -p gcs`.
+
+**Now:** GC-03 building, results committed; waiting for the engineering manager's fresh verifier.

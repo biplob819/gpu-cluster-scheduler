@@ -141,3 +141,16 @@ def test_a_set_marked_incomplete_never_counts_whatever_its_run_count():
     assert t["gang"]["status"] == "incomplete" and "no complete set of gang" in t["gang"]["verdict"]
     assert "gang" not in verdicts.evaluate(all_sets(gang=summary("gang", 0.7, 3800.0, status="incomplete")),
                                            "synthetic-v1-seed42")["policies"]
+
+
+def test_make_report_prints_a_policies_verdict_file():
+    """Found by the first `make report` after the measured sets: the printer assumed every comparison file was a
+    SLURM-vs-kube one and raised KeyError on the policies verdict file."""
+    from gcs import collect
+    v = verdicts.evaluate(all_sets(), "synthetic-v1-seed42")
+    line = collect.describe_comparison("policies-synthetic-v1-seed42.json", v)
+    for k in ("utilisation", "gang", "inference"):
+        assert f"{k} {v['thresholds'][k]['status']}" in line
+    slurm = {"verdict": "descriptive", "rows": {k: {"slurm": {"median": 1}, "kube": {"median": 2}}
+                                                for k in ("wait_p95_s", "utilisation", "makespan_s")}}
+    assert collect.describe_comparison("slurm-vs-kube-x.json", slurm).startswith("slurm-vs-kube-x.json: descriptive")

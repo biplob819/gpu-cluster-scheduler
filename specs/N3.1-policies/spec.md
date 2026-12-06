@@ -136,6 +136,9 @@ to start) shows how much of it is that.
 - **Repeatability.** Each set's 5% verdict is published on its own (N2.1 rule, D-15 labels).
 
 ## Results
+Measured 2026-12-06: `results/comparisons/policies-synthetic-v1-seed42.json` (thresholds and the per-policy table),
+set summaries in `results/summaries/`, README "Scheduling policies (N3.1)". Utilisation fail, gang fail, inference
+pass, all on SYNTHETIC service times (D-18).
 Same layout as N2.1 (D-7). New optional run fields: `shared` (time-slicing), `policy_components` (installed
 versions, e.g. `volcano v1.16.1`), `latency_model` once approved. Every row keeps `simulated: true` and
 `synthetic: true`; every policy summary and the verdict file add `service_times: "synthetic"` (D-18).

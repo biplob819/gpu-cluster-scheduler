@@ -530,6 +530,15 @@ def summarise(results_dir: Path, runs: list[dict], write: bool = True, traces_di
     return manifest
 
 
+def describe_comparison(name: str, d: dict) -> str:
+    """One report line per comparison file: the N3.1 policies verdicts, or a SLURM-vs-kube comparison."""
+    if "thresholds" in d:
+        return f"{name}: " + "; ".join(f"{k} {t['status']}" for k, t in d["thresholds"].items())
+    return f"{name}: {d['verdict']}; " + ", ".join(
+        f"{k} slurm {d['rows'][k]['slurm']['median']} vs kube {d['rows'][k]['kube']['median']}"
+        for k in ("wait_p95_s", "utilisation", "makespan_s"))
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -545,10 +554,7 @@ def main(argv: list[str] | None = None) -> int:
           f"{len(m['synthetic_runs'])} from SYNTHETIC traces); {'checked' if args.check else 'wrote'} "
           f"{args.results}/manifest.json")
     for c in sorted(Path(args.results, "comparisons").glob("*.json")):
-        d = json.loads(c.read_text())
-        print(f"  {c.name}: {d['verdict']}; " + ", ".join(
-            f"{k} slurm {d['rows'][k]['slurm']['median']} vs kube {d['rows'][k]['kube']['median']}"
-            for k in ("wait_p95_s", "utilisation", "makespan_s")))
+        print("  " + describe_comparison(c.name, json.loads(c.read_text())))
     for s in sorted(Path(args.results, "summaries").glob("*.json")):
         d = json.loads(s.read_text())
         print(f"  {s.name}: verdict {d['verdict']}, medians " +

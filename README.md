@@ -92,6 +92,46 @@ the default scheduler behaves on this trace, not how any real cluster performs.
 Results follow ibench's file conventions (raw run folders, typed rows, manifest), but they are not readable by
 ibench's `load_manifest` or `build`: the schema version and run fields differ (D-7).
 
+## Scheduling policies (N3.1)
+
+Five policies replay the same trace (`synthetic-v1-seed42`, speedup 30, 16 SIMULATED GPUs), each on a fresh cluster
+with 3 repeats, against the N2.1 baseline: gang (Volcano), pack and spread (a second kube-scheduler scoring GPUs
+only), timeslice (time-slicing on one node) and quota-preempt (Kueue team quotas with preemption). Inference latency
+uses the approved model D-19 with the trace's SYNTHETIC service times (D-18); a run with measured service times
+follows when inference-bench publishes. How each policy is installed and reset is in docs/decisions.md D-20 and D-21.
+
+```bash
+make clean-cluster cluster policy P=gang     # one fresh cluster per policy
+make replay POLICY=gang                      # 3 repeats -> results/raw/
+make report                                  # re-derive; writes results/comparisons/policies-synthetic-v1-seed42.json
+```
+
+Medians over 3 repeats, from
+[results/comparisons/policies-synthetic-v1-seed42.json](results/comparisons/policies-synthetic-v1-seed42.json)
+(set summaries and run IDs in `results/summaries/`). Utilisation is the allocated share (D-9); useful utilisation
+leaves out GPU time lost to preemption. Times are trace seconds.
+
+| Policy | Setup | Utilisation | Useful utilisation | Training p95 wait (s) | Partial-gang GPU-h | Lost GPU-h | Inference p95 (ms) | 5% repeat rule |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| default | 16 dedicated GPUs, default kube-scheduler | 0.654 | 0.654 | 5,543 | 4.72 | 0.00 | 29,738.2 | fail |
+| gang | 16 dedicated GPUs, Volcano gang | 0.684 | 0.684 | 5,510 | 0.00 | 0.00 | 548.1 | pass |
+| pack | 16 dedicated GPUs, kube-scheduler MostAllocated on GPUs | 0.656 | 0.656 | 5,493 | 4.37 | 0.00 | 83,923.7 | fail |
+| quota-preempt | 16 dedicated GPUs, Kueue team quotas 6/4/6 with preemption | 0.699 | 0.635 | 6,538 | 0.35 | 4.01 | 548.1 | fail |
+| spread | 16 dedicated GPUs, kube-scheduler LeastAllocated on GPUs | 0.637 | 0.637 | 5,842 | 4.01 | 0.00 | 16,075.0 | fail |
+| timeslice | 12 dedicated GPUs plus 8 time-shared slots on 4 GPUs (gcs-worker2, D-21) | 0.608 | 0.608 | 7,953 | 5.69 | 0.00 | 237,594.0 | pass |
+
+Prereg thresholds (reading in D-22), published as they came out:
+- **utilisation: fail**. The best policy is quota-preempt: 0.699209 against the baseline's 0.653774, a gain of +4.54 points where +10 is needed. Its useful utilisation is 0.635226, -1.85 points against the baseline, because preemption threw away 4.009544 GPU-hours (median) of work that then ran again.
+- **gang: fail**. The gang policy's median training p95 wait is 5,509.7 s against the baseline's 5,542.604 s, a 0.59% fall where 30% (at most 3,879.823 s) is needed. Gang scheduling did remove the partly started gangs: 0.000225 GPU-hours held by partly started gangs against the baseline's 4.719345. Training waits barely changed.
+- **inference: pass**. Under quota-preempt the inference p95 is 548.1, 548.1, 548.1 ms in the 3 repeats, the trace's largest service time. Services were down for 0.7%, 0.6%, 0.3% of their requests, under the roughly 5% the model needs.
+
+Timeslice runs with 12 dedicated GPUs plus 8 time-shared slots on 4 GPUs. Keeping one node for sharing costs the
+gangs dedicated GPUs: it leaves 5.687832 GPU-hours held by partly started gangs (median), the most of any policy, and the
+longest training p95 wait (7,953.219 s). The 5% repeat rule fails for pack, spread, quota-preempt and the baseline: their
+repeats differ (pack's utilisation ranges from 0.636 to 0.708; Kueue evicted work 10, 8 and 6 times in the quota-preempt repeats). Every run is labelled valid (submit lag
+within 3 trace s, D-15). These are SIMULATED GPUs, a SYNTHETIC trace and SYNTHETIC service times on a laptop cluster at 30x
+compression, which multiplies control-plane delays by 30: they compare the policies on this trace, not on any real cluster.
+
 ## Limits
 
 - The cluster is simulated: a laptop kind cluster whose nodes advertise SIMULATED GPUs, and the trace is SYNTHETIC.
