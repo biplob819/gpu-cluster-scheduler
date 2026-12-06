@@ -46,6 +46,9 @@
   file restored and sha-checked): logical 9/11, contract 12/12, safety 9/11 plus 3 data breaks. Missed: pods all
   on the first node, a repeated pending reason, no slurm/policy check, untagged jobcomp rows. The proofs now use a
   gang split across c1 and c2, a repeated reason, a `policy: default` bad case and a written jobcomp file.
+- 2026-12-06: mutation checks round 2 (same script, same breaks): logical 11/11, contract 12/12, safety 11/11
+  (8 code breaks + 3 data breaks on committed r1 files: an event row saying kubernetes, a summary saying
+  simulated false, a jobcomp row saying synthetic false). Every file restored byte-for-byte (sha checked).
 - 2026-12-06: comparison: `make report` writes results/comparisons/slurm-vs-kube-trainexp-synthetic-v1-seed42.json
   (latest complete set per side; earlier complete sets would be listed in `other_sets`; there are none). Kind
   cluster deleted, SLURM containers, network and volume removed, the `kind` network removed. The gcs-slurm image
