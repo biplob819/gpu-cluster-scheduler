@@ -34,6 +34,17 @@
       "useful_utilisation": 0.655772,
       "utilisation": 0.655772,
       "wait_p95_s_train": 5493.33
+    },
+    "spread": {
+      "inference_p95_ms": 16074.96,
+      "lost_gpu_h": 0.0,
+      "partial_gang_gpu_h": 4.011828,
+      "repeat_verdict": "fail",
+      "set_id": "20261206T143020Z",
+      "setup": "16 dedicated GPUs, kube-scheduler LeastAllocated on GPUs",
+      "useful_utilisation": 0.637461,
+      "utilisation": 0.637461,
+      "wait_p95_s_train": 5841.719
     }
   },
   "service_times": "synthetic",
@@ -57,7 +68,7 @@
     "utilisation": {
       "prereg": "The best policy raises GPU utilisation by at least 10 points over the baseline on the replayed trace.",
       "status": "incomplete",
-      "verdict": "incomplete: no complete set of spread; no complete set of timeslice; no complete set of quota-preempt"
+      "verdict": "incomplete: no complete set of timeslice; no complete set of quota-preempt"
     }
   },
   "trace_id": "synthetic-v1-seed42"

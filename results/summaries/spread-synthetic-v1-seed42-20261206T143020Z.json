@@ -1,0 +1,174 @@
+{
+  "latency_model": "D-19 v1, synthetic service_ms",
+  "medians": {
+    "fairness_jain_team": 0.981924,
+    "frag_blocked_s": 5686.047,
+    "fragmentation_mean": 0.382991,
+    "idle_gpu_h": 22.453199,
+    "inference_down_frac": 0.053915,
+    "inference_p95_ms": 16074.96,
+    "jct_p50_s": 1406.249,
+    "jct_p95_s": 6237.374,
+    "lost_gpu_h": 0.0,
+    "makespan_s": 13934.972,
+    "partial_gang_gpu_h": 4.011828,
+    "useful_utilisation": 0.637461,
+    "utilisation": 0.637461,
+    "wait_p50_s": 0.521,
+    "wait_p95_s": 4436.811,
+    "wait_p95_s_train": 5841.719
+  },
+  "not_evaluable": {},
+  "note": "SIMULATED GPUs on a laptop kind cluster; SYNTHETIC trace",
+  "per_repeat": {
+    "fairness_jain_team": [
+      0.981924,
+      0.97424,
+      0.985595
+    ],
+    "frag_blocked_s": [
+      5686.047,
+      5181.893,
+      6199.541
+    ],
+    "fragmentation_mean": [
+      0.383477,
+      0.371029,
+      0.382991
+    ],
+    "idle_gpu_h": [
+      22.453199,
+      22.378046,
+      23.449323
+    ],
+    "inference_down_frac": [
+      0.061945,
+      0.015262,
+      0.053915
+    ],
+    "inference_p95_ms": [
+      63560.74,
+      548.1,
+      16074.96
+    ],
+    "jct_p50_s": [
+      1384.851,
+      1406.249,
+      1475.553
+    ],
+    "jct_p95_s": [
+      6237.374,
+      6226.1,
+      6470.895
+    ],
+    "lost_gpu_h": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "makespan_s": [
+      13934.972,
+      13921.457,
+      14194.971
+    ],
+    "partial_gang_gpu_h": [
+      4.199919,
+      3.362941,
+      4.011828
+    ],
+    "useful_utilisation": [
+      0.637461,
+      0.638324,
+      0.628312
+    ],
+    "utilisation": [
+      0.637461,
+      0.638324,
+      0.628312
+    ],
+    "wait_p50_s": [
+      0.521,
+      0.516,
+      0.65
+    ],
+    "wait_p95_s": [
+      4436.811,
+      4426.47,
+      4644.32
+    ],
+    "wait_p95_s_train": [
+      5841.719,
+      5830.143,
+      6074.815
+    ]
+  },
+  "policy": "spread",
+  "prereg_rule": "Across 3 repeats of the same policy on the same trace, utilisation, p95 wait and inference p95 agree within 5% ((max - min) / median).",
+  "prereg_sha": "5783f5ba8a2c8aa321881293bb101e3b42ab8425",
+  "repeatability": {
+    "inference_p95_ms": {
+      "median": 16074.96,
+      "note": null,
+      "spread": 3.9199251506691155,
+      "values": [
+        63560.74,
+        548.1,
+        16074.96
+      ],
+      "within_5pct": false
+    },
+    "utilisation": {
+      "median": 0.637461,
+      "note": null,
+      "spread": 0.015706058880464877,
+      "values": [
+        0.637461,
+        0.638324,
+        0.628312
+      ],
+      "within_5pct": true
+    },
+    "wait_p95_s": {
+      "median": 4436.811,
+      "note": null,
+      "spread": 0.04910058147619979,
+      "values": [
+        4436.811,
+        4426.47,
+        4644.32
+      ],
+      "within_5pct": true
+    },
+    "wait_p95_s_train": {
+      "median": 5841.719,
+      "note": null,
+      "spread": 0.041883562013167626,
+      "values": [
+        5841.719,
+        5830.143,
+        6074.815
+      ],
+      "within_5pct": true
+    }
+  },
+  "replay_valid": [
+    true,
+    true,
+    true
+  ],
+  "replay_valid_bound_s": 3.0,
+  "runs": [
+    "spread-synthetic-v1-seed42-20261206T143020Z-r0",
+    "spread-synthetic-v1-seed42-20261206T143020Z-r1",
+    "spread-synthetic-v1-seed42-20261206T143020Z-r2"
+  ],
+  "scheduler": "kubernetes",
+  "service_times": "synthetic",
+  "set_id": "20261206T143020Z",
+  "simulated": true,
+  "speedup": 30.0,
+  "synthetic": true,
+  "trace_id": "synthetic-v1-seed42",
+  "verdict": "fail (3 of 3 prereg metrics)",
+  "verdict_status": "fail"
+}
