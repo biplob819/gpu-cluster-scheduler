@@ -116,10 +116,8 @@
   "how": "median of 3 repeats on each side; diff = slurm - kube; diff_pct = diff / kube median x 100",
   "n_jobs": 29,
   "note": "SIMULATED GPUs on both sides (kind node-status patch; SLURM gres placeholders); SYNTHETIC trace",
-  "other_sets": {
-    "kube": [],
-    "slurm": []
-  },
+  "pair": 1,
+  "pairing": "one comparison per pair of sets: the n-th complete SLURM set (repeats 0, 1, 2) against the n-th complete kube set, in run order. Sets are never pooled and none is chosen over another; each keeps its own prereg 5% verdict and its per-run replay_valid labels (owner, 2026-12-06; D-15).",
   "parent_trace_id": "synthetic-v1-seed42",
   "repeatability": {
     "kube": "fail (2 of 3 prereg metrics; inference p95 not evaluable, no inference jobs in this trace)",
@@ -507,7 +505,6 @@
       }
     }
   },
-  "selection": "each side uses its latest complete set (repeats 0, 1, 2); every earlier complete set is listed in other_sets with its medians and verdict, so no measured set is hidden",
   "sets": {
     "kube": {
       "finish_lag_s": [
@@ -529,8 +526,18 @@
       ],
       "git_sha": "236704be7cf8783fb1004848b92e7f655f6ec992",
       "gpu_mix": "gcs-worker=4,gcs-worker2=4,gcs-worker3=8",
+      "host_loadavg": [
+        null,
+        null,
+        null
+      ],
       "policy": "default",
       "repeatability": "fail (2 of 3 prereg metrics; inference p95 not evaluable, no inference jobs in this trace)",
+      "replay_valid": [
+        false,
+        false,
+        false
+      ],
       "runs": [
         "default-trainexp-synthetic-v1-seed42-20261205T211746Z-r0",
         "default-trainexp-synthetic-v1-seed42-20261205T211746Z-r1",
@@ -560,8 +567,18 @@
       ],
       "git_sha": "f076ac77244b1f9ce9e8e5b0010d112142dc4b1f",
       "gpu_mix": "c1=4,c2=4,c3=8",
+      "host_loadavg": [
+        null,
+        null,
+        null
+      ],
       "policy": "slurm-backfill",
       "repeatability": "pass (2 of 3 prereg metrics; inference p95 not evaluable, no inference jobs in this trace)",
+      "replay_valid": [
+        true,
+        false,
+        false
+      ],
       "runs": [
         "slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r0",
         "slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r1",

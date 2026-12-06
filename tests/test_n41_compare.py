@@ -114,39 +114,69 @@ def test_restricted_baseline_keeps_only_job_level_metrics(tmp_path):
     assert "utilisation" not in got and "makespan_s" not in got
 
 
-def test_committed_comparison_follows_from_the_committed_runs():
-    path = ROOT / "results" / "comparisons" / f"slurm-vs-kube-{SUBSET}.json"
-    c = json.loads(path.read_text())
-    assert c["verdict"] == compare.VERDICT
-    assert c["trace_id"] == SUBSET and c["parent_trace_id"] == PARENT and c["subset_kinds"] == ["train", "exp"]
-    assert c["simulated"] is True and c["synthetic"] is True
-    sl, ku = c["sets"]["slurm"], c["sets"]["kube"]
-    assert len(sl["runs"]) == 3 and len(ku["runs"]) == 3
-    assert sl["scheduler"] == "slurm" and ku["scheduler"] == "kubernetes" and sl["speedup"] == ku["speedup"] == 30
-    for side in (sl, ku):
-        per = [json.loads((ROOT / "results" / "raw" / r / "summary.json").read_text()) for r in side["runs"]]
-        for k, row in c["rows"].items():
-            name = "slurm" if side is sl else "kube"
-            assert row[name]["per_repeat"] == [p[k] for p in per], (name, k)
-    for k in ("wait_p50_s", "wait_p95_s", "wait_p95_s_train", "jct_p50_s", "jct_p95_s", "utilisation",
-              "fragmentation_mean", "makespan_s", "fairness_jain_team"):
-        assert k in c["rows"], k
-    ctx = c["context_restricted_baseline"]
-    assert len(ctx["runs"]) == 3 and all(PARENT in r and SUBSET not in r for r in ctx["runs"])
-    assert "not comparable" in ctx["note"] and "inference" in ctx["note"]
-    assert set(ctx["rows"]) == set(compare.JOB_LEVEL)
-    assert c["selection"] == compare.SELECTION
-    raw = sorted({json.loads(p.read_text())["set_id"] for p in (ROOT / "results" / "raw").glob("*/run.json")
-                  if json.loads(p.read_text())["trace_id"] == SUBSET
-                  and json.loads(p.read_text()).get("scheduler", "kubernetes") == "slurm"})
-    listed = [o["set_id"] for o in c["other_sets"]["slurm"]] + [sl["set_id"]]
-    assert listed == raw, "every SLURM set is either the compared one (latest) or listed in other_sets"
-    raw_k = sorted({json.loads(p.read_text())["set_id"] for p in (ROOT / "results" / "raw").glob("*/run.json")
-                    if json.loads(p.read_text())["trace_id"] == SUBSET and json.loads(p.read_text())["policy"] == "default"})
-    assert [o["set_id"] for o in c["other_sets"]["kube"]] + [ku["set_id"]] == raw_k
-    for side in (sl, ku):
-        assert len(side["finish_lag_s"]) == 3 and all(f["p50"] is not None for f in side["finish_lag_s"])
+def test_sets_pair_in_run_order_and_keep_their_own_labels():
+    def mk(sched, set_id, vals, valid):
+        out = []
+        for i, v in enumerate(vals):
+            run = {"run_id": f"{sched}-{set_id}-r{i}", "set_id": set_id, "repeat": i, "trace_id": SUBSET,
+                   "policy": "slurm-backfill" if sched == "slurm" else "default", "speedup": 30, "prereg_sha": "p",
+                   "git_sha": "g", "gpu_mix": "c1=4", "simulated": True, "synthetic": True}
+            if sched == "slurm":
+                run["scheduler"] = "slurm"
+            out.append({"run": run, "events": [], "jobs": [{"job_id": "j", "kind": "train"}],
+                        "summary": {**{k: v for k in compare.KEYS + collect.HEADLINE}, "replay_valid": valid[i]}})
+        return out
+    runs = (mk("slurm", "S2", [2.0] * 3, [True] * 3) + mk("slurm", "S1", [1.0] * 3, [False, True, True])
+            + mk("kube", "K1", [10.0] * 3, [True] * 3) + mk("kube", "K2", [20.0] * 3, [True, True, False]))
+    got = compare.build_all(runs, ROOT / "traces")
+    assert [n for n, _ in got] == [f"slurm-vs-kube-{SUBSET}-set1", f"slurm-vs-kube-{SUBSET}-set2"]
+    (_, one), (_, two) = got
+    assert (one["sets"]["slurm"]["set_id"], one["sets"]["kube"]["set_id"]) == ("S1", "K1")
+    assert (two["sets"]["slurm"]["set_id"], two["sets"]["kube"]["set_id"]) == ("S2", "K2")
+    assert one["rows"]["wait_p95_s"]["slurm"]["median"] == 1.0 and two["rows"]["wait_p95_s"]["kube"]["median"] == 20.0
+    assert one["sets"]["slurm"]["replay_valid"] == [False, True, True]
+    assert two["sets"]["kube"]["replay_valid"] == [True, True, False]
+
+
+def test_committed_comparisons_pair_the_sets_in_order_and_never_pool_them():
+    """One file per pair: the n-th SLURM set against the n-th kube set, each with its own verdicts and labels."""
+    raw = [json.loads(p.read_text()) for p in (ROOT / "results" / "raw").glob("*/run.json")]
+    ids = {side: sorted({r["set_id"] for r in raw if r["trace_id"] == SUBSET and pred(r)})
+           for side, pred in (("slurm", lambda r: r.get("scheduler") == "slurm"),
+                              ("kube", lambda r: r.get("scheduler", "kubernetes") == "kubernetes"))}
+    paths = sorted((ROOT / "results" / "comparisons").glob(f"slurm-vs-kube-{SUBSET}-set*.json"))
+    assert [p.name for p in paths] == [f"slurm-vs-kube-{SUBSET}-set{n}.json"
+                                       for n in range(1, min(len(ids["slurm"]), len(ids["kube"])) + 1)]
+    assert len(paths) >= 1 and not (ROOT / "results" / "comparisons" / f"slurm-vs-kube-{SUBSET}.json").exists()
     prereg = (ROOT / "docs" / "prereg.md").read_text()
     assert "slurm" not in prereg.lower(), "the prereg sets no SLURM threshold; the comparison stays descriptive"
-    assert c["repeatability"]["slurm"].startswith(("pass (", "fail (")) and \
-        c["repeatability"]["kube"].startswith(("pass (", "fail ("))
+    built = dict(compare.build_all([collect.verify_run(d, ROOT / "traces")
+                                    for d in sorted((ROOT / "results" / "raw").iterdir()) if d.is_dir()],
+                                   ROOT / "traces"))
+    assert sorted(built) == [p.stem for p in paths]
+    for n, path in enumerate(paths, start=1):
+        c = json.loads(path.read_text())
+        assert c == json.loads(json.dumps(built[path.stem])), f"{path.name} does not follow from the runs"
+        assert c["pair"] == n and c["verdict"] == compare.VERDICT and c["pairing"] == compare.PAIRING
+        assert c["trace_id"] == SUBSET and c["parent_trace_id"] == PARENT and c["subset_kinds"] == ["train", "exp"]
+        assert c["simulated"] is True and c["synthetic"] is True
+        sl, ku = c["sets"]["slurm"], c["sets"]["kube"]
+        assert (sl["set_id"], ku["set_id"]) == (ids["slurm"][n - 1], ids["kube"][n - 1])
+        assert sl["scheduler"] == "slurm" and ku["scheduler"] == "kubernetes" and sl["speedup"] == ku["speedup"] == 30
+        for name, side in (("slurm", sl), ("kube", ku)):
+            assert len(side["runs"]) == 3
+            per = [json.loads((ROOT / "results" / "raw" / r / "summary.json").read_text()) for r in side["runs"]]
+            assert side["replay_valid"] == [p["replay_valid"] for p in per]
+            summ = json.loads((ROOT / "results" / "summaries" / f"{side['policy']}-{SUBSET}-{side['set_id']}.json")
+                              .read_text())
+            assert c["repeatability"][name] == side["repeatability"] == summ["verdict"], "each set's own verdict"
+            for k, row in c["rows"].items():
+                assert row[name]["per_repeat"] == [p[k] for p in per], (name, k)
+            assert len(side["finish_lag_s"]) == 3 and all(f["p50"] is not None for f in side["finish_lag_s"])
+        for k in ("wait_p50_s", "wait_p95_s", "wait_p95_s_train", "jct_p50_s", "jct_p95_s", "utilisation",
+                  "fragmentation_mean", "makespan_s", "fairness_jain_team"):
+            assert k in c["rows"], k
+        ctx = c["context_restricted_baseline"]
+        assert len(ctx["runs"]) == 3 and all(PARENT in r and SUBSET not in r for r in ctx["runs"])
+        assert "not comparable" in ctx["note"] and "inference" in ctx["note"]
+        assert set(ctx["rows"]) == set(compare.JOB_LEVEL)

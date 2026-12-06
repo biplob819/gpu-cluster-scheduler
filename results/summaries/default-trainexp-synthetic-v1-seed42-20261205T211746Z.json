@@ -123,6 +123,12 @@
       "within_5pct": false
     }
   },
+  "replay_valid": [
+    false,
+    false,
+    false
+  ],
+  "replay_valid_bound_s": 3.0,
   "runs": [
     "default-trainexp-synthetic-v1-seed42-20261205T211746Z-r0",
     "default-trainexp-synthetic-v1-seed42-20261205T211746Z-r1",

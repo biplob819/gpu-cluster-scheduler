@@ -54,6 +54,23 @@
   cluster deleted, SLURM containers, network and volume removed, the `kind` network removed. The gcs-slurm image
   stays for the verifier.
 
+- 2026-12-06: owner decision (relayed by the engineering manager), recorded as D-15: keep both first sets; add a
+  replay-validity label (bound 3.0 trace s from the N2.1 runs, fixed before the second set); rerun each scheduler
+  once as a second 3-repeat set; report each set's verdict separately; record the host load once before each set.
+  The jobcomp bound change (1.5 s to 2 s) is accepted as an internal consistency check, not a prereg threshold. The
+  jamf security extension's host load is outside our control; noted here, and the runs proceed without a load gate.
+- 2026-12-06: tests first (tests/test_n41_validity.py: bound from the N2.1 runs, the label at and past the bound,
+  label changes no other number, set summaries list labels beside an unchanged verdict, host load recorded, every
+  committed run labelled). Written before the code; they first ran after it, failing on three test mistakes (min
+  arrival gap 9.4 s, not 5x the bound; fairness unchanged for a single team; the writer adds schema_version).
+  Then the label, `host_loadavg`, set-summary labels, per-pair comparisons. `make report --rederive` added
+  `replay_valid` to every summary.json (only that field changed).
+- 2026-12-06: mutation checks on the validity and pairing code: 13/13 (bound 30, bound 1, `<` for `<=`, always
+  valid, label from half the lag, set summary drops labels, label folded into the verdict, kube/slurm runs drop the
+  host load, host load unchecked, 1-minute load only, pairs reversed, comparison drops labels). The last two first
+  got through (the test read only the committed file); the test now rebuilds the comparison from the runs and a
+  unit test pairs two sets per side.
+
 ## Integration run (recorded output)
 `make slurm-up` then `make test-integration-slurm` on colima-gcs:
 
@@ -82,9 +99,8 @@ PASSED tests_integration_slurm/test_n41_slurm_live.py::test_replay_runs_a_trace_
 
 ## Open
 - D-12..D-14 are builder calls for engineering-manager review.
-- Owner/EM: the kube side of the comparison is degraded (r0) by host load and fails the 5% rule. A rerun of both
-  sets on a quiet host would make the comparison trustworthy; it needs a go, and the current sets stay published.
-- Owner: the Tech Spec says "training + experiment subset"; the brief said "training subset". The per-kind train
-  rows give the training-only view.
+- Subset settled: train + exp, per the Tech Spec (engineering manager, 2026-12-06).
+- Possible later ablation, not in N4.1: SLURM with priority off (one partition factor), to split backfill from
+  priority ordering.
 
 **Now:** GC-04 left `building` for the verifier.

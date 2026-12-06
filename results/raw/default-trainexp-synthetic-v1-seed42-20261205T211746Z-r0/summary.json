@@ -23,6 +23,7 @@
   "partial_gang_jobs": 6,
   "policy": "default",
   "preemptions": 0,
+  "replay_valid": false,
   "run_id": "default-trainexp-synthetic-v1-seed42-20261205T211746Z-r0",
   "simulated": true,
   "start_overhead_p50_s": 156.774,

@@ -23,6 +23,7 @@
   "partial_gang_jobs": 7,
   "policy": "default",
   "preemptions": 0,
+  "replay_valid": true,
   "run_id": "default-synthetic-v1-seed42-20261205T190829Z-r2",
   "simulated": true,
   "start_overhead_p50_s": 3.255,

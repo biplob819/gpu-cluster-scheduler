@@ -121,6 +121,12 @@
       "within_5pct": true
     }
   },
+  "replay_valid": [
+    true,
+    false,
+    false
+  ],
+  "replay_valid_bound_s": 3.0,
   "runs": [
     "slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r0",
     "slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r1",

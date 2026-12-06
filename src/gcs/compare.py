@@ -28,8 +28,9 @@ VERDICT = ("descriptive: docs/prereg.md sets no SLURM threshold, so differences 
 RESTRICTED_NOTE = ("not comparable, context only: the N2.1 default-scheduler baseline ran the full trace, so these "
                    "same train and exp jobs also queued behind 11 inference jobs on the same 16 SIMULATED GPUs. "
                    "Only job-level metrics are shown; cluster-wide ones would drop the inference load they ran under.")
-SELECTION = ("each side uses its latest complete set (repeats 0, 1, 2); every earlier complete set is listed in "
-             "other_sets with its medians and verdict, so no measured set is hidden")
+PAIRING = ("one comparison per pair of sets: the n-th complete SLURM set (repeats 0, 1, 2) against the n-th complete "
+           "kube set, in run order. Sets are never pooled and none is chosen over another; each keeps its own prereg "
+           "5% verdict and its per-run replay_valid labels (owner, 2026-12-06; D-15).")
 SLURM_POLICY = "slurm-backfill"
 KUBE_POLICY = "default"
 
@@ -101,13 +102,9 @@ def _side(rs: list[dict], keys: list[str], jobs: dict[str, traces.TraceJob]) -> 
     meta = {"scheduler": collect.scheduler_of(first), "policy": first["policy"], "set_id": first["set_id"],
             "speedup": first["speedup"], "runs": [r["run"]["run_id"] for r in rs], "gpu_mix": first["gpu_mix"],
             "repeatability": summary["verdict"], "git_sha": first["git_sha"],
+            "replay_valid": summary["replay_valid"], "host_loadavg": [r["run"].get("host_loadavg") for r in rs],
             "finish_lag_s": [finish_lag(r, jobs) for r in rs]}
     return per, meta
-
-
-def _brief(rs: list[dict], jobs: dict[str, traces.TraceJob]) -> dict:
-    per, meta = _side(rs, KEYS, jobs)
-    return {**meta, "medians": {k: _median(v) for k, v in per.items()}}
 
 
 def build_all(runs: list[dict], traces_dir: Path) -> list[tuple[str, dict]]:
@@ -127,34 +124,39 @@ def build_all(runs: list[dict], traces_dir: Path) -> list[tuple[str, dict]]:
                  "kube": lambda r, t=trace_id: r["trace_id"] == t and collect.scheduler_of(r) == "kubernetes"
                  and r["policy"] == KUBE_POLICY}
         all_sets = {side: complete_sets(runs, pred) for side, pred in preds.items()}
-        if not all_sets["slurm"] or not all_sets["kube"]:
-            continue
-        sl, ku = all_sets["slurm"][-1], all_sets["kube"][-1]
         jobs = {j.job_id: j for j in trace.jobs}
-        s_per, s_meta = _side(sl, KEYS, jobs)
-        k_per, k_meta = _side(ku, KEYS, jobs)
-        comp = {
-            "trace_id": trace_id, "parent_trace_id": params["parent"], "subset_kinds": params["kinds"],
-            "n_jobs": len(trace.jobs), "verdict": VERDICT,
-            "sets": {"slurm": s_meta, "kube": k_meta},
-            "repeatability": {"slurm": s_meta["repeatability"], "kube": k_meta["repeatability"]},
-            "rows": rows(s_per, k_per),
-            "how": "median of 3 repeats on each side; diff = slurm - kube; diff_pct = diff / kube median x 100",
-            "selection": SELECTION,
-            "other_sets": {side: [_brief(rs, jobs) for rs in sets[:-1]] for side, sets in all_sets.items()},
-        }
         parent = _latest_complete(runs, lambda r, p=params["parent"]: r["trace_id"] == p
                                   and collect.scheduler_of(r) == "kubernetes" and r["policy"] == KUBE_POLICY)
-        if parent:
-            per = [restricted_summary(r["events"], list(trace.jobs), collect.parse_gpu_mix(r["run"]["gpu_mix"]))
-                   for r in parent]
-            comp["context_restricted_baseline"] = {
-                "runs": [r["run"]["run_id"] for r in parent], "note": RESTRICTED_NOTE,
-                "rows": {k: {"per_repeat": [p[k] for p in per], "median": _median([p[k] for p in per])}
-                         for k in JOB_LEVEL}}
-        comp["simulated"] = all(r["run"]["simulated"] for r in sl + ku)
-        comp["synthetic"] = any(r["run"]["synthetic"] for r in sl + ku)
-        comp["note"] = ("SIMULATED GPUs on both sides (kind node-status patch; SLURM gres placeholders); "
-                        "SYNTHETIC trace" if comp["synthetic"] else "SIMULATED GPUs on both sides")
-        out.append((f"slurm-vs-kube-{trace_id}", comp))
+        for n, (sl, ku) in enumerate(zip(all_sets["slurm"], all_sets["kube"], strict=False), start=1):
+            out.append((f"slurm-vs-kube-{trace_id}-set{n}", _pair(n, sl, ku, trace, params, jobs, parent)))
     return out
+
+
+def _pair(n: int, sl: list[dict], ku: list[dict], trace: traces.Trace, params: dict,
+          jobs: dict[str, traces.TraceJob], parent: list[dict] | None) -> dict:
+    from gcs import collect
+
+    s_per, s_meta = _side(sl, KEYS, jobs)
+    k_per, k_meta = _side(ku, KEYS, jobs)
+    comp = {
+        "pair": n,
+        "trace_id": trace.meta["trace_id"], "parent_trace_id": params["parent"], "subset_kinds": params["kinds"],
+        "n_jobs": len(trace.jobs), "verdict": VERDICT,
+        "sets": {"slurm": s_meta, "kube": k_meta},
+        "repeatability": {"slurm": s_meta["repeatability"], "kube": k_meta["repeatability"]},
+        "rows": rows(s_per, k_per),
+        "how": "median of 3 repeats on each side; diff = slurm - kube; diff_pct = diff / kube median x 100",
+        "pairing": PAIRING,
+    }
+    if parent:
+        per = [restricted_summary(r["events"], list(trace.jobs), collect.parse_gpu_mix(r["run"]["gpu_mix"]))
+               for r in parent]
+        comp["context_restricted_baseline"] = {
+            "runs": [r["run"]["run_id"] for r in parent], "note": RESTRICTED_NOTE,
+            "rows": {k: {"per_repeat": [p[k] for p in per], "median": _median([p[k] for p in per])}
+                     for k in JOB_LEVEL}}
+    comp["simulated"] = all(r["run"]["simulated"] for r in sl + ku)
+    comp["synthetic"] = any(r["run"]["synthetic"] for r in sl + ku)
+    comp["note"] = ("SIMULATED GPUs on both sides (kind node-status patch; SLURM gres placeholders); "
+                    "SYNTHETIC trace" if comp["synthetic"] else "SIMULATED GPUs on both sides")
+    return comp

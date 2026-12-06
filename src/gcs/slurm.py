@@ -443,6 +443,7 @@ def run_record(*, run_id: str, set_id: str, repeat: int, trace: traces.Trace, tr
         "wall_s": round(conv.wall_s, 3), "polls": conv.polls, "poll_p50_s": conv.poll_p50_s,
         "jobcomp_max_dev_s": round(jobcomp_max_dev_s, 3), "config_hash": config_hash(cfg),
         "slurm_conf_sha256": conf_sha256(), "note": note, "simulated": True, "synthetic": synthetic,
+        **({"host_loadavg": provenance["host_loadavg"]} if "host_loadavg" in provenance else {}),
     }
 
 
@@ -492,7 +493,7 @@ def provenance(api: SlurmCluster, root: Path = ROOT) -> dict:
     return {"git_sha": replay._git(root, "rev-parse", "HEAD"),
             "git_dirty": bool(replay._git(root, "status", "--porcelain")),
             "prereg_sha": replay._git(root, "log", "-1", "--format=%H", "--", "docs/prereg.md"),
-            "slurm_version": api.version(), "started_at": replay.utc_now()}
+            "slurm_version": api.version(), "started_at": replay.utc_now(), "host_loadavg": replay.host_loadavg()}
 
 
 def main(argv: list[str] | None = None) -> int:

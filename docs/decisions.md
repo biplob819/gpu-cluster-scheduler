@@ -180,9 +180,24 @@ Inference p95 latency is reported as not evaluable at N2.1. A latency model (ibe
 - `results/comparisons/slurm-vs-kube-trainexp-synthetic-v1-seed42.json` (built by `make report` with `gcs.compare`) holds, for each metric, both sides' per-repeat values and medians, the difference slurm - kube and its percentage of the kube median. The restricted N2.1 baseline (job-level metrics only, re-derived from the committed events) sits beside it, labelled "not comparable, context only".
 - Repeatability: the prereg 5% rule is applied to each side on the metrics it names that apply (utilisation, wait_p95_s, wait_p95_s_train). Inference p95 is not evaluable: the subset has no inference jobs.
 - Verdict: descriptive. docs/prereg.md sets no SLURM threshold, and none is invented or added here.
+- Superseded in part by D-15: the comparison now pairs the n-th set of each side instead of taking the latest set.
 **Strongest argument against:** The restricted baseline needs no new runs, and a reader may expect the comparison to be against the committed baseline.
 **Why it loses:** Its waits are measured under more load than the SLURM side carries, and with no way to correct for it. The fresh kube set costs about 25 minutes of laptop time ($0). The restricted numbers stay visible, so the size of the load effect can be seen.
 **Reopen if:** the owner adds a SLURM threshold to the prereg (then the comparison gets a verdict), or the subset changes (then both sides rerun).
+
+## D-15: A second set of each scheduler, both sets published; a replay-validity label for every run (owner, 2026-12-06)
+
+**Date:** 2026-12-06 · **Decided by:** owner (relayed by the engineering manager); the bound is the builder's call, fixed here before the second set ran
+
+**Context:** The first SLURM and kube sets on the subset ran while the host's load average was 215-305 (a jamf security extension and other sessions). Kube r0 submitted jobs up to 151 trace s late. The kube set fails the prereg 5% rule; the SLURM set passes.
+**Decision (owner):**
+- Today's two sets stay published exactly as measured. Each scheduler gets a second 3-repeat set on the same subset with the same scheduling code, published beside the first. Neither replaces the other. Each set's prereg 5% verdict is reported on its own; sets are never pooled, and none is chosen over another. `gcs.compare` writes one file per pair (`slurm-vs-kube-<trace>-set<n>.json`: the n-th SLURM set against the n-th kube set), replacing the single latest-set file.
+- Before each set the host's 1, 5 and 15 minute load averages are read once and stored in each of its runs as `host_loadavg`. There is no gate that waits for a quiet host.
+- From now on every run carries a replay-validity label. The label is applied retroactively, as a label only: no run is removed, replaced or re-weighted, and the label never changes a verdict.
+**Decision (builder, the bound):** `replay_valid` = `submit_lag_max_s <= 3.0` trace seconds (`metrics.REPLAY_LAG_BOUND_S`), stored in each run's derived `summary.json`. Because it is derived, `make report --rederive` adds it to every run without touching run.json or events.jsonl. The three clean N2.1 runs had a largest submit lag of 0.301 to 0.302 trace s, which is the replayer's 10 ms loop at speedup 30. The bound is 10x that, rounded: 3.0 trace s, or 0.1 real s. Ordinary jitter cannot reach it, and it stays below the closest two arrivals in the trace (9.4 s apart), so a run within the bound can never swap two arrivals. Applied to the first sets, it labels SLURM r0 valid and r1 (3.508) and r2 (20.489) invalid, and all three kube runs invalid (150.832, 3.093, 7.780). All N2.1 runs are valid.
+**Strongest argument against:** A bound set after the first sets are known could be tuned to them.
+**Why it loses:** It is fixed from the N2.1 runs alone, by a rule written down before the second set runs. The label hides nothing, because every run and every verdict stays published.
+**Reopen if:** the replayer's loop period changes (then rescale the bound), or a trace has arrivals closer together than 3 trace s.
 
 ## Owner-written decisions
 

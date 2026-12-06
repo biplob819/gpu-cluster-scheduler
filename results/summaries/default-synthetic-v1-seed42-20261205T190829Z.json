@@ -129,6 +129,12 @@
       "within_5pct": true
     }
   },
+  "replay_valid": [
+    true,
+    true,
+    true
+  ],
+  "replay_valid_bound_s": 3.0,
   "runs": [
     "default-synthetic-v1-seed42-20261205T190829Z-r0",
     "default-synthetic-v1-seed42-20261205T190829Z-r1",

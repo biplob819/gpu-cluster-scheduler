@@ -68,7 +68,7 @@ SUMMARY_FIELDS: dict[str, str] = {
     **{f"{m}_{q}_s{k}": "num?" for m in ("wait", "jct") for q in ("p50", "p95")
        for k in ("", *(f"_{kind}" for kind in traces.KINDS))},
     "fairness_jain_team": "num?", "fragmentation_mean": "num", "frag_blocked_s": "num", "partial_gang_gpu_h": "num", "partial_gang_jobs": "int",
-    "start_overhead_p50_s": "num?", "submit_lag_max_s": "num", "preemptions": "int", "gpu_h_by_team": "str",
+    "start_overhead_p50_s": "num?", "submit_lag_max_s": "num", "replay_valid": "bool", "preemptions": "int", "gpu_h_by_team": "str",
     "inference_p95_ms": "num?", "inference_p95_note": "str", **FLAGS,
 }
 
@@ -93,11 +93,12 @@ def scheduler_of(run: dict) -> str:
 
 def field_sets(run: dict) -> dict[str, dict[str, str]]:
     """The field lists a run's files are checked against: SLURM runs carry `scheduler` on every row."""
+    load = {"host_loadavg": "str"} if "host_loadavg" in run else {}   # runs from 2026-12-06 on (D-15)
     if scheduler_of(run) == "kubernetes":
-        return {"run": RUN_FIELDS, "events": EVENT_FIELDS, "jobs": JOB_FIELDS, "nodes": NODE_FIELDS,
+        return {"run": {**RUN_FIELDS, **load}, "events": EVENT_FIELDS, "jobs": JOB_FIELDS, "nodes": NODE_FIELDS,
                 "summary": SUMMARY_FIELDS}
     tag = {"scheduler": "str"}
-    return {"run": SLURM_RUN_FIELDS, "events": {**EVENT_FIELDS, **tag}, "jobs": {**JOB_FIELDS, **tag},
+    return {"run": {**SLURM_RUN_FIELDS, **load}, "events": {**EVENT_FIELDS, **tag}, "jobs": {**JOB_FIELDS, **tag},
             "nodes": {**NODE_FIELDS, **tag}, "summary": {**SUMMARY_FIELDS, **tag}}
 
 
@@ -388,6 +389,8 @@ def set_summary(runs: list[dict], annotations: dict | None = None) -> dict:
         "medians": {k: (statistics.median(v) if None not in (v := [s.get(k) for s in per]) else None)
                     for k in HEADLINE},
         "per_repeat": {k: [s.get(k) for s in per] for k in HEADLINE},
+        "replay_valid": [s.get("replay_valid") for s in per],
+        "replay_valid_bound_s": metrics.REPLAY_LAG_BOUND_S,
         "not_evaluable": not_evaluable,
         "note": NOTES[scheduler] + ("; SYNTHETIC trace" if first["synthetic"] else ""),
         "simulated": all(r["run"]["simulated"] for r in runs),

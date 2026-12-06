@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import math
+import os
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -149,6 +150,11 @@ def _git(root: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
 
 
+def host_loadavg() -> str:
+    """The host's 1, 5 and 15 minute load averages, recorded once before each set (owner, 2026-12-06)."""
+    return " ".join(f"{x:.2f}" for x in os.getloadavg())
+
+
 def utc_now() -> str:
     return dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -156,7 +162,7 @@ def utc_now() -> str:
 def provenance(api, root: Path = ROOT) -> dict:
     return {"git_sha": _git(root, "rev-parse", "HEAD"), "git_dirty": bool(_git(root, "status", "--porcelain")),
             "prereg_sha": _git(root, "log", "-1", "--format=%H", "--", "docs/prereg.md"),
-            "k8s_version": api.kubelet_version(), "started_at": utc_now()}
+            "k8s_version": api.kubelet_version(), "started_at": utc_now(), "host_loadavg": host_loadavg()}
 
 
 def run_record(*, run_id: str, set_id: str, repeat: int, policy: str, trace: traces.Trace, trace_sha256: str,
@@ -178,6 +184,7 @@ def run_record(*, run_id: str, set_id: str, repeat: int, policy: str, trace: tra
         "image": IMAGE, "prereg_sha": provenance["prereg_sha"], "timed_out": outcome.timed_out,
         "wall_s": round(outcome.wall_s, 3), "watch_reconnects": outcome.reconnects, "config_hash": config_hash(cfg),
         "note": note, "simulated": True, "synthetic": synthetic,
+        **({"host_loadavg": provenance["host_loadavg"]} if "host_loadavg" in provenance else {}),
     }
 
 

@@ -23,6 +23,7 @@
   "partial_gang_jobs": 0,
   "policy": "slurm-backfill",
   "preemptions": 0,
+  "replay_valid": false,
   "run_id": "slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r1",
   "scheduler": "slurm",
   "simulated": true,

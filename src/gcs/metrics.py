@@ -20,6 +20,9 @@ from gcs.traces import KINDS, TraceJob
 POD_EVENTS = ("created", "pending", "scheduled", "started", "finished", "failed", "deleted", "preempted")
 END_EVENTS = ("finished", "failed", "deleted")
 REPEAT_LIMIT = 0.05
+# Replay validity (owner, 2026-12-06; D-15): a run whose largest submit lag exceeds this many trace seconds did not
+# replay its trace on time and is labelled replay_valid: false. 10x the worst lag of the clean N2.1 runs (0.302 s).
+REPLAY_LAG_BOUND_S = 3.0
 INFERENCE_NOTE = ("not modelled at N2.1: the inference latency model (ibench service time plus queueing) is "
                   "defined with the policies in N3.1 (D-9)")
 
@@ -187,7 +190,8 @@ def derive(events: list[dict], jobs: list[TraceJob], capacities: dict[str, int])
         "partial_gang_gpu_h": _r(sum(r["partial_gang_gpu_s"] for r in job_rows) / 3600, 6),
         "partial_gang_jobs": sum(_partial_gang(members.get(j.job_id, [])) for j in jobs if j.gang_size > 1),
         "start_overhead_p50_s": _r(percentile([s.started - s.bound for s in bound if s.started is not None], 0.5)),
-        "submit_lag_max_s": _r(max((submits[j] - by_id[j].submit_s for j in submits), default=0.0)),
+        "submit_lag_max_s": (lag := _r(max((submits[j] - by_id[j].submit_s for j in submits), default=0.0))),
+        "replay_valid": lag <= REPLAY_LAG_BOUND_S,
         "preemptions": sum(s.preempted for s in pods.values()),
         "gpu_h_by_team": json.dumps({k: round(v / 3600, 6) for k, v in sorted(by_team.items())}, sort_keys=True),
         "inference_p95_ms": None,
