@@ -11,10 +11,14 @@
     "frag_blocked_s": 2253.405,
     "fragmentation_mean": 0.356641,
     "idle_gpu_h": 22.141171,
+    "inference_down_frac": null,
+    "inference_p95_ms": null,
     "jct_p50_s": 1260.454,
     "jct_p95_s": 4243.557,
+    "lost_gpu_h": 0.0,
     "makespan_s": 12520.412,
     "partial_gang_gpu_h": 2.319361,
+    "useful_utilisation": 0.602109,
     "utilisation": 0.602109,
     "wait_p50_s": 5.264,
     "wait_p95_s": 2502.215,
@@ -45,6 +49,16 @@
       22.141171,
       19.455545
     ],
+    "inference_down_frac": [
+      null,
+      null,
+      null
+    ],
+    "inference_p95_ms": [
+      null,
+      null,
+      null
+    ],
     "jct_p50_s": [
       1685.954,
       1231.877,
@@ -55,6 +69,11 @@
       4243.557,
       3948.145
     ],
+    "lost_gpu_h": [
+      0.0,
+      0.0,
+      0.0
+    ],
     "makespan_s": [
       20402.559,
       12520.412,
@@ -64,6 +83,11 @@
       4.425047,
       2.319361,
       1.147569
+    ],
+    "useful_utilisation": [
+      0.434015,
+      0.602109,
+      0.63012
     ],
     "utilisation": [
       0.434015,

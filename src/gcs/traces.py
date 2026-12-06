@@ -221,6 +221,23 @@ def subset(parent: Trace, kinds: tuple[str, ...] | list[str]) -> Trace:
                       note=note)
 
 
+def slice_jobs(parent: Trace, start: int, stop: int) -> Trace:
+    """Jobs parent.jobs[start:stop], unchanged except that arrivals are shifted so the first is at 0. For SMOKE
+    replays only (N3.1): a slice is never a measured trace."""
+    jobs = list(parent.jobs[start:stop])
+    if not jobs:
+        raise TraceError(f"empty slice {start}:{stop} of {parent.meta['trace_id']}")
+    t0 = jobs[0].submit_s
+    shifted = [TraceJob(**{**j.to_dict(), "submit_s": round(j.submit_s - t0, 1)}) for j in jobs]
+    pid = parent.meta["trace_id"]
+    note = (f"{SYNTHETIC_NOTE} This is the slice {start}:{stop} of {pid} (arrivals shifted to 0), for smoke runs."
+            if parent.meta["synthetic"] else f"Recorded trace: the slice {start}:{stop} of {pid}, for smoke runs.")
+    return make_trace(f"slice{start}-{stop}", shifted, seed=parent.meta["seed"],
+                      generator=f"gcs.traces.slice_jobs v1 of {pid}",
+                      params={"parent": pid, "parent_jobs_sha256": parent.meta["jobs_sha256"], "start": start,
+                              "stop": stop}, note=note)
+
+
 def write_trace(trace: Trace, out: Path) -> Path:
     out = Path(out)
     if out.exists():

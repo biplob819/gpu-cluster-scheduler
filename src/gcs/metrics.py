@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 from gcs.traces import KINDS, TraceJob
 
 POD_EVENTS = ("created", "pending", "scheduled", "started", "finished", "failed", "deleted", "preempted")
+# Job-level events (pod null), like submit: Kueue Workload admissions and evictions (N3.1, quota-preempt).
+JOB_EVENTS = ("admitted", "evicted")
 END_EVENTS = ("finished", "failed", "deleted")
 REPEAT_LIMIT = 0.05
 # Replay validity (owner, 2026-12-06; D-15): a run whose largest submit lag exceeds this many trace seconds did not
@@ -78,14 +80,20 @@ def _r(x: float | None, nd: int = 3) -> float | None:
     return None if x is None else round(x, nd)
 
 
-def spans(events: list[dict]) -> tuple[dict[str, float], dict[str, PodSpan]]:
-    """Job submit times and one span per pod. Each pod event counts once: the first of its kind."""
+def spans(events: list[dict], job_events: dict[str, list[tuple[float, str]]] | None = None
+          ) -> tuple[dict[str, float], dict[str, PodSpan]]:
+    """Job submit times and one span per pod. Each pod event counts once: the first of its kind. Job-level events
+    (admitted, evicted) go into `job_events` when given."""
     submits: dict[str, float] = {}
     pods: dict[str, PodSpan] = {}
     for e in sorted(events, key=lambda e: e["t_s"]):
         t, kind = e["t_s"], e["event"]
         if kind == "submit":
             submits.setdefault(e["job_id"], t)
+            continue
+        if kind in JOB_EVENTS:
+            if job_events is not None:
+                job_events.setdefault(e["job_id"], []).append((t, kind))
             continue
         if kind not in POD_EVENTS:
             raise MetricsError(f"unknown event {kind!r}")
@@ -105,12 +113,23 @@ def spans(events: list[dict]) -> tuple[dict[str, float], dict[str, PodSpan]]:
     return submits, pods
 
 
-def derive(events: list[dict], jobs: list[TraceJob], capacities: dict[str, int]) -> Derived:
+def derive(events: list[dict], jobs: list[TraceJob], capacities: dict[str, int],
+           shared: dict[str, int] | None = None) -> Derived:
+    """`shared` maps a time-sliced node to its replicas per GPU (N3.1 timeslice, D-21): a pod there holds
+    gpus / replicas physical GPUs, and fragmentation counts only the other nodes. Without it every formula is
+    N2.1's."""
+    from gcs import latency
+
+    shared = dict(shared or {})
+    bad = sorted(set(shared) - set(capacities))
+    if bad:
+        raise MetricsError(f"shared node(s) {bad} have no simulated GPUs")
     by_id = {j.job_id: j for j in jobs}
     unknown = sorted({e["job_id"] for e in events} - set(by_id))
     if unknown:
         raise MetricsError(f"events for jobs not in the trace: {unknown[:5]}")
-    submits, pods = spans(events)
+    job_events: dict[str, list[tuple[float, str]]] = {}
+    submits, pods = spans(events, job_events)
     t_last = max((e["t_s"] for e in events), default=0.0)
     for s in pods.values():                       # a pod that never ends is closed at the run's last event
         if s.node is not None and s.node not in capacities:
@@ -127,25 +146,31 @@ def derive(events: list[dict], jobs: list[TraceJob], capacities: dict[str, int])
     for s in pods.values():
         members.setdefault(s.job_id, []).append(s)
 
-    job_rows = [_job_row(j, submits.get(j.job_id), members.get(j.job_id, [])) for j in jobs]
+    job_rows = [_job_row(j, submits.get(j.job_id), members.get(j.job_id, []), job_events.get(j.job_id, []))
+                for j in jobs]
     bound = [s for s in pods.values() if s.bound is not None]
+    dedicated = {n: c for n, c in capacities.items() if n not in shared}
+
+    def phys(s: PodSpan) -> float:
+        """Physical GPUs a bound pod holds: a slice on a time-sliced node is 1/replicas of a GPU."""
+        return s.gpus / shared[s.node] if s.node in shared else s.gpus
 
     # piecewise-constant state between change points
     points = sorted({t0, t1} | {s.bound for s in bound} | {s.ended for s in pods.values()}
                     | {s.created for s in pods.values()})
     points = [p for p in points if t0 <= p <= t1]
 
-    def alloc_at(t: float) -> dict[str, int]:
+    def alloc_at(t: float) -> dict[str, float]:
         a = dict.fromkeys(capacities, 0)
         for s in bound:
             if s.bound <= t < s.ended:
-                a[s.node] += s.gpus
+                a[s.node] += phys(s)
         return a
 
     frag_integral = blocked = 0.0
     for a_t, b_t in itertools.pairwise(points):
         a = alloc_at(a_t)
-        free = {n: capacities[n] - a[n] for n in capacities}
+        free = {n: dedicated[n] - a[n] for n in dedicated}
         f_total, largest = sum(free.values()), max(free.values(), default=0)
         frag = 1 - largest / f_total if f_total > 0 else 0.0
         frag_integral += frag * (b_t - a_t)
@@ -155,11 +180,12 @@ def derive(events: list[dict], jobs: list[TraceJob], capacities: dict[str, int])
             blocked += b_t - a_t
 
     change = sorted({t0, t1} | {s.bound for s in bound} | {s.ended for s in bound})
-    node_rows = [{"t_s": _r(t), "node": n, "gpus_total": capacities[n], "gpus_allocated": a[n]}
+    node_rows = [{"t_s": _r(t), "node": n, "gpus_total": capacities[n],
+                  "gpus_allocated": _r(float(a[n]), 6) if n in shared else a[n]}
                  for t in change if t0 <= t <= t1 for a in [alloc_at(t)] for n in sorted(capacities)]
 
     def held(s: PodSpan) -> float:
-        return s.gpus * max(0.0, min(s.ended, t1) - max(s.bound, t0))
+        return phys(s) * max(0.0, min(s.ended, t1) - max(s.bound, t0))
 
     gpu_s = sum(held(s) for s in bound)
     by_team: dict[str, float] = {}
@@ -193,9 +219,12 @@ def derive(events: list[dict], jobs: list[TraceJob], capacities: dict[str, int])
         "submit_lag_max_s": (lag := _r(max((submits[j] - by_id[j].submit_s for j in submits), default=0.0))),
         "replay_valid": lag <= REPLAY_LAG_BOUND_S,
         "preemptions": sum(s.preempted for s in pods.values()),
+        "evictions": sum(k == "evicted" for evs in job_events.values() for _, k in evs),
+        "lost_gpu_h": _r((lost_s := sum(held(s) for s in bound if s.end_event != "finished")) / 3600, 6),
+        # D-9's utilisation counts preempted GPU time as allocated; this one leaves it out (EM, 2026-12-06)
+        "useful_utilisation": _r((gpu_s - lost_s) / (total * makespan), 6) if makespan > 0 and total else 0.0,
         "gpu_h_by_team": json.dumps({k: round(v / 3600, 6) for k, v in sorted(by_team.items())}, sort_keys=True),
-        "inference_p95_ms": None,
-        "inference_p95_note": INFERENCE_NOTE,
+        **latency.summary_fields(events, jobs),
     })
     return Derived(job_rows, node_rows, summary)
 
@@ -206,14 +235,17 @@ def _partial_gang(ms: list[PodSpan]) -> bool:
                for q in ms for p in ms)
 
 
-def _job_row(j: TraceJob, submit: float | None, ms: list[PodSpan]) -> dict:
-    full = len(ms) == j.gang_size
-    binds = [s.bound for s in ms if s.bound is not None]
-    starts = [s.started for s in ms if s.started is not None]
-    all_bound = full and len(binds) == j.gang_size
-    completed = full and all(s.end_event == "finished" for s in ms)
-    bind_s = max(binds) if all_bound else None
-    end_s = max(s.ended for s in ms) if completed else None
+def _job_row(j: TraceJob, submit: float | None, ms: list[PodSpan],
+             job_events: list[tuple[float, str]] | None = None) -> dict:
+    """With one attempt per pod (N2.1) bind_s is the last bind and completion needs every pod finished. A pod
+    replaced after preemption (N3.1) makes more pods than gang_size: bind_s is then the gang_size-th bind (the
+    first full placement) and completion needs gang_size finished pods; end_s is the last of those."""
+    binds = sorted(s.bound for s in ms if s.bound is not None)
+    starts = sorted(s.started for s in ms if s.started is not None)
+    done = [s for s in ms if s.end_event == "finished"]
+    completed = len(ms) >= j.gang_size and len(done) >= j.gang_size
+    bind_s = binds[j.gang_size - 1] if len(binds) >= j.gang_size else None
+    end_s = max(s.ended for s in done) if completed else None
     cutoff = bind_s if bind_s is not None else math.inf
     partial = sum(s.gpus * max(0.0, min(cutoff, s.ended) - s.bound) for s in ms if s.bound is not None) \
         if j.gang_size > 1 else 0.0
@@ -222,10 +254,11 @@ def _job_row(j: TraceJob, submit: float | None, ms: list[PodSpan]) -> dict:
     return {
         "job_id": j.job_id, "kind": j.kind, "team": j.team, "queue": j.queue, "priority": j.priority,
         "gpus_per_pod": j.gpus_per_pod, "gang_size": j.gang_size, "gpus_req": j.gpus_req,
-        "duration_s": j.duration_s, "submit_s": _r(submit), "admit_s": None,
+        "duration_s": j.duration_s, "submit_s": _r(submit),
+        "admit_s": _r(next((t for t, k in job_events or [] if k == "admitted"), None)),
         "first_bind_s": _r(min(binds)) if binds else None, "bind_s": _r(bind_s),
         "first_start_s": _r(min(starts)) if starts else None,
-        "start_s": _r(max(starts)) if full and len(starts) == j.gang_size else None,
+        "start_s": _r(starts[j.gang_size - 1]) if len(starts) >= j.gang_size else None,
         "end_s": _r(end_s),
         "wait_s": _r(bind_s - submit) if bind_s is not None and submit is not None else None,
         "jct_s": _r(end_s - submit) if end_s is not None and submit is not None else None,

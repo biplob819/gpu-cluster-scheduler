@@ -50,13 +50,16 @@ def test_cross_repeat_summary_states_the_prereg_verdict():
         s = json.loads(path.read_text())
         per_run = [json.loads((RES / "raw" / rid / "summary.json").read_text()) for rid in s["runs"]]
         assert s["repeatability"] == metrics.repeatability(per_run, list(s["repeatability"]))
-        assert set(s["repeatability"]) == {"utilisation", "wait_p95_s", "wait_p95_s_train"}
+        # D-19 approved 2026-12-06: the inference p95 is the third prereg metric (the verdict changed from
+        # "pass (2 of 3 prereg metrics; inference p95 not evaluable, D-9)"; README and N2.1 RUN-STATE say why)
+        assert set(s["repeatability"]) == {"utilisation", "wait_p95_s", "wait_p95_s_train", "inference_p95_ms"}
+        assert s["repeatability"]["inference_p95_ms"]["values"] == [r["inference_p95_ms"] for r in per_run]
         assert s["prereg_rule"] == REPEAT_RULE
         verdicts = [v["within_5pct"] for v in s["repeatability"].values()]
         status = "incomplete" if len(s["runs"]) < 3 else "pass" if all(verdicts) else "fail"
         assert s["verdict_status"] == status
-        assert s["verdict"] == f"{status} (2 of 3 prereg metrics; inference p95 not evaluable, D-9)"
-        assert "inference_p95_ms" in s["not_evaluable"]
+        assert s["verdict"] == f"{status} (3 of 3 prereg metrics)"
+        assert s["not_evaluable"] == {}
 
 
 def test_baseline_states_why_repeats_differ_and_that_the_pass_is_fragile():
@@ -69,7 +72,9 @@ def test_baseline_states_why_repeats_differ_and_that_the_pass_is_fragile():
     assert "2 of 4" in v["effect"]
     assert len(s["runs"]) == 3 and len(baseline_runs()) == 3, "the verifier's run is not a committed result"
     readme = (ROOT / "README.md").read_text()
-    assert "pass (2 of 3 prereg metrics; inference p95 not evaluable, D-9)" in readme
+    assert f"**{s['verdict']}**" in readme, "the README states the committed verdict"
+    assert "pass (2 of 3 prereg metrics; inference p95 not evaluable, D-9)" in readme, "and, dated, the old one"
+    assert "Note, 2026-12-06: this verdict changed" in readme and "D-19" in readme
     assert "verifier re-run, not part of the prereg set" in readme and "2 of 4" in readme
     run_state = (ROOT / "specs" / "N2.1-replay" / "RUN-STATE.md").read_text()
     for text in (readme, run_state):

@@ -1,0 +1,134 @@
+# pack and spread policies (N3.1, D-20): a second kube-scheduler, the cluster's own image (kindest/node v1.37.0
+# preloads it on every node), with two profiles. Each scores nodes with NodeResourcesFit alone, over the SIMULATED
+# nvidia.com/gpu alone: gcs-pack = MostAllocated, gcs-spread = LeastAllocated. Filtering is kube-scheduler's own.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: gcs-scheduler
+  namespace: kube-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: gcs-scheduler-as-kube-scheduler
+subjects:
+- kind: ServiceAccount
+  name: gcs-scheduler
+  namespace: kube-system
+roleRef:
+  kind: ClusterRole
+  name: system:kube-scheduler
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: gcs-scheduler-as-volume-scheduler
+subjects:
+- kind: ServiceAccount
+  name: gcs-scheduler
+  namespace: kube-system
+roleRef:
+  kind: ClusterRole
+  name: system:volume-scheduler
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: gcs-scheduler-extension-apiserver-authentication-reader
+  namespace: kube-system
+roleRef:
+  kind: Role
+  name: extension-apiserver-authentication-reader
+  apiGroup: rbac.authorization.k8s.io
+subjects:
+- kind: ServiceAccount
+  name: gcs-scheduler
+  namespace: kube-system
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gcs-scheduler-config
+  namespace: kube-system
+data:
+  config.yaml: |
+    apiVersion: kubescheduler.config.k8s.io/v1
+    kind: KubeSchedulerConfiguration
+    leaderElection:
+      leaderElect: false
+    profiles:
+    - schedulerName: gcs-pack
+      plugins:
+        score:
+          disabled:
+          - name: "*"
+          enabled:
+          - name: NodeResourcesFit
+            weight: 1
+      pluginConfig:
+      - name: NodeResourcesFit
+        args:
+          scoringStrategy:
+            type: MostAllocated
+            resources:
+            - name: nvidia.com/gpu
+              weight: 1
+    - schedulerName: gcs-spread
+      plugins:
+        score:
+          disabled:
+          - name: "*"
+          enabled:
+          - name: NodeResourcesFit
+            weight: 1
+      pluginConfig:
+      - name: NodeResourcesFit
+        args:
+          scoringStrategy:
+            type: LeastAllocated
+            resources:
+            - name: nvidia.com/gpu
+              weight: 1
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gcs-scheduler
+  namespace: kube-system
+  labels:
+    app: gcs-scheduler
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: gcs-scheduler
+  template:
+    metadata:
+      labels:
+        app: gcs-scheduler
+    spec:
+      serviceAccountName: gcs-scheduler
+      priorityClassName: system-cluster-critical
+      nodeSelector:
+        node-role.kubernetes.io/control-plane: ""
+      tolerations:
+      - key: node-role.kubernetes.io/control-plane
+        operator: Exists
+        effect: NoSchedule
+      containers:
+      - name: kube-scheduler
+        image: registry.k8s.io/kube-scheduler:v1.37.0
+        imagePullPolicy: Never
+        command:
+        - kube-scheduler
+        - --config=/etc/gcs-scheduler/config.yaml
+        - --v=2
+        volumeMounts:
+        - name: config
+          mountPath: /etc/gcs-scheduler
+      volumes:
+      - name: config
+        configMap:
+          name: gcs-scheduler-config

@@ -26,14 +26,14 @@ from pathlib import Path
 from ibench.prereg import prereg_unfilled
 from ibench.results import config_hash
 
-from gcs import collect, traces
+from gcs import collect, policies, traces
 from gcs.cluster import DEFAULT_CLUSTER, sim_nodes
 from gcs.simgpu import GPU_RESOURCE, UTIL_ANNOTATION
 
 ROOT = Path(__file__).resolve().parents[2]
 PROJECT = "gpu-cluster-scheduler"
 IMAGE = "busybox:1.37.0"  # pre-pulled onto every kind node by `make images`
-POLICIES = ("default",)   # N3.1 adds the others
+POLICIES = policies.POLICY_NAMES   # N3.1 (D-20); gcs.policies says what each one changes
 SIM_UTIL = {"train": "95", "infer": "60", "exp": "80"}  # declared to the SIMULATED exporter (gcs.simgpu)
 
 
@@ -50,9 +50,13 @@ def labels_for(job: traces.TraceJob, run_id: str, synthetic: bool) -> dict[str, 
 def job_manifest(job: traces.TraceJob, *, run_id: str, namespace: str, speedup: float, trace_id: str,
                  synthetic: bool, policy: str = "default") -> dict:
     """The Job for one trace job. The default policy uses the default scheduler and no PriorityClass: the trace
-    priority is a label only, so the scheduler never preempts (D-8)."""
+    priority is a label only, so the scheduler never preempts (D-8). Other policies: gcs.policies.job_objects."""
     if policy not in POLICIES:
         raise ValueError(f"unknown policy {policy!r}; known: {POLICIES}")
+    if policy != "default":
+        return next(o for o in policies.job_objects(policy, job, run_id=run_id, namespace=namespace,
+                                                    speedup=speedup, trace_id=trace_id, synthetic=synthetic)
+                    if o["kind"] == "Job")
     labels = labels_for(job, run_id, synthetic)
     pod_spec = {
         "restartPolicy": "Never", "terminationGracePeriodSeconds": 0, "enableServiceLinks": False,
@@ -96,13 +100,19 @@ def replay(api, trace: traces.Trace, *, run_id: str, namespace: str, speedup: fl
     """Create the namespace, watch its pods, submit every job on time, and return once every pod has ended (or
     the timeout passes). Event times are seconds since the start on the api's clock; t_s = t_real_s * speedup."""
     timeout = default_timeout_s(trace, speedup) if timeout_s is None else timeout_s
+    pol = policies.get(policy)
     synthetic = trace.meta["synthetic"]
     jobs = sorted(trace.jobs, key=lambda j: j.submit_s)
     expected = {j.job_id: j.gang_size for j in jobs}
     tracker = collect.PodTracker(speedup)
     api.create_namespace(namespace, {"gcs.simulated": "true", "gcs.run-id": run_id,
                                      "app.kubernetes.io/part-of": "gcs-replay"})
-    api.start_watch(namespace, f"gcs.run-id={run_id}")
+    for obj in policies.namespace_objects(pol, namespace):
+        api.create_object(namespace, obj)
+    if pol.workloads:   # Kueue Workloads give the job-level admitted / evicted events
+        api.start_watch(namespace, f"gcs.run-id={run_id}", workloads=True)
+    else:
+        api.start_watch(namespace, f"gcs.run-id={run_id}")
     submits: list[dict] = []
     lags: list[float] = []
     t0 = api.now()
@@ -115,11 +125,14 @@ def replay(api, trace: traces.Trace, *, run_id: str, namespace: str, speedup: fl
                 lags.append(t * speedup - j.submit_s)
                 submits.append({"t_s": round(t * speedup, 3), "t_real_s": round(t, 4), "job_id": j.job_id,
                                 "pod": None, "event": "submit", "node": None, "gpus": j.gpus_req, "detail": None})
-                api.create_job(namespace, job_manifest(j, run_id=run_id, namespace=namespace, speedup=speedup,
-                                                       trace_id=trace.meta["trace_id"], synthetic=synthetic,
-                                                       policy=policy))
+                for obj in policies.job_objects(pol, j, run_id=run_id, namespace=namespace, speedup=speedup,
+                                                trace_id=trace.meta["trace_id"], synthetic=synthetic):
+                    if obj["kind"] == "Job":
+                        api.create_job(namespace, obj)
+                    else:
+                        api.create_object(namespace, obj)
                 i += 1
-            if i == len(jobs) and tracker.done(expected):
+            if i == len(jobs) and tracker.done(expected, finished=pol.requeues):
                 break
             if api.now() - t0 > timeout:
                 timed_out = True
@@ -165,16 +178,23 @@ def provenance(api, root: Path = ROOT) -> dict:
             "k8s_version": api.kubelet_version(), "started_at": utc_now(), "host_loadavg": host_loadavg()}
 
 
+LABEL_MAX = 63   # Kubernetes label value length
+SMOKE_NOTE = " SMOKE run: a short check of the policy on a slice of the trace; not a measured result."
+
+
 def run_record(*, run_id: str, set_id: str, repeat: int, policy: str, trace: traces.Trace, trace_sha256: str,
                speedup: float, cluster: str, capacities: dict[str, int], provenance: dict,
-               outcome: Outcome) -> dict:
+               outcome: Outcome, smoke: bool = False) -> dict:
     synthetic = trace.meta["synthetic"]
+    pol = policies.get(policy)
+    shared = policies.shared_nodes(pol, cluster)
     mix = collect.gpu_mix(capacities)
     cfg = {"policy": policy, "trace_sha256": trace_sha256, "speedup": speedup, "image": IMAGE, "gpu_mix": mix,
            "k8s_version": provenance["k8s_version"]}
     note = (f"SIMULATED GPUs: kind workers advertise nvidia.com/gpu by a node-status patch; nothing is measured on "
             f"a GPU. Durations compressed {speedup:g}x." + (" SYNTHETIC trace: jobs are generated from a seed, "
-                                                           "not recorded." if synthetic else ""))
+                                                           "not recorded." if synthetic else "")
+            + (SMOKE_NOTE if smoke else ""))
     return {
         "run_id": run_id, "set_id": set_id, "project": PROJECT, "started_at": provenance["started_at"],
         "git_sha": provenance["git_sha"], "git_dirty": provenance["git_dirty"], "policy": policy,
@@ -185,26 +205,47 @@ def run_record(*, run_id: str, set_id: str, repeat: int, policy: str, trace: tra
         "wall_s": round(outcome.wall_s, 3), "watch_reconnects": outcome.reconnects, "config_hash": config_hash(cfg),
         "note": note, "simulated": True, "synthetic": synthetic,
         **({"host_loadavg": provenance["host_loadavg"]} if "host_loadavg" in provenance else {}),
+        **({"policy_components": pol.components} if pol.components else {}),
+        **({"shared": policies.shared_text(shared)} if shared else {}),
     }
 
 
 def run_set(api, trace: traces.Trace, *, trace_sha256: str, policy: str, speedup: float, repeats: int,
             results_dir: Path, root: Path, cluster: str, capacities: dict[str, int], provenance: dict,
-            set_id: str | None = None) -> list[Path]:
+            set_id: str | None = None, smoke: bool = False) -> list[Path]:
     """`repeats` replays of one trace under one policy, each in a fresh namespace; writes the raw runs, the set
-    summary and the manifest. Checks the prereg before touching the cluster."""
+    summary and the manifest. Checks the prereg before touching the cluster. Before each repeat of a non-default
+    policy it checks the advertised resources and that no policy state is left, then restarts the policy's
+    controllers (D-20). A smoke run is labelled SMOKE and refused under the repo's results/."""
     problems = prereg_problems(root)
     if problems:
         raise ReplayError("prereg not ready: " + "; ".join(problems))
     if policy not in POLICIES:
         raise ReplayError(f"unknown policy {policy!r}")
+    if smoke and Path(results_dir).resolve().is_relative_to((Path(root) / "results").resolve()):
+        raise ReplayError(f"smoke runs are never written under {Path(root) / 'results'}; pass a scratch --results")
+    pol = policies.get(policy)
     set_id = set_id or dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ")
+    run_ids = [f"{'smoke-' if smoke else ''}{policy}-{trace.meta['trace_id']}-{set_id}-r{r}" for r in range(repeats)]
+    too_long = [x for x in run_ids if len(x) > LABEL_MAX]
+    if too_long:   # the run_id is the gcs.run-id label value
+        raise ReplayError(f"run_id {too_long[0]!r} is {len(too_long[0])} characters; a label value holds {LABEL_MAX}")
     dirs = []
     for r in range(repeats):
         busy = api.allocated_gpus()
         if busy:
             raise ReplayError(f"{busy} simulated GPUs are allocated before repeat {r}; the cluster must be idle")
-        run_id = f"{policy}-{trace.meta['trace_id']}-{set_id}-r{r}"
+        if pol.name != "default":
+            want = policies.expected_resources(pol, cluster)
+            got = api.node_resources()
+            if got != want:
+                raise ReplayError(f"cluster advertises {got}, policy {policy} needs {want} (make policy P={policy})")
+            left = policies.reset_problems(pol, api.policy_state())
+            if left:
+                raise ReplayError(f"policy state left before repeat {r}: " + "; ".join(left))
+            if pol.restart:
+                api.restart(pol)
+        run_id = run_ids[r]
         ns = f"gcs-replay-{set_id.lower()}-r{r}"
         prov = {**provenance, "started_at": utc_now()}
         try:
@@ -213,7 +254,7 @@ def run_set(api, trace: traces.Trace, *, trace_sha256: str, policy: str, speedup
             api.delete_namespace(ns)
         run = run_record(run_id=run_id, set_id=set_id, repeat=r, policy=policy, trace=trace,
                          trace_sha256=trace_sha256, speedup=speedup, cluster=cluster, capacities=capacities,
-                         provenance=prov, outcome=out)
+                         provenance=prov, outcome=out, smoke=smoke)
         dirs.append(collect.write_run(results_dir, run, out.events, trace, capacities))
         s = collect.read_run(dirs[-1])["summary"]
         print(f"{run_id}: {'TIMED OUT, ' if out.timed_out else ''}{s['n_completed']}/{s['n_jobs']} jobs, "
@@ -241,13 +282,27 @@ def cli_run(args: argparse.Namespace) -> int:
             print("refusing to run on uncommitted changes (results must trace to a commit); commit first, or "
                   "pass --allow-dirty for a throwaway run", file=sys.stderr)
             return 2
-        caps = api.node_capacities()
-        if caps != want:
-            print(f"cluster {args.cluster} advertises {caps}, expected {want}; run `make cluster`", file=sys.stderr)
-            return 2
-        run_set(api, trace, trace_sha256=traces.sha256_file(tdir / "jobs.jsonl"), policy=args.policy,
+        if args.policy == "default":
+            caps = api.node_capacities()
+            if caps != want:
+                print(f"cluster {args.cluster} advertises {caps}, expected {want}; run `make cluster`",
+                      file=sys.stderr)
+                return 2
+        else:
+            res, need = api.node_resources(), policies.expected_resources(args.policy, args.cluster)
+            if res != need:
+                print(f"cluster {args.cluster} advertises {res}, policy {args.policy} needs {need}; run `make "
+                      f"cluster policy P={args.policy}` on a fresh cluster", file=sys.stderr)
+                return 2
+            caps = want                      # physical SIMULATED GPUs per node (G = 16 under every policy)
+        sha = traces.sha256_file(tdir / "jobs.jsonl")
+        if getattr(args, "slice", None):
+            a, b = (int(x) for x in args.slice.split(":"))
+            trace = traces.slice_jobs(trace, a, b)
+            sha = trace.meta["jobs_sha256"]
+        run_set(api, trace, trace_sha256=sha, policy=args.policy,
                 speedup=args.speedup, repeats=args.repeats, results_dir=Path(args.results), root=ROOT,
-                cluster=args.cluster, capacities=caps, provenance=prov)
+                cluster=args.cluster, capacities=caps, provenance=prov, smoke=getattr(args, "smoke", False))
     return 0
 
 
@@ -262,7 +317,16 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--cluster", default=DEFAULT_CLUSTER)
     r.add_argument("--results", default="results")
     r.add_argument("--allow-dirty", action="store_true")
+    s = sub.add_parser("smoke", help="one SMOKE replay of a slice of the trace into a scratch folder (not a result)")
+    s.add_argument("--trace", required=True)
+    s.add_argument("--policy", required=True, choices=POLICIES)
+    s.add_argument("--slice", default="20:32", help="job index range START:STOP (arrivals shifted to 0)")
+    s.add_argument("--speedup", type=float, default=30.0)
+    s.add_argument("--cluster", default=DEFAULT_CLUSTER)
+    s.add_argument("--results", required=True, help="scratch folder outside the repo's results/")
     args = ap.parse_args(argv)
+    if args.cmd == "smoke":
+        args.repeats, args.allow_dirty, args.smoke = 1, True, True
     return cli_run(args)
 
 

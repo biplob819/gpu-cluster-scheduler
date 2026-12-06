@@ -182,9 +182,11 @@ def test_run_set_runs_each_repeat_in_a_fresh_namespace_and_summarises(tmp_path):
     assert len(set(namespaces)) == 3 and api.deleted == namespaces
     s = json.loads((tmp_path / "results" / "summaries" / "default-test-trace-20261206T000000Z.json").read_text())
     assert s["runs"] == [r["run_id"] for r in runs]
-    assert set(s["repeatability"]) == {"utilisation", "wait_p95_s", "wait_p95_s_train"}
+    has_infer = any(j.kind == "infer" for j in small_trace(JOBS).jobs)
+    assert set(s["repeatability"]) == {"utilisation", "wait_p95_s", "wait_p95_s_train"} | (
+        {"inference_p95_ms"} if has_infer else set()), "D-19 approved: inference p95 counts where there is inference"
     assert s["simulated"] is True and s["synthetic"] is True
-    assert "inference_p95_ms" in s["not_evaluable"]
+    assert ("inference_p95_ms" in s["not_evaluable"]) is not has_infer
     manifest = json.loads((tmp_path / "results" / "manifest.json").read_text())
     assert manifest["runs"] == sorted(r["run_id"] for r in runs)
 

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from gcs import collect, compare, metrics, traces
+from gcs import collect, compare, traces
 
 ROOT = Path(__file__).resolve().parents[1]
 PARENT = "synthetic-v1-seed42"
@@ -58,8 +58,10 @@ def test_set_summary_names_the_scheduler_and_why_inference_is_not_evaluable():
     assert k["scheduler"] == "kubernetes" and k["note"].startswith("SIMULATED GPUs on a laptop kind cluster")
     assert k["verdict"].endswith("inference p95 not evaluable, no inference jobs in this trace)")
     full = collect.set_summary(fake_runs("kubernetes", kinds=("train", "infer", "exp"), policy="default"))
-    assert full["verdict"] == "pass (2 of 3 prereg metrics; inference p95 not evaluable, D-9)"
-    assert full["not_evaluable"] == {"inference_p95_ms": metrics.INFERENCE_NOTE}
+    # D-19 approved 2026-12-06: a trace with inference jobs is judged on all 3 prereg metrics
+    assert "inference_p95_ms" in full["repeatability"] and full["not_evaluable"] == {}
+    expected = "pass" if all(v["within_5pct"] for v in full["repeatability"].values()) else "fail"
+    assert full["verdict"] == f"{expected} (3 of 3 prereg metrics)"
     bad = collect.set_summary(fake_runs("slurm", vals=(100.0, 106.0, 102.0)))
     assert bad["verdict_status"] == "fail"
 

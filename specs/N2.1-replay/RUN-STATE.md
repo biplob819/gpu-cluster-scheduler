@@ -124,3 +124,8 @@ PASSED tests_integration/test_n21_replay_live.py::test_replay_runs_a_trace_on_th
 - Verifier round 2 (81be1cc): PASS. Raw events and run.json byte-identical to 1f838d8; fairness index recomputed independently (0.985); new mutations caught.
 - Note for N3.1: with 3 teams, Jain's index is insensitive (team slowdowns 0.69 to 0.94 still give 0.985); D-11's quota-based measure comes in N3.1.
 - GC-02 flipped green.
+- 2026-12-06 (N3.1, verdict changed): the engineering manager approved the inference latency model (D-19), and
+  `make report --rederive` added it to the baseline set `default-synthetic-v1-seed42-20261205T190829Z` (D-9). Old
+  verdict: "pass (2 of 3 prereg metrics; inference p95 not evaluable, D-9)". New verdict: "fail (3 of 3 prereg
+  metrics)". Why: inference p95 per repeat 29,738 / 57,990 / 11,932 ms, a spread of 154.9% against the 5% rule. The
+  events and every other number are unchanged; utilisation and both p95 waits stay within 5%.

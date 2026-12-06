@@ -61,12 +61,21 @@ runs `default-synthetic-v1-seed42-20261205T190829Z-r0`, `-r1`, `-r2`:
 | Fragmentation (mean) / time blocked by fragmentation | 0.327 / 4,681 s | |
 | GPU-hours held by partly started gangs | 4.72 | 4.72, 3.82, 4.73 |
 | Fairness across teams (Jain's index of mean duration / JCT) | 0.985 | 0.985, 0.985, 0.986 |
+| Inference p95 latency (D-19 model, SYNTHETIC service times) | 29,738 ms | 29,738, 57,990, 11,932 |
+| Share of inference requests that arrived while their service was down | 5.7% | 5.7%, 6.0%, 5.3% |
 
 Prereg repeatability verdict on the three planned repeats:
-**pass (2 of 3 prereg metrics; inference p95 not evaluable, D-9)**. Spreads ((max - min) / median): utilisation 1.5%, p95 wait 4.96%, training p95 wait 3.7%.
-Inference p95 latency cannot be checked until its model is defined in N3.1 (docs/decisions.md D-9).
+**fail (3 of 3 prereg metrics)**. Spreads ((max - min) / median): utilisation 1.5%, p95 wait 4.96%, training p95 wait 3.7%, inference p95 154.9%.
 
-The pass is fragile. The repeats differ because kube-scheduler picks a node
+**Note, 2026-12-06: this verdict changed.** The set was first published as
+**pass (2 of 3 prereg metrics; inference p95 not evaluable, D-9)**. On 2026-12-06 the engineering manager
+approved N3.1's inference latency model (docs/decisions.md D-19), and D-9 says that once the model is defined,
+`make report` adds it to these runs. The events did not change. Re-derived, the inference p95 per repeat is 29,738 /
+57,990 / 11,932 ms (requests arrive from submit and wait while their service is down; services were down for 5.7%,
+6.0% and 5.3% of their requests). That spread is far over 5%, so the 3-metric rule gives fail. The old verdict
+stays in git history and in specs/N2.1-replay/RUN-STATE.md.
+
+The original 2-metric pass was fragile. The repeats differ because kube-scheduler picks a node
 at random among equally scored nodes: the pods' CPU and memory requests are tiny and the simulated GPUs are not
 part of default scoring, so nodes often tie. 21 of the 40 jobs ran on different nodes across the three repeats,
 and in r1 one training chain (j024, j031, j026) waited about 204 s longer. Host load is not the cause.
@@ -82,6 +91,12 @@ the default scheduler behaves on this trace, not how any real cluster performs.
 
 Results follow ibench's file conventions (raw run folders, typed rows, manifest), but they are not readable by
 ibench's `load_manifest` or `build`: the schema version and run fields differ (D-7).
+
+## Limits
+
+- The cluster is simulated: a laptop kind cluster whose nodes advertise SIMULATED GPUs, and the trace is SYNTHETIC.
+- MIG-style partitions are cut: they can't be meaningful on simulated GPUs, and time-slicing already covers GPU
+  sharing (owner, 2026-12-06, docs/decisions.md D-23).
 
 ## SLURM comparison (N4.1)
 

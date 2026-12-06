@@ -18,6 +18,7 @@ SLURM_COMPOSE := docker compose -f slurm/docker-compose.yml
 SUBSET ?= trainexp-synthetic-v1-seed42
 
 .PHONY: help docker-info cluster kind-up gpus images monitoring kind-config trace replay report test test-integration clean-cluster \
+	policy smoke test-integration-policy \
 	trace-subset slurm-conf slurm-image slurm-up slurm-replay slurm-down test-integration-slurm
 
 help:
@@ -28,6 +29,8 @@ help:
 	@echo "make test              unit tests (the normal suite, also run by CI)"
 	@echo "make test-integration  live-cluster tests (needs make cluster)"
 	@echo "make clean-cluster     delete the kind cluster"
+	@echo "make policy P=<p>      install policy P (gang, pack, spread, timeslice, quota-preempt) on a fresh cluster"
+	@echo "make test-integration-policy P=<p>  one SMOKE replay of a trace slice under the installed policy (not a result)"
 	@echo "make trace-subset      write traces/$(SUBSET), the train + exp jobs of traces/$(TRACE) (SLURM comparison)"
 	@echo "make slurm-up          SLURM in containers: slurmctld + 3 slurmd nodes with 4, 4, 8 SIMULATED GPUs"
 	@echo "make slurm-replay      replay traces/$(SUBSET) on SLURM at SPEEDUP x, REPEATS times -> results/raw/"
@@ -76,6 +79,14 @@ test-integration:
 
 clean-cluster:
 	kind delete cluster --name $(CLUSTER)
+
+# N3.1 policies (D-20, D-21). One fresh cluster per policy: make clean-cluster cluster policy P=gang
+P ?= default
+policy:
+	$(PY) -m gcs.policies install --policy $(P) --cluster $(CLUSTER)
+
+test-integration-policy:
+	GCS_CLUSTER=$(CLUSTER) GCS_POLICY=$(P) PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 uv run pytest -q -c pyproject.toml -o addopts= tests_integration_policies -rA -s
 
 trace-subset:
 	$(PY) -m gcs.traces subset --parent traces/$(TRACE) --kinds train,exp --out traces/$(SUBSET)

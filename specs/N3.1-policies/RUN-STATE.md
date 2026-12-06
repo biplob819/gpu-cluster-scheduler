@@ -1,0 +1,88 @@
+# N3.1 run state
+
+## History
+- 2026-12-06: owner decision D-18 (start now on synthetic service times). Spec, criteria, tasks written from the
+  Tech Spec (M3), the PRD and D-6..D-17.
+
+- 2026-12-06: `node_start.py N3.1 --mark-building` GO (baseline 31c97aaef0b7). D-19..D-21 written as builder
+  proposals (D-19 and D-21 pending engineering-manager approval).
+- 2026-12-06: live probes on colima-gcs (kind v0.33.0, kindest/node v1.37.0) before the code:
+  - Kueue v0.20.9 (release `manifests.yaml`, API `kueue.x-k8s.io/v1beta2`): a 2 x 4 research-b job borrowing
+    quota was preempted for a product inference job (`Evicted: Preempted`, `Preempted: InCohortReclamation`); its
+    pods were DELETED while Running, with no DisruptionTarget condition; after the inference job ended the Workload
+    was admitted again and two new pods ran. So the collector watches Workloads for job-level events, and a
+    deleted pod counts as lost work.
+  - Volcano v1.16.1 (`installer/volcano-development.yaml`) on Kubernetes 1.37 (outside its compatibility table,
+    which stops at 1.36): with an 8-GPU job on gcs-worker3 and a 1-GPU job on gcs-worker2, a 2 x 4 PodGroup
+    (minMember 2) stayed fully unbound until the 1-GPU job ended, then both members bound in the same tick (about
+    40 ms after the pod ended). The vendor's schedule period is 1 s and its images are pulled `Always`.
+  - kindest/node v1.37.0 preloads `registry.k8s.io/kube-scheduler:v1.37.0` on every node (crictl), used by the
+    second scheduler with `imagePullPolicy: Never`.
+- 2026-12-06: failing tests first: tests/test_n31_{metrics,latency,policies,replay,verdicts}.py (ImportError or
+  9 of 10 metrics tests failing before the code; the 10th is a reduction guard that passes on N2.1 code by design).
+  Then `gcs.policies`, `gcs.latency`, `gcs.verdicts`, replayer, collector, kube client and metrics changes,
+  `cluster/policies/`, Make targets `policy` and `test-integration-policy`.
+- 2026-12-06: `python -m gcs.collect report --rederive` on the committed N2.1 and N4.1 runs: only summary.json
+  changed in each run (8 new fields: evictions 0, lost_gpu_h 0, inference fields null), set summaries gained
+  `lost_gpu_h` and `inference_p95_ms` medians (null); every existing value, every jobs/nodes/events file and both
+  comparison files are byte-identical (checked against HEAD by a scratch script).
+
+- 2026-12-06: SMOKE replays (slice 20:32 of synthetic-v1-seed42, 12 jobs, x30, one repeat each, written to pytest
+  temp folders, never to results/; labelled SMOKE in run_id and note; NOT measured results):
+  - gang (fresh cluster): 12/12 jobs, utilisation 0.578, wait p95 3148 s. The live test FAILED its first check,
+    `partial_gang_gpu_h == 0`: the value was 7.2e-05 GPU-h, because the two members of each gang bind 35-78 ms
+    of trace time apart (1-3 ms wall), in the same Volcano session; each bind is its own API call and the watch stamps
+    receipt. Zero is physically unreachable, so the check was wrong, not the gang. Restated as the invariant: every
+    gang's binds lie within one schedule period (100 ms wall = 3 trace s), and partial waste is bounded by that.
+    The N2.1 baseline breaks it in 7 of 14 gangs in each repeat (spreads up to 3,458 trace s, 3.8-4.7 partial
+    GPU-h), so the check still separates gang from default.
+  - pack (fresh cluster): PASS; utilisation 0.690, wait p95 1926 s, fragmentation 0.280, partial gang 0.141 GPU-h.
+  - spread (same cluster, after the scheduler restart): PASS; utilisation 0.521, wait p95 3779 s, fragmentation
+    0.539, partial gang 2.032 GPU-h.
+
+  - timeslice (fresh cluster): FAILED before any job, HTTP 422 creating the namespace: the smoke run_id
+    `smoke-timeslice-slice20-32-synthetic-v1-seed42-<stamp>-r0` is 66 characters and is the `gcs.run-id` label
+    value (at most 63). Measured run_ids are at most 53. Fix (tests first): the slice trace id is `slice<a>-<b>`
+    (parent in its params), and `run_set` refuses a run_id over 63 before touching the cluster.
+  - quota-preempt (fresh cluster): install FAILED: the Kueue Deployment reported ready while its webhook still
+    refused connections, so the queue apply failed. Fix (tests first): install dry-runs the queues until the webhook
+    answers (at most 180 s), retrying only connection-type errors.
+  - re-runs, each on a fresh cluster, all PASS:
+    - gang: utilisation 0.577, wait p95 3144 s, gang bind spreads <= 0.1 trace s, partial 9.1e-05 GPU-h (first run:
+      0.578 / 3148 s).
+    - timeslice: utilisation 0.595, wait p95 2848 s; the 1-GPU experiments ran on gcs-worker2's slices. With 4 GPUs
+      in the shared pool, only 12 are dedicated: the 2 x 4 gang j024 bound one pod on gcs-worker and waited 1813 s
+      for the second (partial 2.01 GPU-h). A consequence of D-21 to report, not a bug.
+    - quota-preempt: utilisation 0.696, wait p95 2109 s, 4 evictions (product's two borrowing experiments, reclaimed
+      twice by research-a, `Preempted: InCohortReclamation`), lost 0.344 GPU-h, every job admitted through Kueue;
+      inference admitted < 1 trace s after submit, never a victim. The first admission after the controller restart
+      took 39 trace s (1.3 s wall).
+  - image digests recorded in D-20. Cluster deleted, `colima stop -p gcs` (default profile untouched).
+
+- 2026-12-06: mutation testing (scratch script, my subfolder only; each mutation applied alone and restored by
+  sha256): 58 mutations over every guard and formula; first pass 55 caught, 3 survived (job end over all pods,
+  inference p95 left out of the repeat rule once approved, plain rounding of quotas). Three tests added; all 58 now
+  caught. One mutation (the smoke results/ refusal disabled) let its test write a smoke run into the repo's
+  results/; the 7 stray files were deleted, `report --rederive` restored the manifest, and the test now uses a
+  stand-in root so a broken guard can only write into tmp.
+- 2026-12-06: the policy live test moved to `tests_integration_policies/` (own Make target), so
+  `make test-integration` is unchanged. Contract proof `tests/test_n31_results.py` skips visibly until the measured
+  sets are committed. Suite: 357 passed, 2 skipped (N5.1 paid-run proof, and the N3.1 contract proof). ruff clean.
+  `node_converge.py N3.1`: PASS (proofs and proofs-run SKIP while the row is building).
+
+- 2026-12-06: engineering manager's review: approved with additions (answers in spec.md). D-19 approved
+  (`APPROVED = True`), D-21 approved, D-22 (prereg reading), D-23 (owner: MIG-style partitions cut, PRD goal 3 and
+  README limits edited). Added, tests first: `useful_utilisation` beside D-9's utilisation; the utilisation verdict
+  says whether the pass depends on lost work; a per-policy table in the verdict file (setup, partial-gang GPU-h, lost
+  GPU-h); the timeslice setup ("12 dedicated GPUs plus 8 time-shared slots on 4 GPUs") in its run record and set
+  summary; the down-time share beside the inference verdict; traces without inference jobs say so in their note.
+- 2026-12-06: `report --rederive` with D-19 on. The baseline's verdict changed from "pass (2 of 3 prereg metrics;
+  inference p95 not evaluable, D-9)" to "fail (3 of 3 prereg metrics)" (inference p95 29,738 / 57,990 / 11,932 ms,
+  spread 154.9%); README and specs/N2.1-replay/RUN-STATE.md carry dated notes. N4.1 sets: verdicts unchanged
+  (no inference jobs), comparison files byte-identical; only new fields and the inference note changed. The N2.1 and
+  N4.1 assertions that pinned the old wording now derive the verdict from the data. GC-02 proofs: 3 passed.
+- 2026-12-06: mutation testing round 2: 64 mutations (the new code included), 63 caught; the survivor (an incomplete
+  set counted) was caught earlier only because of the stray results files, so a direct test was added: 64 of 64.
+
+**Now:** code committed locally; measured sets next (per policy: fresh cluster, `make policy P=<p>`,
+`make replay POLICY=<p>`, then a results commit, because the replayer refuses a dirty tree).

@@ -19,7 +19,7 @@ import urllib.request
 from typing import Self
 
 from gcs.cluster import DEFAULT_CLUSTER, kubectl
-from gcs.simgpu import FINISHED, pod_gpus, sim_nodes
+from gcs.simgpu import FINISHED, sim_nodes
 
 
 def proxy_command(cluster: str = DEFAULT_CLUSTER) -> list[str]:
@@ -39,9 +39,40 @@ def capacities_from_nodes(node_list: dict) -> dict[str, int]:
 
 
 def allocated_from_pods(pod_list: dict) -> int:
-    """GPUs held by bound pods that have not finished (what the scheduler counts as used)."""
-    return sum(pod_gpus(p) for p in pod_list.get("items", [])
+    """GPUs (or time-sliced replicas, N3.1) held by bound pods that have not finished (what the scheduler counts
+    as used)."""
+    from gcs.collect import pod_units
+
+    return sum(pod_units(p) for p in pod_list.get("items", [])
                if p.get("spec", {}).get("nodeName") and p.get("status", {}).get("phase") not in FINISHED)
+
+
+# API paths of the objects the N3.1 policies create (D-20).
+OBJECT_PATHS = {
+    ("scheduling.volcano.sh/v1beta1", "PodGroup"): "/apis/scheduling.volcano.sh/v1beta1/namespaces/{ns}/podgroups",
+    ("kueue.x-k8s.io/v1beta2", "LocalQueue"): "/apis/kueue.x-k8s.io/v1beta2/namespaces/{ns}/localqueues",
+}
+STATE_PATHS = {
+    "podgroups": "/apis/scheduling.volcano.sh/v1beta1/podgroups",
+    "workloads": "/apis/kueue.x-k8s.io/v1beta2/workloads",
+    "volcano_queues": "/apis/scheduling.volcano.sh/v1beta1/queues",
+    "cluster_queues": "/apis/kueue.x-k8s.io/v1beta2/clusterqueues",
+}
+WORKLOADS_PATH = "/apis/kueue.x-k8s.io/v1beta2/namespaces/{ns}/workloads"
+
+
+def state_from_lists(lists: dict[str, dict | None]) -> dict:
+    """policy_state() from the raw list responses (None = the API is not installed)."""
+    def items(k):
+        return None if lists.get(k) is None else lists[k].get("items", [])
+
+    out: dict = {}
+    for k in ("podgroups", "workloads"):
+        out[k] = None if items(k) is None else len(items(k))
+    for k in ("volcano_queues", "cluster_queues"):
+        out[k] = None if items(k) is None else [{"name": i["metadata"]["name"], "status": i.get("status") or {}}
+                                                  for i in items(k)]
+    return out
 
 
 class KubeCluster:
@@ -102,6 +133,55 @@ class KubeCluster:
     def create_job(self, namespace: str, body: dict) -> None:
         self._req("POST", f"/apis/batch/v1/namespaces/{namespace}/jobs", body)
 
+    def create_object(self, namespace: str, body: dict) -> None:
+        """A policy object (PodGroup, LocalQueue) in the run's namespace."""
+        path = OBJECT_PATHS[(body["apiVersion"], body["kind"])].format(ns=namespace)
+        self._req("POST", path, body)
+
+    def node_resources(self) -> dict[str, dict[str, int]]:
+        from gcs.policies import resources_from_nodes
+
+        return resources_from_nodes(self._req("GET", "/api/v1/nodes"))
+
+    def policy_state(self) -> dict:
+        lists: dict[str, dict | None] = {}
+        for k, path in STATE_PATHS.items():
+            try:
+                lists[k] = self._req("GET", path)
+            except urllib.error.HTTPError as exc:
+                if exc.code != 404:
+                    raise
+                lists[k] = None
+        return state_from_lists(lists)
+
+    def restart(self, policy) -> None:
+        """Restart the policy's controllers and wait for them, so no in-memory state survives a repeat (D-20).
+        For Kueue, a server-side dry-run Job must then pass its webhook before the repeat starts."""
+        for ns, dep in policy.restart:
+            subprocess.run(kubectl("-n", ns, "rollout", "restart", f"deployment/{dep}", cluster=self.cluster),
+                           check=True, capture_output=True, text=True)
+        for ns, dep in policy.restart:
+            subprocess.run(kubectl("-n", ns, "rollout", "status", f"deployment/{dep}", "--timeout=300s",
+                                   cluster=self.cluster), check=True, capture_output=True, text=True)
+        if policy.workloads:
+            self._wait_webhook()
+
+    def _wait_webhook(self, timeout: float = 120) -> None:
+        body = {"apiVersion": "batch/v1", "kind": "Job",
+                "metadata": {"name": "gcs-webhook-probe", "namespace": "default",
+                             "labels": {"kueue.x-k8s.io/queue-name": "lq-probe"}},
+                "spec": {"suspend": True, "template": {"spec": {"restartPolicy": "Never", "containers": [
+                    {"name": "c", "image": "busybox:1.37.0", "command": ["true"]}]}}}}
+        end = time.monotonic() + timeout
+        while True:
+            try:
+                self._req("POST", "/apis/batch/v1/namespaces/default/jobs?dryRun=All", body)
+                return
+            except (urllib.error.URLError, OSError) as exc:
+                if time.monotonic() > end:
+                    raise TimeoutError(f"Kueue webhook not answering after {timeout}s: {exc}") from exc
+                time.sleep(1)
+
     def node_capacities(self) -> dict[str, int]:
         return capacities_from_nodes(self._req("GET", "/api/v1/nodes"))
 
@@ -113,18 +193,23 @@ class KubeCluster:
         return max(n["status"]["nodeInfo"]["kubeletVersion"] for n in items)
 
     # --- watch ---
-    def start_watch(self, namespace: str, selector: str) -> None:
+    def start_watch(self, namespace: str, selector: str, workloads: bool = False) -> None:
+        """Watch the run's pods; with `workloads`, also the namespace's Kueue Workloads (no selector: the namespace
+        holds one run). Both streams go to one queue, each event stamped on receipt."""
         self.stop_watch()
         q: queue.Queue = queue.Queue()
         stop = threading.Event()
         self._q, self._stop = q, stop
         path = f"/api/v1/namespaces/{namespace}/pods"
         threading.Thread(target=self._watch, args=(path, selector, q, stop), daemon=True).start()
+        if workloads:
+            threading.Thread(target=self._watch, args=(WORKLOADS_PATH.format(ns=namespace), "", q, stop),
+                             daemon=True).start()
 
     def _watch(self, path: str, selector: str, q: queue.Queue, stop: threading.Event) -> None:
         rv = ""
         while not stop.is_set():
-            params = {"watch": "1", "labelSelector": selector, "allowWatchBookmarks": "true"}
+            params = {"watch": "1", "allowWatchBookmarks": "true", **({"labelSelector": selector} if selector else {})}
             if rv:
                 params["resourceVersion"] = rv
             try:

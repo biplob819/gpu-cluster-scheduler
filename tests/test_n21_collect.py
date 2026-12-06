@@ -170,15 +170,19 @@ def fake_set(values, key="wait_p95_s"):
     return runs
 
 
-BASELINE_VERDICT = "({n} of 3 prereg metrics; inference p95 not evaluable, D-9)"
+BASELINE_VERDICT = "({n} of 3 prereg metrics; inference p95 not evaluable, D-9)"   # before D-19 was approved
+APPROVED_VERDICT = "(3 of 3 prereg metrics)"   # D-19 approved 2026-12-06: inference p95 is the third metric
 
 
 def test_set_summary_fails_when_a_metric_spreads_more_than_five_percent():
     ok = collect.set_summary(fake_set([100.0, 104.0, 102.0]))
-    assert ok["verdict_status"] == "pass" and ok["verdict"] == "pass " + BASELINE_VERDICT.format(n=2)
+    assert all(v["within_5pct"] for v in ok["repeatability"].values()) and "inference_p95_ms" in ok["repeatability"]
+    assert ok["verdict_status"] == "pass" and ok["verdict"] == "pass " + APPROVED_VERDICT
     bad = collect.set_summary(fake_set([100.0, 106.0, 102.0]))      # (106 - 100) / 102 = 5.9%
     assert bad["repeatability"]["wait_p95_s"]["within_5pct"] is False
-    assert bad["verdict_status"] == "fail" and bad["verdict"] == "fail " + BASELINE_VERDICT.format(n=2)
+    assert bad["verdict_status"] == "fail" and bad["verdict"] == "fail " + APPROVED_VERDICT
+    infer = collect.set_summary(fake_set([1.0, 1.0, 1.06], key="inference_p95_ms"))
+    assert infer["repeatability"]["inference_p95_ms"]["within_5pct"] is False and infer["verdict_status"] == "fail"
     train = collect.set_summary(fake_set([1.0, 1.0, 1.06], key="wait_p95_s_train"))
     assert train["verdict_status"] == "fail"
     two = collect.set_summary(fake_set([100.0, 101.0]))
@@ -194,9 +198,14 @@ def test_set_summary_fails_when_a_repeat_lacks_a_prereg_metric(gap):
     json.dumps(s, allow_nan=False)  # NaN never reaches the committed JSON
 
 
-def test_the_verdict_names_every_metric_it_could_not_evaluate():
+def test_the_verdict_names_every_metric_it_could_not_evaluate(monkeypatch):
+    from gcs import latency
+    approved = collect.set_summary(fake_set([1.0, 1.0, 1.0]))
+    assert approved["not_evaluable"] == {} and approved["verdict"] == "pass " + APPROVED_VERDICT
+    monkeypatch.setattr(latency, "APPROVED", False)   # the path the committed baseline took before D-19
     s = collect.set_summary(fake_set([1.0, 1.0, 1.0]))
     assert set(s["not_evaluable"]) == {"inference_p95_ms"}
+    assert s["verdict"] == "pass " + BASELINE_VERDICT.format(n=2)
     for name in s["not_evaluable"]:
         assert collect.PREREG_LABELS[name] + " not evaluable" in s["verdict"]
     assert s["verdict"] != s["verdict_status"], "a bare pass/fail overstates a partial check"

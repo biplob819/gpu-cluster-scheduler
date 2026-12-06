@@ -24,15 +24,18 @@ from pathlib import Path
 import ibench
 from ibench.results import ResultsError, check_raw_row
 
-from gcs import metrics, traces
+from gcs import latency, metrics, policies, traces
 from gcs.simgpu import pod_gpus
+
+SHARED_RESOURCE = "nvidia.com/gpu.shared"   # time-sliced replicas (N3.1 timeslice, D-21)
 
 RESULTS_SCHEMA = "gcs-results-1"
 REPEAT_KEYS = ["utilisation", "wait_p95_s", "wait_p95_s_train"]
 REPEAT_RULE = ("Across 3 repeats of the same policy on the same trace, utilisation, p95 wait and inference p95 "
                "agree within 5% ((max - min) / median).")
 HEADLINE = ["utilisation", "wait_p50_s", "wait_p95_s", "wait_p95_s_train", "jct_p50_s", "jct_p95_s", "makespan_s",
-            "fragmentation_mean", "frag_blocked_s", "partial_gang_gpu_h", "idle_gpu_h", "fairness_jain_team"]
+            "fragmentation_mean", "frag_blocked_s", "partial_gang_gpu_h", "idle_gpu_h", "fairness_jain_team",
+            "lost_gpu_h", "useful_utilisation", "inference_p95_ms", "inference_down_frac"]
 # The prereg's 3-repeat rule names three metrics; repeat keys map onto them.
 PREREG_LABELS = {"utilisation": "utilisation", "wait_p95_s": "p95 wait", "wait_p95_s_train": "p95 wait",
                  "inference_p95_ms": "inference p95"}
@@ -59,7 +62,7 @@ JOB_FIELDS: dict[str, str] = {
     "preempted": "int", "nodes": "str?", "pending_reasons": "str?", "completed": "bool", **FLAGS,
 }
 NODE_FIELDS: dict[str, str] = {
-    "run_id": "str", "policy": "str", "t_s": "num", "node": "str", "gpus_total": "int", "gpus_allocated": "int",
+    "run_id": "str", "policy": "str", "t_s": "num", "node": "str", "gpus_total": "int", "gpus_allocated": "num",
     **FLAGS,
 }
 SUMMARY_FIELDS: dict[str, str] = {
@@ -69,7 +72,10 @@ SUMMARY_FIELDS: dict[str, str] = {
        for k in ("", *(f"_{kind}" for kind in traces.KINDS))},
     "fairness_jain_team": "num?", "fragmentation_mean": "num", "frag_blocked_s": "num", "partial_gang_gpu_h": "num", "partial_gang_jobs": "int",
     "start_overhead_p50_s": "num?", "submit_lag_max_s": "num", "replay_valid": "bool", "preemptions": "int", "gpu_h_by_team": "str",
-    "inference_p95_ms": "num?", "inference_p95_note": "str", **FLAGS,
+    "evictions": "int", "lost_gpu_h": "num", "useful_utilisation": "num",
+    "inference_p50_ms": "num?", "inference_p95_ms": "num?", "inference_p99_ms": "num?", "inference_down_frac": "num?",
+    "inference_unserved": "int?", "inference_worst_job_p95_ms": "num?", "inference_model": "str?",
+    "inference_p95_note": "str", **FLAGS,
 }
 
 
@@ -96,6 +102,9 @@ def field_sets(run: dict) -> dict[str, dict[str, str]]:
     load = {"host_loadavg": "str"} if "host_loadavg" in run else {}   # runs from 2026-12-06 on (D-15)
     if "realtime_t0" in run:          # SLURM runs written after the N4.1 verification (agent's wall-clock start)
         load["realtime_t0"] = "num"
+    for k in ("shared", "policy_components"):   # N3.1 policy runs (D-20, D-21)
+        if k in run:
+            load[k] = "str"
     if scheduler_of(run) == "kubernetes":
         return {"run": {**RUN_FIELDS, **load}, "events": EVENT_FIELDS, "jobs": JOB_FIELDS, "nodes": NODE_FIELDS,
                 "summary": SUMMARY_FIELDS}
@@ -122,6 +131,7 @@ class PodTracker:
         self._seen: dict[str, set[str]] = {}
         self._reason: dict[str, str | None] = {}
         self._job: dict[str, str] = {}
+        self._wl: dict[str, dict[str, bool]] = {}
 
     def observe(self, t_real: float, ev: dict) -> None:
         typ = ev.get("type")
@@ -130,13 +140,16 @@ class PodTracker:
         if typ == "RECONNECT":
             self.reconnects += 1
             return
+        if ev["object"].get("kind") == "Workload":
+            self._workload(t_real, ev["object"])
+            return
         pod = ev["object"]
         md, spec, st = pod["metadata"], pod.get("spec", {}), pod.get("status", {})
         uid = md["uid"]
         seen = self._seen.setdefault(uid, set())
         job = self._job.setdefault(uid, (md.get("labels") or {}).get("gcs.job-id", ""))
         node = spec.get("nodeName")
-        gpus = pod_gpus(pod)
+        gpus = pod_units(pod)
 
         def emit(kind: str, detail: str | None = None, where: str | None = None) -> None:
             seen.add(kind)
@@ -168,13 +181,45 @@ class PodTracker:
         elif not ended and typ == "DELETED":
             emit("deleted", where=node)
 
-    def done(self, expected: dict[str, int]) -> bool:
-        """Every job has as many ended pods as its gang size."""
+    def _workload(self, t_real: float, wl: dict) -> None:
+        """Kueue Workload -> job-level rows on each transition to Admitted or Evicted (N3.1 quota-preempt)."""
+        md = wl["metadata"]
+        job = next((o["name"] for o in md.get("ownerReferences") or [] if o.get("kind") == "Job"), "")
+        conds = {c.get("type"): c for c in (wl.get("status") or {}).get("conditions") or []}
+        was = self._wl.setdefault(md["uid"], {"Admitted": False, "Evicted": False})
+
+        def emit(kind: str, detail: str | None) -> None:
+            self.rows.append({"t_s": round(t_real * self.speedup, 3), "t_real_s": round(t_real, 4), "job_id": job,
+                              "pod": None, "event": kind, "node": None, "gpus": 0, "detail": detail})
+
+        for ctype in ("Evicted", "Admitted"):
+            now = conds.get(ctype, {}).get("status") == "True"
+            if now and not was[ctype]:
+                if ctype == "Admitted":
+                    emit("admitted", ((wl.get("status") or {}).get("admission") or {}).get("clusterQueue"))
+                else:
+                    why = conds[ctype].get("reason") or ""
+                    sub = conds.get("Preempted", {})
+                    emit("evicted", why + (f": {sub['reason']}" if sub.get("status") == "True" else ""))
+            was[ctype] = now
+
+    def done(self, expected: dict[str, int], finished: bool = False) -> bool:
+        """Every job has as many ended pods as its gang size (N2.1), or, when victims re-run (`finished`), as
+        many finished pods."""
+        want = {"finished"} if finished else set(metrics.END_EVENTS)
         ended: dict[str, int] = {}
         for uid, seen in self._seen.items():
-            if seen & set(metrics.END_EVENTS):
+            if seen & want:
                 ended[self._job[uid]] = ended.get(self._job[uid], 0) + 1
         return all(ended.get(j, 0) >= n for j, n in expected.items())
+
+
+def pod_units(pod: dict) -> int:
+    """GPUs a pod requests as the scheduler counts them: nvidia.com/gpu, or time-sliced replicas (one resource per
+    pod; a time-sliced pod requests no nvidia.com/gpu)."""
+    shared = sum(int((c.get("resources", {}).get("limits") or {}).get(SHARED_RESOURCE, 0))
+                 for c in pod.get("spec", {}).get("containers") or [])
+    return pod_gpus(pod) + shared
 
 
 # ---------- raw results ----------
@@ -195,6 +240,11 @@ def parse_gpu_mix(text: str) -> dict[str, int]:
     return {n: int(g) for n, g in (part.split("=") for part in text.split(","))}
 
 
+def parse_shared(text: str | None) -> dict[str, int]:
+    """run.json `shared`: "<node>=<replicas>[,...]" for a time-sliced run (N3.1), absent otherwise."""
+    return parse_gpu_mix(text) if text else {}
+
+
 def derived_rows(run: dict, events: list[dict], trace: traces.Trace, capacities: dict[str, int]) -> dict:
     """events.jsonl rows plus the jobs, nodes and summary they imply, each row tagged with run id and flags."""
     flags = {"simulated": run["simulated"], "synthetic": run["synthetic"]}
@@ -203,7 +253,7 @@ def derived_rows(run: dict, events: list[dict], trace: traces.Trace, capacities:
     tag = {"run_id": run["run_id"], "policy": run["policy"]}
     plain = [{k: e[k] for k in ("t_s", "t_real_s", "job_id", "pod", "event", "node", "gpus", "detail")}
              for e in events]
-    d = metrics.derive(plain, list(trace.jobs), capacities)
+    d = metrics.derive(plain, list(trace.jobs), capacities, shared=parse_shared(run.get("shared")))
     return {
         "events": [{"run_id": run["run_id"], **e, **flags} for e in plain],
         "jobs": [{**tag, **j, **flags} for j in d.jobs],
@@ -375,12 +425,15 @@ def set_summary(runs: list[dict], annotations: dict | None = None) -> dict:
     runs = sorted(runs, key=lambda r: r["run"]["repeat"])
     first = runs[0]["run"]
     per = [{k: _clean(v) for k, v in r["summary"].items()} for r in runs]
-    rep = metrics.repeatability(per, REPEAT_KEYS)
     scheduler = scheduler_of(first)
     # a trace with no inference jobs (known only when every run carries its job rows) has no inference p95 at all
     no_infer = all("jobs" in r for r in runs) and not any(j["kind"] == "infer" for r in runs for j in r["jobs"])
+    keys = REPEAT_KEYS + (["inference_p95_ms"] if latency.APPROVED and not no_infer else [])
+    rep = metrics.repeatability(per, keys)
     if no_infer:
         not_evaluable, why = {"inference_p95_ms": NO_INFER_NOTE}, {"inference_p95_ms": "no inference jobs in this trace"}
+    elif latency.APPROVED:
+        not_evaluable, why = {}, {}
     else:
         not_evaluable, why = {"inference_p95_ms": metrics.INFERENCE_NOTE}, {}
     status, verdict = prereg_verdict(rep, not_evaluable, len(runs), why)
@@ -394,7 +447,9 @@ def set_summary(runs: list[dict], annotations: dict | None = None) -> dict:
         "replay_valid": [s.get("replay_valid") for s in per],
         "replay_valid_bound_s": metrics.REPLAY_LAG_BOUND_S,
         "not_evaluable": not_evaluable,
-        "note": NOTES[scheduler] + ("; SYNTHETIC trace" if first["synthetic"] else ""),
+        "note": NOTES[scheduler] + ("; SYNTHETIC trace" if first["synthetic"] else "")
+        + (f"; {policies.TIMESLICE_SETUP} (D-21)" if first["policy"] == "timeslice" else ""),
+        **({"latency_model": latency.MODEL, "service_times": "synthetic"} if not not_evaluable else {}),
         "simulated": all(r["run"]["simulated"] for r in runs),
         "synthetic": any(r["run"]["synthetic"] for r in runs),
     }
@@ -448,6 +503,18 @@ def summarise(results_dir: Path, runs: list[dict], write: bool = True, traces_di
             path.write_text(text)
         elif not path.is_file() or path.read_text() != text:
             raise CollectError(f"{path} does not match its runs (run `make report`)")
+    from gcs import verdicts
+
+    summaries = [json.loads(p.read_text()) for p in sorted(sdir.glob("*.json"))] if write else \
+        [set_summary(m, annotations.get(f"{k[0]}-{k[1]}-{k[2]}")) for k, m in sorted(sets.items())]
+    for name, comp in verdicts.build_all(summaries):
+        path = cdir / f"{name}.json"
+        text = _dump(comp)
+        if write:
+            cdir.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        elif not path.is_file() or path.read_text() != text:
+            raise CollectError(f"{path} does not match its set summaries (run `make report`)")
     raw = results_dir / "raw"
     files = sorted(p for p in list(raw.rglob("*")) + list(sdir.glob("*.json")) + list(cdir.glob("*.json"))
                    + [ann_path] if p.is_file())

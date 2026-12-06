@@ -16,7 +16,7 @@ Several teams share a small pool of GPUs. Some run large training jobs that need
    - default Kubernetes scheduling (baseline)
    - all-at-once start for multi-GPU jobs (gang scheduling, via Kueue or Volcano)
    - tight packing vs spreading
-   - GPU sharing for small jobs (time-slicing; MIG-style partitions simulated)
+   - GPU sharing for small jobs (time-slicing)
    - team quotas with preemption for urgent inference.
    Optionally NVIDIA's open-source KAI Scheduler as a fifth.
 4. **A small SLURM cluster** (in containers) running the same training jobs, with a short comparison of how SLURM and Kubernetes handle the same trace.
@@ -42,6 +42,7 @@ Several teams share a small pool of GPUs. Some run large training jobs that need
 - Real multi-node GPU hardware: one real GPU VM only; the cluster is simulated.
 - Network fabric (InfiniBand, NVLink topology) beyond a written explanation.
 - A production control plane or multi-tenant security.
+- MIG-style partitions: they can't be meaningful on simulated GPUs, and time-slicing already covers GPU sharing (owner, 2026-12-06, D-23).
 
 **Later**
 - Topology-aware placement (NVLink / rack) in the simulator.

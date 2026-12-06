@@ -231,6 +231,90 @@ Inference p95 latency is reported as not evaluable at N2.1. A latency model (ibe
 **Why it loses:** The train-to-serve job does not exist yet, and waiting for it would hold N5.1 and N6.1. The simulator models a job only as "a pod holding N GPUs", with no model of the job's internals, so any job that keeps the GPU busy tests the same thing. The README says which jobs ran.
 **Reopen if:** train-to-serve publishes its job before the paid run (then swap the training job: one line in `05-workloads.sh`), or the owner adds a prereg threshold for the real run.
 
+## D-18: N3.1 starts now on synthetic service times; a measured run follows when inference-bench lands (owner, 2026-12-06)
+
+**Date:** 2026-12-06 · **Decided by:** owner (relayed by the engineering manager)
+
+**Context:** The N2.1 hand-off asked for an inference latency model grounded in inference-bench's measured latency. inference-bench has not published job-level results yet, and N3.1 would otherwise wait for it.
+**Decision (owner's words):** "Start now, synthetic times (Recommended)": build all four policies now on the kind cluster. The latency model is fixed in a decision before any run, and the result is labelled as using synthetic service times. When inference-bench lands, a second labelled run uses the measured times. Both are published, nothing swapped.
+**Strongest argument against:** A threshold met on synthetic service times says less than one met on measured times.
+**Why it loses:** The owner's call. The label travels with every result, and the measured run is published beside the synthetic one, not instead of it.
+**Reopen if:** The owner changes it.
+
+## D-19: Inference latency model: demand arrives from submit, one request per trace second, latency = wait until the service is up + service_ms
+
+**Date:** 2026-12-06 · **Decided by:** approved by engineering manager, 2026-12-06 (D-9 names EM or owner); proposed by the builder (N3.1) and fixed before any measured N3.1 run. Switched on in code (`gcs.latency.APPROVED = True`)
+
+**Context:** D-9 left the model to N3.1 because the way trace-second queueing and per-job `service_ms` combine decides whether the prereg's 1000 ms is reachable. D-18 fixes the service times as the trace's synthetic `service_ms` for the first run.
+**Decision (proposed):** The full model is in specs/N3.1-policies/spec.md ("Inference latency model").
+- Inference jobs are every `kind == "infer"` trace job (11 in `synthetic-v1-seed42`).
+- An inference job is a request burst. Its requests arrive from the replayer's submit stamp for `duration_s` trace seconds, one per trace second, whether or not the service is running.
+- The service is up while `gang_size` of its pods have started and not ended (`preempted` ends a pod too).
+- A request costs `service_ms` while the service is up; otherwise `(next up time - arrival) x 1000 + service_ms`. A request with no later up time is unserved and ranks above every served one.
+- `inference_p95_ms` is the pooled 95th percentile (N2.1 linear interpolation) over every request. Published beside it: p50, p99, the share of requests that arrived while the service was down, unserved requests, the worst job's p95, and the label "D-19 v1, synthetic service_ms".
+- "Preemption on" means the `quota-preempt` policy (D-20): Kueue preemption plus kube-scheduler priority preemption, victims re-run from the start. Inference has the highest priority and is never a victim.
+- No N3.1 policy places an inference pod on a shared GPU, so `service_ms` is never scaled.
+
+**What makes it fail:** On this trace `service_ms` is 171-548 ms, so only down time can push a request over 1000 ms. The p95 stays under 1000 ms only if the services are down for less than about 5% of their pooled demand window: about 1,000 of 20,050 trace s, or about 91 trace s (3 real s) per service on average. A preview on the committed baseline events (computed in a scratch script, written nowhere) gives down time 5.7%, 6.0% and 5.3% and inference p95 29,738, 57,990 and 11,932 ms: the baseline fails. quota-preempt passes only if inference starts within about 3 real seconds of arrival on average, container start and preemption of running jobs included.
+**Strongest argument against:** A real inference service is deployed before it takes traffic, so requests should start when its pod starts.
+**Why it loses:** With requests starting at pod start, every request costs `service_ms` (at most 548 ms) under every policy. 1000 ms would then hold by construction, and the threshold would test nothing about scheduling, which is the outcome D-9 was written to prevent. The trace defines an inference job as a request burst (Tech Spec section 5), and a burst arrives when it arrives. Two weaker objections: (1) time compression multiplies container start and victim termination by 30, so the down time is overstated. That bias pushes latency up, never down, and the published split (down before bind, from bind to start) shows its size. (2) A pooled p95 can let a long, well-served service hide a short, starved one. The worst job's p95 is published next to it, and the prereg names one inference p95.
+**Reopen if:** The engineering manager or owner changes the model; inference-bench publishes (then the same model runs with measured service times, labelled measured, D-18); a policy shares inference GPUs (then service time must scale with co-tenants); or the trace's service times come near 1000 ms.
+
+## D-20: How the N3.1 policies run: Volcano for gang, a second kube-scheduler for pack and spread, a node patch for time-slicing, Kueue for quotas and preemption; reset and restart between repeats
+
+**Date:** 2026-12-06 · **Decided by:** builder (N3.1), for engineering-manager review
+
+**Context:** The PRD lists gang (Kueue or Volcano), packing vs spreading, time-slicing, and quotas with preemption, KAI optional. The cluster is kind v0.33.0 with kindest/node v1.37.0 on a 4-CPU, 8 GB VM. D-8 said to reopen if policies install components that keep state between runs.
+**Decision:**
+- **gang:** Volcano v1.16.1, `installer/volcano-development.yaml` at the tag (sha256 `af984f3f...`), vendored in `cluster/policies/vendor/`. One PodGroup per job (`minMember = gang_size`), pods with `schedulerName: volcano`. The scheduler config is the vendor's minus `binpack` and `drf`, so neither packing nor fair-share ordering rides along with gang. The schedule period is 100 ms instead of 1 s, because a 1 s tick is 30 trace s under compression. Images are pulled with `IfNotPresent` (vendor: `Always`). Volcano's compatibility table stops at Kubernetes 1.36; the live smoke on 1.37 is the evidence it works here.
+- **pack / spread:** a second kube-scheduler, the cluster's own image, with two profiles. Each scores with `NodeResourcesFit` alone, over `nvidia.com/gpu` alone: `MostAllocated` (gcs-pack) or `LeastAllocated` (gcs-spread). Both are as kube-scheduler is, apart from scoring.
+- **timeslice:** D-21.
+- **quota-preempt:** Kueue v0.20.9, the release's `manifests.yaml` (sha256 `41d05d71...`), vendored. One ResourceFlavor, three ClusterQueues in cohort `gcs`. Nominal GPUs are the teams' shares of the trace's requested GPU-hours, rounded by largest remainder: research-a 6, product 4, research-b 6. Borrowing is unlimited. Preemption: `withinClusterQueue: LowerPriority` and `reclaimWithinCohort: Any` in every queue; product also has `borrowWithinCohort: LowerPriority` up to priority 100. PriorityClasses carry the trace priority, so kube-scheduler preempts for node fit too. Install waits, by server-side dry-run of the queues (at most 180 s), until Kueue's webhook answers: in the first smoke the Deployment reported ready while the webhook still refused connections. Jobs carry `podFailurePolicy` Ignore on `DisruptionTarget`, so a victim's pod is replaced and runs again from the start.
+- **Images** (tags from the vendored manifests; digests as pulled in the 2026-12-06 smoke, `crictl inspecti`): `volcanosh/vc-controller-manager:v1.16.1@sha256:1aabd4dc38f75f4549e9571c7f5dccd959d89dd04e02908b7ad4a49259455292`, `volcanosh/vc-scheduler:v1.16.1@sha256:e47ed26b079cc4312df23ffe95a9e392d3161e78a847bd0d3b7d1708f5c3f950`, `volcanosh/vc-webhook-manager:v1.16.1@sha256:42557997cb5bf50233e9785c0bb004894b368cecf014c698b85db0478ec35ccf`, `registry.k8s.io/kueue/kueue:v0.20.9@sha256:03af4435f6446a76fc4f780e77ee1c70fa6ed751bae053ac7ae568395ad4df74`, `busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec`. `registry.k8s.io/kube-scheduler:v1.37.0` is the copy preloaded in kindest/node v1.37.0 (image id `sha256:384eabc4fe526377d6dc985f482a20bb1b00f40948361bbac1eb163424996121`), never pulled.
+- **KAI Scheduler** is not built: it is optional in the PRD, it would be a fifth scheduler stack on an 8 GB VM, and it adds no threshold.
+- **State between repeats:** before each repeat the run refuses to start while any PodGroup or Workload exists, or while a Volcano Queue or Kueue ClusterQueue reports work or usage, or while the advertised resources differ from the policy's. Then it restarts the policy's controllers (and, for Kueue, checks that the webhook answers a dry-run Job). Each policy still gets a fresh cluster (D-8).
+**Strongest argument against:** Kueue alone could do gang (admission with `waitForPodsReady`) and quotas, which is one component instead of two.
+**Why it loses:** Kueue admits on quota, not node fit: an admitted 2 x 4 gang can still bind one pod and leave the other pending, which is the partial gang that gang scheduling exists to remove. Volcano's gang plugin binds all members or none. The cost is a different scheduler binary for the gang policy, which the README states.
+**Reopen if:** Volcano misbehaves on Kubernetes 1.37 (then the native Workload API, beta in 1.37 behind `GenericWorkload`); the repeats of a policy disagree in a way traced to controller state; or the engineering manager wants KAI.
+
+## D-21: Time-slicing is simulated on one node, for 1-GPU experiments, with a pessimistic slowdown
+
+**Date:** 2026-12-06 · **Decided by:** approved by engineering manager, 2026-12-06, before the measured timeslice set; proposed by the builder (N3.1)
+
+**Context:** The NVIDIA device plugin applies time-slicing to every GPU on a node: with `renameByDefault` the node advertises `nvidia.com/gpu.shared` replicas instead of `nvidia.com/gpu`. Requests for more than one replica give no more compute. The replay's sleep containers run a fixed time whatever their co-tenants, so sharing would look free unless the duration is modelled.
+**Decision:**
+- `gcs-worker2` (4 SIMULATED L4) advertises `nvidia.com/gpu.shared: 8` (2 replicas per GPU) and `nvidia.com/gpu: 0`. The other nodes are unchanged (12 dedicated GPUs).
+- The jobs that share are the 1-GPU, single-pod experiments (9 of 40). They request `nvidia.com/gpu.shared: 1`. Training and inference never share.
+- A shared pod runs `R x u x duration_s`: 2 replicas times the experiments' declared demand of 0.8 (`SIM_UTIL`), so 1.6x. This assumes its GPU always has a co-tenant, which is pessimistic for time-slicing.
+- Utilisation counts a slice as 1/2 of a physical GPU (G stays 16).
+- MIG-style partitions are not built (cut by the owner, D-23).
+- The summary, the verdict file and the page say plainly that timeslice runs with 12 dedicated GPUs plus 8 time-shared slots on 4 GPUs, and publish its partial-gang waste as a result of the policy (engineering manager, at approval).
+**Expected effect, stated before the run:** the shared node's 4 GPUs are closed to training and inference, while the 9 small jobs ask for about 1.9 GPU-hours. On this trace time-slicing is likely to lower utilisation and raise training waits.
+**Strongest argument against:** A smaller shared pool (1 GPU) would fit the demand better.
+**Why it loses:** The real device plugin cannot time-slice part of a node. Simulating what the plugin cannot do would flatter the policy, and the node is the smallest pool the cluster has.
+**Reopen if:** The engineering manager prefers another pool or no slowdown.
+
+## D-22: How the prereg thresholds are read for N3.1
+
+**Date:** 2026-12-06 · **Decided by:** engineering manager, 2026-12-06, written before any measured N3.1 run (proposed by the builder in specs/N3.1-policies/spec.md, "Prereg evaluation"). docs/prereg.md is unchanged.
+
+**Context:** docs/prereg.md names three thresholds, written by the owner. It does not say which policy is "best", which jobs are "multi-GPU training jobs", or whether "stays under" holds per repeat or on the median.
+**Decision:** `gcs.verdicts` reads only committed, complete set summaries of `synthetic-v1-seed42`:
+- **Utilisation.** The best policy is the N3.1 policy (gang, pack, spread, timeslice, quota-preempt) with the highest median utilisation over its 3 repeats. It passes iff that median is at least 0.10 above the baseline median (10 points of D-9's allocated share). D-9's utilisation stays the headline. Beside it, `useful_utilisation` leaves out GPU time lost to preemption, and the verdict says whether the pass depends on lost work (the best policy passes on utilisation but not on useful utilisation). The useful-utilisation column was added at the engineering manager's request.
+- **Gang.** Pass iff the gang policy's median `wait_p95_s_train` is at most 70% of the baseline median. "Multi-GPU training jobs" means every training job: all 16 request at least 2 GPUs (8 x (2 pods x 1 GPU), 3 x (2 x 2), 3 x (2 x 4), 2 x (1 x 8)).
+- **Inference.** Pass iff `inference_p95_ms` (D-19) is under 1000 ms in each of the 3 quota-preempt repeats (the stricter reading of "stays under"; the median is published too). The pooled down-time share it needs (under about 5%) is published beside it.
+- **Repeatability.** Each set's 5% verdict is published on its own (N2.1 rule, D-15 labels). Sets are never pooled or chosen.
+**Strongest argument against:** Judging the best policy after the runs lets the choice of policy drift towards whichever passes.
+**Why it loses:** The best policy is fixed by a rule (highest median utilisation) written before any measured run. The rule names no policy, and every policy's numbers are published whichever passes.
+**Reopen if:** The owner rewrites a threshold, or a second complete set of a policy is committed (D-15: the engineering manager names the reading).
+
+## D-23: MIG-style partitions are cut from the project and recorded as a limit (owner, 2026-12-06)
+
+**Date:** 2026-12-06 · **Decided by:** owner (relayed by the engineering manager)
+
+**Decision, in the owner's words:** "Cut, record as a limit (Recommended)": drop MIG from this project's scope, and say so in the PRD and README with the reason (it can't be meaningful on simulated GPUs); time-slicing already covers GPU sharing.
+**What changes:** PRD goal 3 no longer lists MIG-style partitions; the PRD's cut list and the README's limits say why. D-21 no longer leaves MIG open.
+
 ## Owner-written decisions
 
 The owner writes these entries himself, in his own words, once the evidence exists. Build sessions leave them alone and never draft them.
