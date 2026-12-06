@@ -9,5 +9,13 @@
       "wait_p95_s": 4077,
       "wait_p95_s_train": 5496
     }
+  },
+  "default-trainexp-synthetic-v1-seed42-20261205T211746Z": {
+    "host_load": "the macOS host's 1-minute load average was about 215-230 when this set started (21:17 UTC; a security extension and other sessions), after the kind API had returned HTTP 500 and TLS handshake timeouts to the first attempt at 21:08 UTC, which wrote no run. Grafana was scaled to 0 before the set because it was crash-looping under the load; Prometheus and the exporter kept running.",
+    "kept": "published as measured (prereg: results are published pass or fail). No replacement set was run: a second, load-gated set was planned but never started (its wait script hung), and the engineering manager directed that no planned run be swapped for a better one.",
+    "r0": "r0 was degraded by that load: submit lag up to 150.8 trace s (5 real s), kubelet finish lag p50 97 trace s (N2.1 mean 49), start overhead p50 157 trace s, makespan 20,403 s against 12,520 and 11,835 in r1 and r2. That is why the set fails the prereg 5% rule."
+  },
+  "slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z": {
+    "host_load": "host load rose during this set: the agent's median squeue call took 3.5 ms in r0, 4.4 ms in r1 and 93 ms in r2 (the host's 1-minute load average was about 300 at the end of r2). r2's submit lag reached 20.5 trace s and its finish lag p50 11.6 trace s (r0: 0.3 and 1.5). The set still passes the prereg 5% rule (spreads 0.7%, 1.8%, 2.3%)."
   }
 }

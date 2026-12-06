@@ -83,6 +83,50 @@ the default scheduler behaves on this trace, not how any real cluster performs.
 Results follow ibench's file conventions (raw run folders, typed rows, manifest), but they are not readable by
 ibench's `load_manifest` or `build`: the schema version and run fields differ (D-7).
 
+## SLURM comparison (N4.1)
+
+`make slurm-up` starts SLURM 24.11.5 in containers: slurmctld, munge and three slurmd nodes with 4, 4 and 8
+**SIMULATED** GPUs (gres.conf over placeholder devices, no GPU). `make slurm-replay` submits the train + exp jobs of
+the trace (`traces/trainexp-synthetic-v1-seed42`, 29 jobs, still **SYNTHETIC**) as sbatch jobs at the same
+compressed arrival times. A gang becomes tasks, a queue becomes a partition carrying its priority, and the N2.1
+formulas give the metrics (D-12, D-13). The kube side is a fresh replay of the default scheduler on the same 29
+jobs (D-14).
+
+Medians of 3 repeats from
+[results/comparisons/slurm-vs-kube-trainexp-synthetic-v1-seed42.json](results/comparisons/slurm-vs-kube-trainexp-synthetic-v1-seed42.json).
+SLURM runs `slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z-r0..r2`; kube runs
+`default-trainexp-synthetic-v1-seed42-20261205T211746Z-r0..r2`. All times are trace seconds at speedup 30.
+
+| Metric | SLURM backfill | kube default | Difference |
+| --- | --- | --- | --- |
+| Queue wait p50 / p95, all jobs | 22.7 s / 2,152 s | 5.3 s / 2,502 s | +331% / -14% |
+| Queue wait p95, training | 2,689 s | 4,129 s | -35% |
+| Job completion time p50 / p95 | 1,126 s / 3,811 s | 1,260 s / 4,244 s | -11% / -10% |
+| GPU allocation share (utilisation) | 0.662 | 0.602 | +6.0 points |
+| Fragmentation (mean) / time blocked by fragmentation | 0.219 / 244 s | 0.357 / 2,253 s | -39% / -89% |
+| Makespan | 10,370 s | 12,520 s | -17% |
+| GPU-hours held by partly started gangs | 0 | 2.32 | SLURM allocates all or nothing |
+| Fairness across teams (Jain) | 0.998 | 0.992 | |
+
+Prereg 5% repeatability: SLURM **pass**, kube **fail** (both on 2 of 3 prereg metrics; inference p95 not
+evaluable, no inference jobs in this trace). The prereg sets no SLURM threshold, so this comparison is
+descriptive: it reports differences and passes no verdict on them.
+
+Read it with these caveats:
+- **The kube set ran under heavy host load.** The laptop's load average was about 215 when it started, and r0 is
+  degraded: it submitted up to 151 trace s late, held GPUs about 97 trace s past each pod's end (p50), and its
+  makespan was 20,403 s. That is why the set fails the 5% rule. The medians above come from all three repeats, as
+  planned; context is in [results/annotations.json](results/annotations.json). A rerun on a quiet host needs the
+  owner's go.
+- **Priority is not the same on both sides.** SLURM carries queue priority (training ahead of experiments), while
+  the default kube policy treats it as a label (D-8, D-13). So SLURM's p50 wait is higher (every job waits for a
+  scheduling pass of up to about 1 real s, which is 30 trace s) and its training p95 is lower.
+- **Compression artefacts differ.** The kubelet holds GPUs 65-97 trace s past a pod's end (per-run p50s);
+  SLURM frees them in 1.5, 1.8 and 11.6 trace s (per-run p50s, the last under the heaviest load). Both are in
+  the comparison file as `finish_lag_s`.
+- The N2.1 baseline restricted to the same 29 jobs is in the file as context only. Those jobs queued behind 11
+  inference jobs, so their numbers are not comparable (D-14).
+
 Small-scale and hands-on by design: single node, one or two small GPUs, synthetic load. Anything simulated is labelled simulated.
 
 Licence: Apache-2.0.
