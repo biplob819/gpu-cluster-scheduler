@@ -45,6 +45,17 @@
       "useful_utilisation": 0.637461,
       "utilisation": 0.637461,
       "wait_p95_s_train": 5841.719
+    },
+    "timeslice": {
+      "inference_p95_ms": 237594.025,
+      "lost_gpu_h": 0.0,
+      "partial_gang_gpu_h": 5.687832,
+      "repeat_verdict": "pass",
+      "set_id": "20261206T145730Z",
+      "setup": "12 dedicated GPUs plus 8 time-shared slots on 4 GPUs (gcs-worker2, D-21)",
+      "useful_utilisation": 0.607535,
+      "utilisation": 0.607535,
+      "wait_p95_s_train": 7953.219
     }
   },
   "service_times": "synthetic",
@@ -68,7 +79,7 @@
     "utilisation": {
       "prereg": "The best policy raises GPU utilisation by at least 10 points over the baseline on the replayed trace.",
       "status": "incomplete",
-      "verdict": "incomplete: no complete set of timeslice; no complete set of quota-preempt"
+      "verdict": "incomplete: no complete set of quota-preempt"
     }
   },
   "trace_id": "synthetic-v1-seed42"

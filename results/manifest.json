@@ -1,7 +1,7 @@
 {
   "files": {
     "annotations.json": "b9a333ec77542d5381c305e31e4b13f59adf7c5c51387e5f735a1771b19e8f82",
-    "comparisons/policies-synthetic-v1-seed42.json": "53eb83ba820847c49ad201abc27b1e49e07929173cb81667a5a3e082b2741c8a",
+    "comparisons/policies-synthetic-v1-seed42.json": "a5863ab97f33bc45afa57b3e90b9ddec0c414b6465027676d520181ff2277983",
     "comparisons/slurm-vs-kube-trainexp-synthetic-v1-seed42-set1.json": "958c41b9b89ec27d9feba61392022db2cd34f61522c752d6f3f41fbd13dde990",
     "comparisons/slurm-vs-kube-trainexp-synthetic-v1-seed42-set2.json": "ad53f7868014c3a418b120ed1b9710db4ceb4752f36352d2ca2e75a860f21c69",
     "raw/default-synthetic-v1-seed42-20261205T190829Z-r0/events.jsonl": "82bf64188d3977efe4e20f51140d3eb55b25ea901975450b54cd3254270ba865",
@@ -130,6 +130,21 @@
     "raw/spread-synthetic-v1-seed42-20261206T143020Z-r2/nodes.jsonl": "a1490eb0f5449894720d2ff7c099b986ab775fa3d776743494222c79d9c3ff8d",
     "raw/spread-synthetic-v1-seed42-20261206T143020Z-r2/run.json": "859ec94afd9fdbba98791564eb98820a6ba0cc2daafd09aff72d1f95669358be",
     "raw/spread-synthetic-v1-seed42-20261206T143020Z-r2/summary.json": "7727385497ca29b7f32b6edae893c82e9a6fe2cac719207f1ff7b409b1c5e445",
+    "raw/timeslice-synthetic-v1-seed42-20261206T145730Z-r0/events.jsonl": "0ce6184d3521087f205f7326eada997ab822baebf8c73895a2c2bac1c73dd448",
+    "raw/timeslice-synthetic-v1-seed42-20261206T145730Z-r0/jobs.jsonl": "5439135ad6a468ef09fe3fbc4be6ee3dd402d85d6d632b0c76690ca1cda4fbfe",
+    "raw/timeslice-synthetic-v1-seed42-20261206T145730Z-r0/nodes.jsonl": "20b2637c91ba7b9a514830c783df6ea2919c858235ec2608fc98fa503ef703b5",
+    "raw/timeslice-synthetic-v1-seed42-20261206T145730Z-r0/run.json": "926a1dc8482da1943a2e21e6ea08c495a1992f244ed691c7ab03800188a0d371",
+    "raw/timeslice-synthetic-v1-seed42-20261206T145730Z-r0/summary.json": "c7b3ead52de235486e4d4de224d126e263b97572b91deb637ef8f013d21f4e28",
+    "raw/timeslice-synthetic-v1-seed42-20261206T145730Z-r1/events.jsonl": "bc33918e31b5c1bb7ea54c76aeaaaabd32af0c2c31777fe7d01cbdee2f8810a6",
+    "raw/timeslice-synthetic-v1-seed42-20261206T145730Z-r1/jobs.jsonl": "f82b828623347a331195a776d92050b3bdd7fd8df379f8d94dac9ff2f49af2e7",
+    "raw/timeslice-synthetic-v1-seed42-20261206T145730Z-r1/nodes.jsonl": "5b0d79b7886142f693564966ef444dcafb54271cbff00062a1423474d763c8f9",
+    "raw/timeslice-synthetic-v1-seed42-20261206T145730Z-r1/run.json": "acf50b3cb4b5dc8fd1d5ecade8cb9f07039311f4c9d17cb76eeea746c0f89482",
+    "raw/timeslice-synthetic-v1-seed42-20261206T145730Z-r1/summary.json": "92459e1a332febd8725b8a85dc2021dc6d55e28e08c4a4cb2e695afb478229a5",
+    "raw/timeslice-synthetic-v1-seed42-20261206T145730Z-r2/events.jsonl": "0d0ca8ae8e9faeb0965773cd45ec70b1db35aa37ce78b847e5761ac009164131",
+    "raw/timeslice-synthetic-v1-seed42-20261206T145730Z-r2/jobs.jsonl": "2d230de66778457649dbea9cc3d2e3761fba27c0866a636761895e4ffa9759a6",
+    "raw/timeslice-synthetic-v1-seed42-20261206T145730Z-r2/nodes.jsonl": "5ca65f3c3cb91f2f5397726bb8e4a6f6ba0f41899d037d86564b77410cea279a",
+    "raw/timeslice-synthetic-v1-seed42-20261206T145730Z-r2/run.json": "724de49aa31c47425ce51c87116026e488256f2402d167cdecf851282f4d40fd",
+    "raw/timeslice-synthetic-v1-seed42-20261206T145730Z-r2/summary.json": "18ef71a9a166f2efc52ca2482b003a6ea4f3c25ae6e67a8b486e19a740cad56a",
     "summaries/default-synthetic-v1-seed42-20261205T190829Z.json": "c5ed4e92eac98606ea842debc19e4b3861dba37a86cc689ef2880ec60e3077b2",
     "summaries/default-trainexp-synthetic-v1-seed42-20261205T211746Z.json": "b790de062bda515922ab18934a4e7eaf56a8b66a119d09f0a47a6a1fa6f2e190",
     "summaries/default-trainexp-synthetic-v1-seed42-20261206T045113Z.json": "6125b081f2b6ef15808056a0b5b47ba4da92ae2f0b1257360ad09ff4cdccbea8",
@@ -137,7 +152,8 @@
     "summaries/pack-synthetic-v1-seed42-20261206T140353Z.json": "0ad095b9aaca488d9d08e1ff4e8d5782fd051799b49629ac97f08d7a0ec23f42",
     "summaries/slurm-backfill-trainexp-synthetic-v1-seed42-20261205T202629Z.json": "347b58f75ed44f01adf49a5b8bd17865e5c5cabd4ba7de24d7ff5e79a6243634",
     "summaries/slurm-backfill-trainexp-synthetic-v1-seed42-20261206T043006Z.json": "c4cf985e2dd1c7c4e20a173dc794f241142d96c53013aaec490a8c3dfc97f91e",
-    "summaries/spread-synthetic-v1-seed42-20261206T143020Z.json": "6b9347c439fa0f7607ce0dccc76c5834d3b9fb06676214f4d0d90012b0c1bffb"
+    "summaries/spread-synthetic-v1-seed42-20261206T143020Z.json": "6b9347c439fa0f7607ce0dccc76c5834d3b9fb06676214f4d0d90012b0c1bffb",
+    "summaries/timeslice-synthetic-v1-seed42-20261206T145730Z.json": "fdb20becef9a1a35cf652425e5a84c305864bb56ae087e9f43c2f4de91aad2b2"
   },
   "ibench_version": "0.2.0",
   "runs": [
@@ -164,7 +180,10 @@
     "slurm-backfill-trainexp-synthetic-v1-seed42-20261206T043006Z-r2",
     "spread-synthetic-v1-seed42-20261206T143020Z-r0",
     "spread-synthetic-v1-seed42-20261206T143020Z-r1",
-    "spread-synthetic-v1-seed42-20261206T143020Z-r2"
+    "spread-synthetic-v1-seed42-20261206T143020Z-r2",
+    "timeslice-synthetic-v1-seed42-20261206T145730Z-r0",
+    "timeslice-synthetic-v1-seed42-20261206T145730Z-r1",
+    "timeslice-synthetic-v1-seed42-20261206T145730Z-r2"
   ],
   "schema_version": "gcs-results-1",
   "simulated_runs": [
@@ -191,7 +210,10 @@
     "slurm-backfill-trainexp-synthetic-v1-seed42-20261206T043006Z-r2",
     "spread-synthetic-v1-seed42-20261206T143020Z-r0",
     "spread-synthetic-v1-seed42-20261206T143020Z-r1",
-    "spread-synthetic-v1-seed42-20261206T143020Z-r2"
+    "spread-synthetic-v1-seed42-20261206T143020Z-r2",
+    "timeslice-synthetic-v1-seed42-20261206T145730Z-r0",
+    "timeslice-synthetic-v1-seed42-20261206T145730Z-r1",
+    "timeslice-synthetic-v1-seed42-20261206T145730Z-r2"
   ],
   "synthetic_runs": [
     "default-synthetic-v1-seed42-20261205T190829Z-r0",
@@ -217,6 +239,9 @@
     "slurm-backfill-trainexp-synthetic-v1-seed42-20261206T043006Z-r2",
     "spread-synthetic-v1-seed42-20261206T143020Z-r0",
     "spread-synthetic-v1-seed42-20261206T143020Z-r1",
-    "spread-synthetic-v1-seed42-20261206T143020Z-r2"
+    "spread-synthetic-v1-seed42-20261206T143020Z-r2",
+    "timeslice-synthetic-v1-seed42-20261206T145730Z-r0",
+    "timeslice-synthetic-v1-seed42-20261206T145730Z-r1",
+    "timeslice-synthetic-v1-seed42-20261206T145730Z-r2"
   ]
 }
