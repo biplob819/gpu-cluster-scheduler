@@ -79,3 +79,8 @@
 - D-16 and D-17 are builder calls for engineering-manager review.
 
 **Now:** GC-05 stays `building` until the paid run's results and compute-log row are committed.
+
+## Pre-run review and owner go (2026-12-06)
+- Pre-run review (L-9): NOT READY at 61bc337 (vectorAdd success string wrong; auto-shutdown lost on reboot) → fixes in de884e6 → READY, code PASS → three safeguard gaps closed in 90dfe94 (never exit unarmed, MODE=poweroff only, under-a-minute branch tested).
+- Owner go, 2026-12-06: ONE paid session on AWS g6.xlarge (1x L4, us-east-1, $0.8048/h), about 2 h, planned ~$2.05, auto-shutdown cap ~$3.28. Repo cap $10, workspace cap $30, $0 spent before this session. A second session needs a new go.
+- GC-05 stays `building` until the real results and the compute-log row are committed and a verifier passes them.
