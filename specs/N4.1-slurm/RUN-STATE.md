@@ -71,6 +71,20 @@
   got through (the test read only the committed file); the test now rebuilds the comparison from the runs and a
   unit test pairs two sets per side.
 
+- 2026-12-06: second sets (D-15), with no load gate. `uptime` was read once before each set and stored in each
+  run as `host_loadavg`:
+  - SLURM set 2 on 4e9ac0d (04:30 to 04:47 UTC, host load 6.76 20.08 16.68):
+    `slurm-backfill-trainexp-synthetic-v1-seed42-20261206T043006Z-r0..r2`. Utilisation 0.662213, 0.66067,
+    0.66118; wait p95 2133.526, 2139.316, 2120.291 s; jobcomp deviation 1.13, 1.06, 1.02 s; all replay_valid.
+    Verdict **pass** (spreads 0.23%, 0.89%, 0.85%).
+  - kube set 2 on b8e0ef7 (src identical to 4e9ac0d; 04:51 to 05:11 UTC, host load 11.02 14.25 11.79):
+    `default-trainexp-synthetic-v1-seed42-20261206T045113Z-r0..r2`. Utilisation 0.602112, 0.6313, 0.631499; wait
+    p95 2106.223, 1793.906, 1792.015 s; all replay_valid (submit lag at most 0.304 s). Verdict **fail** (spreads
+    4.65%, 17.52%, 17.13%). The host was quiet and every run was on time, so the spread is kube-scheduler's random
+    tie-break (as in N2.1), not load.
+  - `make report` wrote one comparison per pair (set1, set2). Kind cluster deleted, SLURM containers, network and
+    volume removed, `kind` network removed; the gcs-slurm image is kept.
+
 ## Integration run (recorded output)
 `make slurm-up` then `make test-integration-slurm` on colima-gcs:
 
