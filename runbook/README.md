@@ -99,7 +99,7 @@ aws ec2 run-instances --region us-east-1 --instance-type g6.xlarge --key-name <y
   --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=gcs-n51}]'
 ```
 
-Note the launch time: the compute log needs the hours.
+Note the launch time (UTC): step 8 needs it, and the compute log needs the hours.
 
 ## Copy the repo to the VM (laptop)
 
@@ -128,6 +128,13 @@ writes that back as the deadline. Leave the file alone; a re-run keeps the recor
 counts only if it is a power-off (`MODE=poweroff`) at or before the deadline; a reboot or a later one is replaced.
 With under a minute left it powers off at once.
 
+**Keep the evidence.** Run step 0 this way, now and after every reboot, so what it printed and what it armed are
+recorded in one file on the VM (`~/step0-safeguard.txt`, appended each time). Step 6 copies it back and step 8 checks
+it: no file, or no `MODE=poweroff` at or before the deadline, and the session lands as not passing.
+```
+{ sudo bash runbook/00-safeguard.sh; echo "deadline=$(sudo cat /var/lib/gcs-runbook/deadline)"; echo "now=$(date +%s)"; sudo cat /run/systemd/shutdown/scheduled; } 2>&1 | tee -a ~/step0-safeguard.txt
+```
+
 Verify:
 - `cat /var/lib/gcs-runbook/deadline; date +%s`. Expected: the deadline, about 14,400 s more than now on the first run.
 - `cat /run/systemd/shutdown/scheduled`. Expected: a `USEC=` line (the power-off time in microseconds since 1970),
@@ -144,6 +151,7 @@ After reconnecting, **re-run step 0 first**: the reboot cleared the scheduled po
 ```
 cd gcs && sudo bash runbook/00-safeguard.sh
 ```
+Run it with the same evidence command as in step 0, so the second run is appended to `~/step0-safeguard.txt` too.
 Expected: "deadline from /var/lib/gcs-runbook/deadline: ... not moved" and "auto-shutdown in N min", N being the
 time left, not 240.
 
@@ -214,11 +222,15 @@ Verify:
 
 ## Step 6: copy the results back (laptop, straight away)
 
+Copy into a **fresh, empty folder**, not into `results/`: nothing from the VM is trusted until step 8 has checked it.
 ```
-scp -r "$VM:gcs/results/real-vm/realvm-*" results/real-vm/
-uv run python -m gcs.realvm compare --run results/real-vm/<run_id> --check
+IN=$(mktemp -d)
+scp -r "$VM:gcs/results/real-vm/realvm-*" "$IN/"
+scp "$VM:step0-safeguard.txt" "$IN/"
+ls -A "$IN"
 ```
-Expected: `... matches a fresh comparison`.
+Expected: exactly one `realvm-aws-g6.xlarge-<time>` folder and `step0-safeguard.txt`. (A `.tgz` or `.zip` of that same
+folder works too.) The fresh comparison check (`python -m gcs.realvm compare --run ... --check`) is part of step 8.
 
 ## Step 7: teardown (laptop or console)
 
@@ -233,11 +245,29 @@ Expected: `... matches a fresh comparison`.
 
 ## Step 8: record it (laptop)
 
-- A row in `docs/compute-log.md`: date, `AWS g6.xlarge us-east-1`, `1x NVIDIA L4`, hours (a number), cost in USD
-  (a number: hours x the hourly price in run.json, plus disk and IP; a test allows 5% or $0.05 above or below), what
-  ran, and the run id.
+Note the launch time (EC2 console, UTC) and the termination time (step 7, UTC), then:
+```
+make land-vm DIR="$IN" START=2026-12-07T14:03:00Z END=2026-12-07T16:20:00Z
+```
+The tool treats the folder as untrusted (it refuses symlinks, absolute paths, `..`, special files, oversize content
+and any other layout, and never runs anything in it), checks the session against everything the GC-05 contract test
+and this runbook read (the D-17 pins, vectorAdd's success output, the renamed ratio and byte DCGM metrics, the
+synthetic workloads, `g6.xlarge`, the session times, and the step-0 auto-shutdown evidence), and prints `PASS` or every
+problem it found. A passing session lands in `results/real-vm/<run_id>/`. A failed or partial one still lands, labelled,
+in `results/real-vm/not-passing/<run_id>/` (published pass or fail). It never overwrites a session: the same results
+again change nothing, different results under the same run id are refused.
+
+It then prints the session cost (hours x the D-16 price, plus disk and IPv4) against the plan (about $2.05), the
+one-session cap ($3.28) and this repo's $10 cap, with a loud warning to check the AWS console if the cost is over the
+plan or there is no termination confirmation (leave END out and it says so). It drafts the compute-log row and the
+exact next commands. It commits nothing and edits no file outside `results/real-vm/`: the row is not committed.
+
+Then, by hand:
+- Append the printed row to `docs/compute-log.md` (date, `AWS g6.xlarge us-east-1`, `1x NVIDIA L4`, hours, cost in USD,
+  what ran, the run id; the contract test allows 5% or $0.05 around hours x the hourly price in run.json).
 - Fill in "Failures and fixes" below with anything that went wrong, and how it was fixed.
-- Commit `results/real-vm/<run_id>/`, the compute log and this README; then `python3 harness/node_converge.py N5.1`.
+- Run the commands the tool printed: the contract test, `python3 harness/node_converge.py N5.1`, then commit
+  `results/real-vm/<run_id>/`, the compute log and this README.
 
 ## Failures and fixes
 

@@ -35,6 +35,7 @@ help:
 	@echo "make slurm-up          SLURM in containers: slurmctld + 3 slurmd nodes with 4, 4, 8 SIMULATED GPUs"
 	@echo "make slurm-replay      replay traces/$(SUBSET) on SLURM at SPEEDUP x, REPEATS times -> results/raw/"
 	@echo "make slurm-down        remove the SLURM containers, network and volume"
+	@echo "make land-vm DIR=<folder|.tgz|.zip> START=<UTC> [END=<UTC>]  check and land the real-VM session (README step 8)"
 
 docker-info:
 	@docker context show
@@ -112,7 +113,7 @@ test-integration-slurm:
 
 # Real-VM runbook (N5.1). runbook-check runs on the rented GPU VM only and refuses elsewhere; runbook-dry-run prints
 # every step's commands on any machine; realvm-compare RUN=results/real-vm/<run_id> rewrites that run's comparison.
-.PHONY: runbook-check runbook-dry-run realvm-compare
+.PHONY: runbook-check runbook-dry-run realvm-compare land-vm
 runbook-check:
 	bash runbook/runbook-check.sh
 
@@ -121,3 +122,8 @@ runbook-dry-run:
 
 realvm-compare:
 	$(PY) -m gcs.realvm compare --run $(RUN)
+
+# README step 8: check what step 6 copied back (untrusted), land it, draft the compute-log row. Never commits.
+# make land-vm DIR=<incoming folder or .tgz/.zip> START=<launch, UTC ISO 8601> [END=<termination, UTC ISO 8601>]
+land-vm:
+	$(PY) -m gcs.landvm --input "$(DIR)" --start "$(START)" $(if $(END),--end "$(END)")

@@ -95,3 +95,17 @@ simulated value; real mean minus simulated; the share of real samples within 10 
 (memory) of the simulated value. Two windows per job: the whole job (container start to exit, which is what the
 simulator models as a pod holding the GPU) and the steady state (train: after 30 s; infer: the `infer` phase).
 Descriptive only: no pass or fail, because the prereg sets no threshold for the real run.
+
+## Landing the session (`python -m gcs.landvm`, `make land-vm`; D-24)
+README step 8 as a tool: the folder README step 6 copies back is untrusted data; it is checked, landed and costed, and
+nothing is committed. Per-session numbers, and what each does when a session is repeated, failed or not finished (L-16):
+- **Hours** are the launch to the termination time the owner gives, rounded to two decimals; with no termination time
+  they run to now and the session is provisional (the VM may still be running: a loud warning, no commit commands).
+- **Cost** is hours x $0.8208/h (D-16: $0.8048 compute + $0.011 disk + $0.005 IPv4), held against the plan ($2.05)
+  and one session's cap ($3.28), each its own warning.
+- **The repo cap** ($10, as the contract test) sums every `realvm-` row in `docs/compute-log.md`, failed and partial
+  sessions included, plus this session unless the log already has a row naming it (landing the same results again never
+  counts a session twice).
+- **A failed or partial session** lands in `results/real-vm/not-passing/<run_id>/` with its problems in `LANDING.json`;
+  it is published, it costs what it cost, and it never turns the contract test red. A session is landed once: the same
+  bytes again change nothing, different bytes (or the other place) under the same run id are refused.

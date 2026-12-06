@@ -315,6 +315,21 @@ Inference p95 latency is reported as not evaluable at N2.1. A latency model (ibe
 **Decision, in the owner's words:** "Cut, record as a limit (Recommended)": drop MIG from this project's scope, and say so in the PRD and README with the reason (it can't be meaningful on simulated GPUs); time-slicing already covers GPU sharing.
 **What changes:** PRD goal 3 no longer lists MIG-style partitions; the PRD's cut list and the README's limits say why. D-21 no longer leaves MIG open.
 
+## D-24: How the VM session lands: an untrusted folder, a checked landing, a labelled place for failures, a drafted cost row
+
+**Date:** 2026-12-07 · **Decided by:** builder (N5.1), for engineering-manager review; no account, VM or credential was used
+
+**Context:** README step 6 copied the session straight into `results/real-vm/`, so the contract test would see unchecked files, and step 8 (the compute-log row) was manual. The results come from a rented VM, so they are data to check, never code to run (D-16 safeguards, L-12).
+**Decision:** `gcs.landvm` (`make land-vm DIR= START= [END=]`) replaces the copy-then-record steps.
+- **Input:** a fresh folder (or a tar or zip of it) holding exactly the run folder and `step0-safeguard.txt` (the step-0 command in the README tees the script's output, the deadline, the clock and `/run/systemd/shutdown/scheduled` into it, after every run). It is copied into a new temporary folder first, with absolute paths, `..`, symlinks and hard links, special files, names outside `A-Za-z0-9._+=@-`, duplicates (also by case), more than 5000 entries, 8 levels, 128 MiB a file, 256 MiB in all or an unexpected layout refused; sizes are counted on the bytes read, not the headers. The module has no way to run anything (no subprocess, import of data, eval or extract); every landed file is mode 0644.
+- **Checks:** the pins in `runbook/versions.env` (driver, CUDA, container toolkit, exporter image and digest, and the digest `docker image inspect` measured), vendor success output (L-11), the renamed ratio and byte DCGM metrics and their units, `g6.xlarge` / aws / us-east-1, `hourly_usd` 0.8048, all six phases, the capture's coverage, a fresh comparison, the synthetic workloads' own results (train end event, an ibench vLLM run that is not the mock), the session start and end against the phases, and the step-0 evidence (`MODE=poweroff` at or before one deadline of at most 240 min that never moved, armed before the measured session).
+- **Landing:** a passing session in `results/real-vm/<run_id>/`; a failed or partial one in `results/real-vm/not-passing/<run_id>/` with `LANDING.json` (status, every problem, times). Both are published (results are published pass or fail); the second place keeps a failed run from turning the contract test red for everyone. A session is never overwritten: the same bytes again change nothing, other bytes under the same run id, or the same id in the other place, are refused.
+- **Cost:** hours (start to termination, to two decimals) x $0.8208/h (D-16: $0.8048 compute + $0.011 disk + $0.005 IPv4; inside the contract's 5% around hours x hourly_usd), against the plan ($2.05), one session's cap ($3.28) and the repo's $10 (all logged `realvm-` sessions counted, failed ones too, this one never twice). No termination time given: the VM may still be running, which is a loud warning and a provisional row.
+- **Never:** commit, push, tag, edit the catalog or the compute log, or run git. It prints the row and the exact next commands.
+**Strongest argument against:** one more tool and one more README step for a session that happens once; the owner could check by eye.
+**Why it loses:** the session is the repo's only paid run and cannot be redone for free; a typo in the row or an unarmed safeguard costs money, and the files arrive from a machine nobody inspects. The tool costs no compute and every check has a test.
+**Reopen if:** the real exporter's RepoDigests entry is not the pinned index digest (the `exporter_repo_digest` check would then fail a good run), or the owner would rather land failures in `results/real-vm/` itself.
+
 ## Owner-written decisions
 
 The owner writes these entries himself, in his own words, once the evidence exists. Build sessions leave them alone and never draft them.

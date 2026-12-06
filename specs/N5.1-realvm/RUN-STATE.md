@@ -68,6 +68,23 @@
   - mutations on the changed lines: 29 breaks (R2, R3, N1-N5 adapted, S1-S9 new, plus the other N5.1 runbook
     breaks): 29 of 29 killed, no orphaned processes. Converge PASS.
 
+- 2026-12-07: `gcs.landvm` (`make land-vm`, D-24): checks and lands what README step 6 copies back, drafts the
+  compute-log row, never commits. Tests first in tests/test_n51_land.py (valid, partial, wrong driver, missing
+  safeguard evidence, path traversal, symlinks, oversize, over budget). README steps 0, 1, 6 and 8 changed (the
+  step-0 evidence file, a fresh folder for step 6).
+- 2026-12-07: mutation check of `gcs.landvm` (L-2, L-14), in a scratch copy of the module installed inside a forked
+  process (the repo file was never touched; scripts in the session scratchpad, not committed): single changes by AST,
+  each run against only the tests that execute the changed statement plus the tests that compare the module's
+  constants with literal lists: every element of every literal set, tuple, list or dict a guard iterates or tests
+  membership in (refusal sets: allowed and required run files and folders, phases, metric names, tar and zip member
+  types, run.json keys, vendor strings, the step-0 keys, the archive magic numbers), each `if` test set to False, each
+  operand of every `and` / `or` neutralised, each `raise` removed, each comparison flipped, each module constant zeroed
+  and scaled x100. First pass 360 of 441 killed; the 81 survivors were real gaps (JOB_PHASES' `infer`, boundaries of
+  every limit, a symlink test that refused for another reason, wrong-typed run.json values, blank DCGM values, the row's
+  fields, the commands offered for a provisional session, redundant guards) and are now each tested or removed.
+  Final pass: 420 of 422 killed, 0 uncovered. The two survivors are equivalent: `if __name__ == "__main__"` and
+  `abs(v - 0.8048) < 1e-9` against `<=`.
+
 ## Open
 - **Owner's go** for the paid session (D-16: AWS g6.xlarge, about $2.05 planned, $3.28 worst case per session).
 - **Pre-run review (L-9)** before any money is spent. Points a reviewer should check against the vendors' docs on
