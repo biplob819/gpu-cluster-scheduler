@@ -12,8 +12,10 @@ GPU indices stick to their pod (keyed by pod uid) for as long as the exporter ru
 until the pod finishes, is deleted or leaves the node, and is never reshuffled when other pods come and go. New
 claims, ordered by creation time then namespace/name, take the lowest free indices, all or nothing. Known limit:
 the map lives in the exporter's memory, so an exporter restart re-derives it from that same order. Every metric name starts `gcs_simulated_` and
-every sample carries `simulated="true"`. Names mirror the DCGM exporter's (DCGM_FI_DEV_GPU_UTIL, _FB_USED,
-_FB_FREE) so dashboards carry over to the real-VM run, where the real exporter is used.
+every sample carries `simulated="true"`. Names mirror the DCGM exporter's pre-4.9.0 names and units
+(DCGM_FI_DEV_GPU_UTIL in %, _FB_USED and _FB_FREE in MiB). Exporter 4.9.0 renamed them (_GPU_UTIL_RATIO 0-1,
+_FB_USED_BYTES, _FB_FREE_BYTES), so queries do not carry over to the real-VM run as they are: `gcs.realvm.METRIC_MAP`
+maps both schemes onto these names and units (D-17).
 
 Standard library only: in the cluster this file runs as-is from a ConfigMap on a stock Python image.
 

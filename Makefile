@@ -98,3 +98,15 @@ slurm-down:
 
 test-integration-slurm:
 	PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 uv run pytest -q -c pyproject.toml -o addopts= tests_integration_slurm -rA -s
+
+# Real-VM runbook (N5.1). runbook-check runs on the rented GPU VM only and refuses elsewhere; runbook-dry-run prints
+# every step's commands on any machine; realvm-compare RUN=results/real-vm/<run_id> rewrites that run's comparison.
+.PHONY: runbook-check runbook-dry-run realvm-compare
+runbook-check:
+	bash runbook/runbook-check.sh
+
+runbook-dry-run:
+	for s in runbook/0*.sh runbook/runbook-check.sh; do bash $$s --dry-run || exit 1; done
+
+realvm-compare:
+	$(PY) -m gcs.realvm compare --run $(RUN)

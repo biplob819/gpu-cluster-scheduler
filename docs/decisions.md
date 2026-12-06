@@ -199,6 +199,37 @@ Inference p95 latency is reported as not evaluable at N2.1. A latency model (ibe
 **Why it loses:** It is fixed from the N2.1 runs alone, by a rule written down before the second set runs. The label hides nothing, because every run and every verdict stays published.
 **Reopen if:** the replayer's loop period changes (then rescale the bound), or a trace has arrivals closer together than 3 trace s.
 
+## D-16: The real-VM run: AWS g6.xlarge (1x L4) on demand, a 2.5 h session capped at 4 h by an auto-shutdown
+
+**Date:** 2026-12-06 · **Decided by:** builder (N5.1), for the owner's go; no account, VM or credential was used to decide it
+
+**Context:** The PRD caps the real-VM run at $10 (this repo's share of the workspace's $30). It needs one Ubuntu VM with one small GPU where the driver can be installed by hand, so container-only GPU services are out, and so are images that ship the driver preinstalled. Prices were read on 2026-12-06 from public price lists (sources and links in `runbook/README.md`): AWS g6.xlarge (L4) $0.8048/h and g4dn.xlarge (T4) $0.526/h in us-east-1 (AWS public price list, published 2026-12-03); GCP g2-standard-4 (L4) $0.7068/h in us-central1 (gcloud-compute.com, an aggregator; Google's own page did not render for the fetch); Azure NC4as_T4_v3 (T4) $0.526/h (instances.vantage.sh, region not stated); Lambda 1x A10 $1.29/h (lambda.com, driver stack preinstalled).
+**Decision:**
+- Provider and VM: AWS EC2 `g6.xlarge` in us-east-1, on demand, Canonical Ubuntu 24.04 (the plain AMI), 100 GB gp3 root deleted on termination, SSH from the owner's IP only. The L4 matches the simulator's `simulated-L4` nodes (23034 MiB), so the comparison is like for like. Fallback: `g4dn.xlarge` (T4) on the same steps if no L4 quota; GCP `g2-standard-4` as the second provider.
+- Cost plan: about 2 h of work in a 2.5 h budget, about $2.05 (compute $0.8048/h + gp3 about $0.011/h + public IPv4 $0.005/h). Worst case for one session is the 4 h auto-shutdown: $3.28. Two sessions stay under $6.60.
+- Safeguards: `00-safeguard.sh` schedules an OS power-off at 240 min and never extends it (the script refuses more than 300 min); the instance's shutdown behaviour is Terminate, so the power-off ends all billing; a $5 AWS Budget with alerts; `05-workloads.sh` refuses to start without a scheduled shutdown; a teardown checklist in the README.
+- Every session: the owner's go first, then a row in docs/compute-log.md with hours and cost.
+**Strongest argument against:** GCP g2-standard-4 is about $0.10/h cheaper for the same GPU, and g4dn.xlarge about $0.28/h cheaper.
+**Why it loses:** On a 2.5 h session the saving is $0.25 to $0.70. The AWS price comes from AWS's own price list; the GCP one could only be read from an aggregator today. The T4 matches no simulated node. Both other choices remain written fallbacks with the same scripts.
+**Reopen if:** the owner prefers another provider or already holds credits there, the L4 quota is refused, or the prices change by more than 20% before the run.
+
+## D-17: How the real-VM runbook works: pinned vendor packages, a standalone exporter, synthetic jobs, a descriptive comparison
+
+**Date:** 2026-12-06 · **Decided by:** builder (N5.1), for engineering-manager review
+
+**Context:** The Tech Spec asks for a hand install of driver, CUDA, container toolkit and DCGM exporter on one VM, "one t2s job and one ibench service", DCGM metrics captured, and the simulator compared with the real run.
+**Decision:**
+- **Packages:** everything NVIDIA comes from NVIDIA's CUDA apt repository for Ubuntu 24.04 (cuda-keyring checked by sha256). Driver 620.70.10, the build `cuda-compat-13-5` comes from, held by `nvidia-driver-pinning-620.70.10`, with open kernel modules (`nvidia-open`). CUDA toolkit `cuda-toolkit-13-5=13.5.0-1`. Container toolkit 1.20.2-1 (all four packages pinned and held). Docker is Ubuntu's `docker.io`, not pinned: its version is recorded in run.json. Images are pinned by digest. Every pin lives in `runbook/versions.env`.
+- **Exporter:** DCGM exporter 4.10.0 with embedded DCGM 4.8.0, standalone in Docker (not Kubernetes mode, so no pod labels), on 127.0.0.1 only, collect interval 1 s. No host DCGM packages: the exporter embeds DCGM, and a second host engine could compete for the profiling fields.
+- **Metric names:** exporter 4.9.0 renamed the default metrics and changed units (percent to 0-1 ratio, MiB to bytes). The simulator mirrors the old names. `gcs.realvm.METRIC_MAP` reads both schemes and converts to the simulator's units, so N1.1's dashboards and the simulator need no change. The `gcs.simgpu` docstring's claim that "dashboards carry over" now says this. Three simulated metrics have real counterparts; `gpu_allocated` and `exporter_scrape_ok` do not, and the comparison says so.
+- **Jobs:** the training job is a synthetic PyTorch MLP (`runbook/workloads/train_synthetic.py`) standing in for the train-to-serve LoRA job, which is not published yet (TS-02 still building). The inference service is vLLM 0.34.0 serving Qwen2.5-0.5B-Instruct FP16 (prefix caching off, memory fraction 0.90, both set explicitly per L-9), loaded by the pinned ibench `run` (short cell, concurrency 16). Both are labelled synthetic load: `synthetic_workload: true` in run.json.
+- **Comparison:** the prediction comes from `gcs.simgpu.samples` itself (one node of the real GPU's model and memory; a held GPU uses the simulator's defaults of 90% and half the memory). Per window (idle, whole job, steady state), the real series' statistics sit beside the simulated value. Descriptive: the prereg has no threshold for the real run, and none is invented here.
+- **Runbook location:** `runbook/README.md`, beside its scripts (Tech Spec layout). The PRD's `docs/runbook-real-gpu.md` path is left for N6.1 to link or redirect.
+- **The contract proof** (`tests/test_n51_real_run.py`) skips until `results/real-vm/realvm-*/run.json` is committed, as inference-bench IB-02 does, so N5.1 cannot converge before the paid run.
+**Strongest argument against:** Running the real train-to-serve job and a full ibench `bench` would make the comparison closer to the Tech Spec's wording.
+**Why it loses:** The train-to-serve job does not exist yet, and waiting for it would hold N5.1 and N6.1. The simulator models a job only as "a pod holding N GPUs", with no model of the job's internals, so any job that keeps the GPU busy tests the same thing. The README says which jobs ran.
+**Reopen if:** train-to-serve publishes its job before the paid run (then swap the training job: one line in `05-workloads.sh`), or the owner adds a prereg threshold for the real run.
+
 ## Owner-written decisions
 
 The owner writes these entries himself, in his own words, once the evidence exists. Build sessions leave them alone and never draft them.

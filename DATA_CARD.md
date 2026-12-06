@@ -11,3 +11,10 @@ Licences checked against each source page on 2026-12-05, before any download. We
 | Model | Source | Licence | Weights redistributed? |
 | --- | --- | --- | --- |
 | none: GPUs are simulated; no model is downloaded | https://github.com/biplob819/gpu-cluster-scheduler | n/a | n/a |
+| Qwen/Qwen2.5-0.5B-Instruct (the real-VM inference service, N5.1; downloaded on the rented VM only, not yet run) | https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct | Apache-2.0 | No |
+
+## Reference material
+| Name | Source URL | Licence | Use |
+| --- | --- | --- | --- |
+| DCGM exporter sample output (two short excerpts), `tests/fixtures/dcgm/` | https://docs.nvidia.com/datacenter/cloud-native/gpu-telemetry/latest/dcgm-exporter.html | NVIDIA documentation, quoted with attribution | Parser tests only; labelled "SAMPLE, NOT MEASURED" |
+| DCGM exporter 4.10.0 default counters, `runbook/dcgm/default-counters-4.10.0.csv` | https://github.com/NVIDIA/dcgm-exporter/blob/4.10.0/etc/default-counters.csv | Apache-2.0 | Checks that every default metric is classified |

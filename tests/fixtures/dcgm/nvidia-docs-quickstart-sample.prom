@@ -1,0 +1,15 @@
+# SAMPLE, NOT MEASURED. Copied from NVIDIA's public DCGM Exporter documentation, section "Running DCGM Exporter",
+# the output of `curl localhost:9400/metrics`:
+# https://docs.nvidia.com/datacenter/cloud-native/gpu-telemetry/latest/dcgm-exporter.html (retrieved 2026-12-06).
+# The same block is in https://github.com/NVIDIA/dcgm-exporter/blob/4.6.0-4.8.3/README.md (Quickstart).
+# Copyright NVIDIA Corporation; quoted as a short excerpt, with attribution. The two "..." lines of the original are
+# left out; nothing else is changed (note the space after the comma inside the labels, and the DCGM blank value).
+# HELP DCGM_FI_DEV_SM_CLOCK SM clock frequency (in MHz).
+# TYPE DCGM_FI_DEV_SM_CLOCK gauge
+# HELP DCGM_FI_DEV_MEM_CLOCK Memory clock frequency (in MHz).
+# TYPE DCGM_FI_DEV_MEM_CLOCK gauge
+# HELP DCGM_FI_DEV_MEMORY_TEMP Memory temperature (in C).
+# TYPE DCGM_FI_DEV_MEMORY_TEMP gauge
+DCGM_FI_DEV_SM_CLOCK{gpu="0", UUID="GPU-604ac76c-d9cf-fef3-62e9-d92044ab6e52"} 139
+DCGM_FI_DEV_MEM_CLOCK{gpu="0", UUID="GPU-604ac76c-d9cf-fef3-62e9-d92044ab6e52"} 405
+DCGM_FI_DEV_MEMORY_TEMP{gpu="0", UUID="GPU-604ac76c-d9cf-fef3-62e9-d92044ab6e52"} 9223372036854775794
