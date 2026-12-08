@@ -107,11 +107,32 @@ nothing is committed. Per-session numbers, and what each does when a session is 
   they run to now and the session is provisional (the VM may still be running: a loud warning, no commit commands).
 - **Cost** is hours x $0.7255/h (D-25: $0.7068 g2-standard-4 with its L4 + $0.0137 pd-balanced disk + $0.005
   IPv4), held against the plan ($1.81) and one session's cap ($2.90, the 4 h cloud-side cap), each its own warning.
+  The cap warning fires past 4 h plus 5 min (`CAP_SLACK_S`): the cloud counts the 4 h from RUNNING, a few seconds
+  after `creationTimestamp` (START), its deletion "can take up to 30 seconds longer", and END is read off a clock, so
+  a session the cap itself ended is not reported as the cap failing.
   The session checked is the D-25 one (`gcp`, `g2-standard-4`, `us-central1`, 0.7068); a session elsewhere, the
   superseded AWS g6.xlarge plan included, lands as not passing.
 - **The repo cap** ($10, as the contract test) sums every `realvm-` row in `docs/compute-log.md`, failed and partial
   sessions included, plus this session unless the log already has a row naming it (landing the same results again never
   counts a session twice).
+- **A paid session with nothing to land** (no run folder came back) is still a row: its run id is
+  `realvm-gcp-g2-standard-4-<launch UTC stamp>-nolanding` (README step 7). Choice: a defined run id rather than
+  "count every paid GCP or AWS N5.1 row", because the sums are keyed by run id, which is what keeps a landed session
+  from being counted twice; a provider-text rule would count a free-tier or local row that happened to name GCP, and
+  would need a second dedupe key. The `-nolanding` id starts `realvm-`, so both sums (landvm and the contract test)
+  count it unchanged; it can never match `RUN_DIR_RE` (it does not end in the stamp), so it is never taken for a run
+  folder, and landvm lists it among the earlier sessions that make a further one need the owner's go.
+- **The launch record** (D-26): the README's launch check tees `gcloud compute instances describe` (YAML) into
+  `$IN/launch-check.yaml`, and step 6 copies the results beside it. landvm reads it with its own parser for the plain
+  YAML gcloud prints (nested mappings, quoted or plain scalars; anchors, aliases, tags, lists, flow collections, block
+  scalars, a second document, tabs, over 64 KiB or 4 levels are problems, never interpreted; no YAML library) and
+  checks `machineType` (g2-standard-4), `zone` (us-central1-a, -b or -c), `provisioningModel` (STANDARD),
+  `instanceTerminationAction` (DELETE), `maxRunDuration` (14400 s), `onHostMaintenance` (TERMINATE),
+  `automaticRestart` (false), `enableSecureBoot` (false) and `creationTimestamp` (START within 60 s). run.json's
+  `gce_machine_type` and `gce_zone`, which 05-workloads.sh reads from the VM's metadata server, must be the plan's and
+  equal the record's. No record, an unreadable one or any difference: the session lands as not passing with each
+  reason. What lands is `launch-check.json`: those fields, the status and the termination time, names only, so the
+  project id in gcloud's URLs never reaches the public repo. The contract test requires it on a committed run.
 - **A failed or partial session** lands in `results/real-vm/not-passing/<run_id>/` with its problems in `LANDING.json`;
   it is published, it costs what it cost, and it never turns the contract test red. A session is landed once: the same
   bytes again change nothing, different bytes (or the other place) under the same run id are refused.

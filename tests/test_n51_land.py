@@ -14,10 +14,11 @@ import shutil
 import stat
 import tarfile
 import zipfile
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+import yaml
 from test_n51_real_run import (
     CAP_USD,
     COST_TOLERANCE,
@@ -48,6 +49,31 @@ def iso(t: float) -> str:
 START = iso(T0 - 4200)  # launch: 70 min before the first measured phase
 END = iso(T0 + 140 + 900)  # termination: 15 min after the last phase; 5240 s = 1.46 h = $1.06
 NOW = datetime.fromtimestamp(T0 + 140 + 1200, UTC)
+PROJECT = "example-project-4711"  # appears only in the URLs gcloud prints; must never be landed (public repo)
+
+
+def gcloud_time(t: float) -> str:
+    """creationTimestamp as gcloud prints it: milliseconds and a Pacific offset."""
+    return datetime.fromtimestamp(t, timezone(timedelta(hours=-8))).isoformat(timespec="milliseconds")
+
+
+def launch_record(**over) -> dict:
+    """What the README's launch check tees into launch-check.yaml (gcloud compute instances describe, yaml)."""
+    base = "https://www.googleapis.com/compute/v1/projects/" + PROJECT
+    rec = {"creationTimestamp": gcloud_time(T0 - 4200 + 20),
+           "machineType": f"{base}/zones/us-central1-a/machineTypes/g2-standard-4", "name": "gcs-n51",
+           "resourceStatus": {"scheduling": {"terminationTimestamp": gcloud_time(T0 - 4200 + 14460)}},
+           "scheduling": {"automaticRestart": False, "instanceTerminationAction": "DELETE",
+                          "maxRunDuration": {"seconds": "14400"}, "onHostMaintenance": "TERMINATE",
+                          "preemptible": False, "provisioningModel": "STANDARD"},
+           "shieldedInstanceConfig": {"enableIntegrityMonitoring": True, "enableSecureBoot": False,
+                                      "enableVtpm": True},
+           "status": "RUNNING", "zone": f"{base}/zones/us-central1-a"}
+    return rec | over
+
+
+def launch_yaml(rec: dict | None = None) -> str:
+    return yaml.safe_dump(launch_record() if rec is None else rec, default_flow_style=False, sort_keys=True)
 
 
 # ---- builders ------------------------------------------------------------------------------------------------
@@ -78,11 +104,12 @@ def run_meta(**over) -> dict:
             "instance_type": "g2-standard-4", "region": "us-central1", "gpu_name": "NVIDIA L4", "hourly_usd": 0.7068,
             "driver_version": P["GCS_DRIVER_VERSION"], "exporter_digest": P["GCS_DCGM_EXPORTER_DIGEST"],
             "container_toolkit_version": P["GCS_NCT_VERSION"].split("-")[0],
-            "cuda_version": f"Cuda compilation tools, release {P['GCS_CUDA_RELEASE']}, V13.5.37",
+            "cuda_version": f"Cuda compilation tools, release {P['GCS_CUDA_RELEASE']}, V13.5.79",
             "exporter_image": P["GCS_DCGM_EXPORTER_IMAGE"],
             "exporter_repo_digest": "nvcr.io/nvidia/k8s/dcgm-exporter@" + P["GCS_DCGM_EXPORTER_DIGEST"],
             "code_sha": "0123456789abcdef0123456789abcdef01234567", "docker_version": "27.5.1",
-            "model": P["GCS_VLLM_MODEL"], "kernel": "6.14.0-1000-gcp", "os": "Ubuntu 24.04.3 LTS"}
+            "model": P["GCS_VLLM_MODEL"], "kernel": "6.14.0-1000-gcp", "os": "Ubuntu 24.04.3 LTS",
+            "gce_machine_type": "g2-standard-4", "gce_zone": "us-central1-a"}
     return meta | over
 
 
@@ -105,6 +132,7 @@ def build_incoming(base: Path) -> Path:
     (run / ".capture-stop").write_text("")
     (run / "comparison.json").write_text(json.dumps(realvm.compare(run)))
     (inc / "step0-safeguard.txt").write_text(step0_text())
+    (inc / "launch-check.yaml").write_text(launch_yaml())
     return inc
 
 
@@ -183,8 +211,16 @@ def test_a_complete_session_passes_and_lands_where_the_contract_test_looks(env):
     assert r.dest == passing_dest(env) and not failing_dest(env).exists()
     landed = tree(passing_dest(env))
     want = {k.split("/", 1)[1]: v for k, v in before.items() if k.startswith(RUN + "/")} | {
-        "step0-safeguard.txt": before["step0-safeguard.txt"]}
+        "step0-safeguard.txt": before["step0-safeguard.txt"], "launch-check.json": landed["launch-check.json"]}
     assert landed == want  # every file byte for byte, the step-0 evidence beside them, nothing else
+    rec = json.loads((passing_dest(env) / "launch-check.json").read_text())  # the cloud's launch record, reduced
+    assert rec == {"creation_timestamp": launch_record()["creationTimestamp"], "machine_type": "g2-standard-4",
+                   "zone": "us-central1-a", "provisioning_model": "STANDARD", "instance_termination_action": "DELETE",
+                   "max_run_duration_s": 14400, "on_host_maintenance": "TERMINATE", "automatic_restart": False,
+                   "enable_secure_boot": False, "status": "RUNNING",
+                   "termination_timestamp": launch_record()["resourceStatus"]["scheduling"]["terminationTimestamp"]}
+    for p in passing_dest(env).rglob("*"):  # gcloud's URLs carry the project id: it never reaches the repo
+        assert p.name != "launch-check.yaml" and (p.is_dir() or PROJECT.encode() not in p.read_bytes()), p
     assert tree(env["inc"]) == before  # the input is never touched
     modes = {stat.S_IMODE(p.stat().st_mode) for p in passing_dest(env).rglob("*") if p.is_file()}
     assert modes == {0o644}  # nothing from the input keeps an execute bit
@@ -261,7 +297,9 @@ def test_an_archive_lands_exactly_like_the_folder(env, kind, style):
     assert (r.status, r.problems) == ("PASS", [])
     want = tree(env["inc"])
     got = tree(passing_dest(env))
-    assert {f"{RUN}/{k}" for k in got if k != "step0-safeguard.txt"} | {"step0-safeguard.txt"} == set(want)
+    top = {"step0-safeguard.txt", "launch-check.json"}
+    assert {f"{RUN}/{k}" for k in got if k not in top} | {"step0-safeguard.txt", "launch-check.yaml"} == set(want)
+    assert top <= set(got)
 
 
 def test_an_old_format_tar_member_is_still_a_file(env):
@@ -490,6 +528,22 @@ def test_the_step0_name_must_be_a_file(env):
         land(env)
 
 
+def test_the_launch_record_name_must_be_a_file(env):
+    (env["inc"] / "launch-check.yaml").unlink()
+    (env["inc"] / "launch-check.yaml").mkdir()
+    with pytest.raises(landvm.Refused, match="unexpected layout"):
+        land(env)
+    nothing_landed(env)
+
+
+def test_a_symlinked_launch_record_is_refused(env):
+    (env["inc"] / "launch-check.yaml").unlink()
+    (env["inc"] / "launch-check.yaml").symlink_to("/etc/hosts")
+    with pytest.raises(landvm.Refused, match="symlink"):
+        land(env)
+    nothing_landed(env)
+
+
 # folders: the same refusals, by lstat
 def test_a_symlink_anywhere_in_a_folder_is_refused(env):
     where = {"run folder entry": env["run"] / "link.log", "deep entry": env["run"] / "ibench" / "link",
@@ -706,6 +760,7 @@ RUN_JSON_KEYS = {  # key -> a wrong value
     "hourly_usd": 0.8048, "simulated": True, "synthetic_workload": False,
     "run_id": "realvm-gcp-g2-standard-4-20270101T000000Z",
     "code_sha": "unknown",
+    "gce_machine_type": "g2-standard-8", "gce_zone": "us-east1-b",  # D-26: what the VM's metadata server said
 }
 
 
@@ -1154,6 +1209,196 @@ def test_a_single_step0_run_is_a_warning_not_a_failure(env):
     assert r.status == "PASS" and any("after the reboot" in w for w in r.warnings), r.warnings
 
 
+# ---- the cloud's own launch record (D-26) ------------------------------------------------------------------------------
+
+def set_launch(env, rec: dict | None = None, text: str | None = None):
+    (env["inc"] / "launch-check.yaml").write_text(text if text is not None else launch_yaml(rec))
+
+
+def sched(**kw):
+    return lambda r: r | {"scheduling": r["scheduling"] | kw}
+
+
+def drop_path(rec: dict, path: str) -> dict:
+    rec = json.loads(json.dumps(rec))
+    *parents, last = path.split(".")
+    d = rec
+    for k in parents:
+        d = d[k]
+    d.pop(last)
+    return rec
+
+
+# field -> (where it sits in gcloud's record, a wrong value, a needle the problem must show)
+LAUNCH_CASES = {
+    "machineType": ("machineType", lambda r: r | {"machineType": r["machineType"].replace("g2-standard-4", "g2-standard-8")},
+                    "'g2-standard-8'"),
+    "zone": ("zone", lambda r: r | {"zone": r["zone"].replace("us-central1-a", "us-central1-f")}, "'us-central1-f'"),
+    "provisioningModel": ("scheduling.provisioningModel", sched(provisioningModel="SPOT"), "'SPOT'"),
+    "instanceTerminationAction": ("scheduling.instanceTerminationAction", sched(instanceTerminationAction="STOP"),
+                                  "'STOP'"),
+    "maxRunDuration": ("scheduling.maxRunDuration", sched(maxRunDuration={"seconds": "28800"}), "28800"),
+    "onHostMaintenance": ("scheduling.onHostMaintenance", sched(onHostMaintenance="MIGRATE"), "'MIGRATE'"),
+    "automaticRestart": ("scheduling.automaticRestart", sched(automaticRestart=True), "True"),
+    "enableSecureBoot": ("shieldedInstanceConfig.enableSecureBoot",
+                         lambda r: r | {"shieldedInstanceConfig": r["shieldedInstanceConfig"] | {"enableSecureBoot": True}},
+                         "True"),
+    "creationTimestamp": ("creationTimestamp", lambda r: r | {"creationTimestamp": gcloud_time(T0 - 4200 + 600)},
+                          "600 s"),
+}
+
+
+def test_the_launch_checks_are_exactly_these():
+    assert set(landvm.LAUNCH_CHECKS) == set(LAUNCH_CASES)
+    assert landvm.LAUNCH_FILE == "launch-check.yaml" and landvm.LAUNCH_JSON == "launch-check.json"
+    assert landvm.LAUNCH_ZONES == ("us-central1-a", "us-central1-b", "us-central1-c")
+    assert landvm.MAX_RUN_S == 14400 and landvm.LAUNCH_MAX_BYTES == 64 * 1024
+
+
+@pytest.mark.parametrize("field", sorted(LAUNCH_CASES))
+def test_a_launch_record_that_differs_from_the_plan_is_a_problem_naming_the_field(env, field):
+    _, edit, needle = LAUNCH_CASES[field]
+    p = problems_after(env, lambda: set_launch(env, edit(launch_record())))
+    assert has(p, "launch-check.yaml", field, needle), p
+    rec = json.loads((failing_dest(env) / "launch-check.json").read_text())  # still landed, reduced, labelled
+    assert PROJECT not in json.dumps(rec) and not (failing_dest(env) / "launch-check.yaml").exists()
+
+
+@pytest.mark.parametrize("field", sorted(LAUNCH_CASES))
+def test_a_launch_record_missing_a_field_is_a_problem_naming_it(env, field):
+    path, _, _ = LAUNCH_CASES[field]
+    p = problems_after(env, lambda: set_launch(env, drop_path(launch_record(), path)))
+    assert has(p, "launch-check.yaml", field, "missing"), p
+
+
+@pytest.mark.parametrize("field,lookalike", [
+    ("maxRunDuration", {"seconds": "14400.0"}), ("maxRunDuration", {"seconds": True}), ("maxRunDuration", "4h"),
+    ("automaticRestart", "false"), ("automaticRestart", 0), ("instanceTerminationAction", "delete"),
+    ("onHostMaintenance", ["TERMINATE"])])
+def test_a_launch_value_that_only_looks_right_is_still_wrong(env, field, lookalike):
+    rec = launch_record()
+    rec["scheduling"] = rec["scheduling"] | {field: lookalike}
+    if isinstance(lookalike, list):  # a list is not the plain gcloud yaml this tool reads at all
+        p = problems_after(env, lambda: set_launch(env, rec))
+        assert has(p, "launch-check.yaml", "list"), p
+        return
+    p = problems_after(env, lambda: set_launch(env, rec))
+    assert has(p, "launch-check.yaml", field), p
+
+
+def test_secure_boot_missing_with_its_whole_section_is_a_problem(env):
+    rec = launch_record()
+    rec.pop("shieldedInstanceConfig")
+    p = problems_after(env, lambda: set_launch(env, rec))
+    assert has(p, "launch-check.yaml", "enableSecureBoot", "missing"), p
+
+
+@pytest.mark.parametrize("zone", ["us-central1-a", "us-central1-b", "us-central1-c"])
+def test_each_l4_zone_of_the_region_passes_when_the_vm_agrees(env, zone):
+    base = "https://www.googleapis.com/compute/v1/projects/" + PROJECT
+    set_launch(env, launch_record(zone=f"{base}/zones/{zone}",
+                                  machineType=f"{base}/zones/{zone}/machineTypes/g2-standard-4"))
+    edit_json(env["run"] / "run.json", gce_zone=zone)
+    r = land(env)
+    assert (r.status, r.problems) == ("PASS", [])
+    assert json.loads((passing_dest(env) / "launch-check.json").read_text())["zone"] == zone
+
+
+def test_the_maximum_run_duration_may_be_a_number_too(env):
+    set_launch(env, sched(maxRunDuration={"seconds": 14400})(launch_record()))
+    assert land(env).status == "PASS"
+
+
+def test_the_vm_and_the_launch_record_must_agree_on_the_zone_and_machine_type(env):
+    """D-26: run.json's gce_* come from the VM's metadata server; the launch record from the laptop. Both must be the
+    one VM."""
+    base = "https://www.googleapis.com/compute/v1/projects/" + PROJECT
+    set_launch(env, launch_record(zone=f"{base}/zones/us-central1-b"))  # the record says b, the VM says a
+    r = land(env)
+    assert r.status == "NOT-PASSING" and has(r.problems, "gce_zone", "'us-central1-a'", "launch-check.yaml",
+                                              "'us-central1-b'"), r.problems
+    wipe(env)
+    set_launch(env)
+    edit_json(env["run"] / "run.json", gce_machine_type="g2-standard-8")
+    r = land(env)
+    assert has(r.problems, "gce_machine_type", "launch-check.yaml", "'g2-standard-4'"), r.problems
+
+
+@pytest.mark.parametrize("offset,ok", [(-61, False), (-60, True), (0, True), (60, True), (61, False)])
+def test_start_must_be_the_launch_records_creation_time_within_a_minute(env, offset, ok):
+    set_launch(env, launch_record(creationTimestamp=gcloud_time(T0 - 4200 + offset)))
+    r = land(env)
+    assert has(r.problems, "launch-check.yaml", "creationTimestamp") is not ok, r.problems
+    assert (r.status == "PASS") is ok
+
+
+def test_a_creation_time_without_a_zone_or_not_a_time_is_a_problem(env):
+    for bad in ("2027-01-15T07:00:00", "yesterday", "2027-13-40T99:00:00Z"):
+        wipe(env)
+        set_launch(env, launch_record(creationTimestamp=bad))
+        assert has(land(env).problems, "launch-check.yaml", "creationTimestamp"), bad
+
+
+def test_a_session_without_the_launch_record_lands_as_not_passing(env):
+    p = problems_after(env, lambda: (env["inc"] / "launch-check.yaml").unlink())
+    assert has(p, "launch-check.yaml", "missing", "README"), p
+    assert not (failing_dest(env) / "launch-check.json").exists()
+
+
+LAUNCH_UNREADABLE = {  # why -> the file's text
+    "anchor": "scheduling: &s\n  automaticRestart: false\n",
+    "alias": "a: 1\nb: *x\n",
+    "tag": "creationTimestamp: !!python/object:os.system 'x'\n",
+    "list": "scheduling:\n- automaticRestart: false\n",
+    "flow": "scheduling: {automaticRestart: false}\n",
+    "block scalar": "status: |\n  RUNNING\n",
+    "duplicate": "status: RUNNING\nstatus: STOPPED\n",
+    "tab": "scheduling:\n\tautomaticRestart: false\n",
+    "indent": "scheduling:\n  automaticRestart: false\n   onHostMaintenance: TERMINATE\n",
+    "not a mapping": "just some words\n",
+    "empty": "",
+    "UTF-8": None,  # bytes below
+    "64 KiB": None,
+    "too deep": "a:\n  b:\n    c:\n      d:\n        e: 1\n",
+    "second document": "status: RUNNING\n---\nstatus: STOPPED\n",
+}
+
+
+@pytest.mark.parametrize("why", sorted(LAUNCH_UNREADABLE))
+def test_a_launch_record_that_is_not_plain_gcloud_yaml_is_a_problem_not_a_crash(env, why):
+    f = env["inc"] / "launch-check.yaml"
+    if why == "UTF-8":
+        f.write_bytes(b"status: \xff\xfe RUNNING\n")
+    elif why == "64 KiB":
+        f.write_text(launch_yaml() + "".join(f"k{i}: {'x' * 60}\n" for i in range(1100)))
+    else:
+        f.write_text(LAUNCH_UNREADABLE[why])
+    r = land(env)
+    assert r.status == "NOT-PASSING" and has(r.problems, "launch-check.yaml", why), r.problems
+    assert not (failing_dest(env) / "launch-check.json").exists()  # nothing derived from a record it cannot read
+    assert not has(r.problems, "cannot be read: "), r.problems  # named, never a crash inside a check
+
+
+def test_the_parser_reads_what_gcloud_prints(env):
+    """gcloud's yaml: an optional document start, quoted int64 strings, 'single' and "double" quotes, comments."""
+    text = ("---\n# gcloud compute instances describe gcs-n51\n" + launch_yaml()
+            .replace("status: RUNNING", 'status: "RUNNING"  # quoted twice'))
+    set_launch(env, text=text)
+    r = land(env)
+    assert (r.status, r.problems) == ("PASS", [])
+
+
+def test_the_landed_launch_record_is_identical_on_a_re_run(env):
+    land(env)
+    first = (passing_dest(env) / "launch-check.json").read_bytes()
+    again = land(env)
+    assert any("already landed" in n for n in again.notes)
+    assert (passing_dest(env) / "launch-check.json").read_bytes() == first
+    set_launch(env, launch_record(status="STOPPING"))  # a different launch record is a different landing
+    with pytest.raises(landvm.Refused, match="already landed"):
+        land(env)
+
+
 # ---- timestamps ------------------------------------------------------------------------------------------------------
 
 def test_a_session_that_does_not_contain_its_own_phases_is_a_problem(env):
@@ -1223,7 +1468,9 @@ def launch_command() -> str:
 
 def test_the_readme_launch_command_carries_the_cloud_side_cap_and_the_plan():
     cmd = launch_command()
-    for flag in ("--machine-type=g2-standard-4", "--zone=us-central1-", "--provisioning-model=STANDARD",
+    assert "ZONE=us-central1-a VM=gcs-n51" in readme_section("Launch")  # what $ZONE and $VM are below
+    assert cmd.startswith("gcloud compute instances create $VM ")
+    for flag in ("--machine-type=g2-standard-4", "--zone=$ZONE", "--provisioning-model=STANDARD",
                  "--maintenance-policy=TERMINATE", "--no-restart-on-failure", "--max-run-duration=4h",
                  "--instance-termination-action=DELETE", "--image-family=ubuntu-2404-lts-amd64",
                  "--image-project=ubuntu-os-cloud", "--boot-disk-size=100GB", "--boot-disk-type=pd-balanced",
@@ -1238,8 +1485,78 @@ def test_the_readme_teardown_deletes_everything_the_launch_made():
     for cmd in ("gcloud compute instances delete gcs-n51", "--delete-disks=all", "gcloud compute disks list",
                 "gcloud compute addresses list", "gcloud compute snapshots list",
                 "gcloud compute images list --no-standard-images", "gcloud compute firewall-rules delete gcs-n51-ssh",
-                "gcloud compute networks subnets delete gcs-n51-subnet", "gcloud compute networks delete gcs-n51-net"):
+                "gcloud compute networks subnets delete gcs-n51-subnet", "gcloud compute networks delete gcs-n51-net",
+                # M1: a console launch can attach the default snapshot schedule; its snapshots and policy are billed
+                "gcloud compute snapshots delete", "gcloud compute resource-policies list",
+                "gcloud compute resource-policies delete", "--region=us-central1",
+                # minor 5: the SSH key gcloud put in the project's metadata
+                "gcloud compute project-info remove-metadata --keys=ssh-keys"):
         assert cmd in s7, cmd
+    assert s7.index("gcloud compute snapshots list") < s7.index("gcloud compute snapshots delete")
+    assert s7.index("gcloud compute resource-policies list") < s7.index("gcloud compute resource-policies delete")
+
+
+def readme_section(title: str) -> str:
+    readme = (ROOT / "runbook" / "README.md").read_text()
+    start = readme.index(f"## {title}")
+    return readme[start:readme.index("\n## ", start + 5)]
+
+
+def test_the_readme_launch_check_tees_the_record_the_tool_reads():
+    """D-26: the launch check saves gcloud's own record of the VM into the incoming folder, and lists what to see."""
+    launch = readme_section("Launch")
+    check = launch[launch.index("**Check the cap is set**"):]
+    cmd = re.search(r"gcloud compute instances describe .*?(?=\n\S|\n```)", check, re.DOTALL).group(0)
+    cmd = " ".join(cmd.replace("\\\n", " ").split())
+    for field in ("creationTimestamp", "machineType", "zone", "status", "scheduling", "shieldedInstanceConfig",
+                  "resourceStatus.scheduling.terminationTimestamp"):
+        assert field in cmd, field
+    assert cmd.endswith('| tee "$IN/launch-check.yaml"') and "--format=" in cmd and "yaml(" in cmd
+    expected = " ".join(check.split())
+    for text in ("instanceTerminationAction: DELETE", "seconds: '14400'", "onHostMaintenance: TERMINATE",
+                 "automaticRestart: false", "enableSecureBoot: false", "provisioningModel: STANDARD",
+                 "g2-standard-4", "us-central1-"):
+        assert text in expected, text
+
+
+def test_the_readme_sets_zone_vm_and_in_once_at_launch_for_steps_6_to_8():
+    launch = readme_section("Launch")
+    first = launch.index("gcloud compute instances create")
+    for var in ("ZONE=us-central1-a", "VM=gcs-n51", 'IN="$(mktemp -d)"'):
+        assert var in launch[:first], var
+    assert "same shell" in " ".join(launch.split())
+    assert "--zone=$ZONE" in launch and "gcloud compute instances create $VM" in launch
+    s6, s8 = readme_step(6), readme_step(8)
+    assert "$IN" in s6 and "launch-check.yaml" in s6 and 'DIR="$IN"' in s8
+    for s in (readme_step(6), readme_step(7), readme_step(8)):
+        assert "IN=$(mktemp" not in s and 'IN="$(mktemp' not in s  # never re-made after the launch check filled it
+
+
+def test_the_readme_launches_with_gcloud_first_and_the_console_takes_no_backups():
+    launch = readme_section("Launch")
+    assert launch.index("gcloud compute instances create") < launch.index("The console way")
+    console = " ".join(launch[launch.index("The console way"):].split())
+    assert "Data protection" in console and '"No backups"' in console
+    assert "https://cloud.google.com/compute/docs/disks/default-backup" in console and "snapshot" in console
+
+
+def test_the_readme_small_fixes_are_in_place():
+    readme = (ROOT / "runbook" / "README.md").read_text()
+    flat = " ".join(readme.split())
+    assert "MYIP=$(curl -4 -fsS https://ifconfig.me)" in readme  # an IPv4 for a /32 rule, not an IPv6
+    for line in readme.splitlines():  # every gcloud ssh and scp gives its key a short life
+        if re.match(r"\s*gcloud compute (ssh|scp) ", line):
+            assert "--ssh-key-expire-after=8h" in line, line
+    assert "-i ~/.ssh/google_compute_engine" in readme and "user name gcloud prints" in flat
+    assert "Welcome page" in flat and "Activate" in flat
+    assert "https://cloud.google.com/compute/docs/regions-zones/gpu-regions-zones" in readme
+    assert "compute/docs/gpus/gpu-regions-zones" not in readme
+    assert "3 h 30 min" in flat and "step 6 now" in flat
+    assert "--termination-time" in flat and "gcloud components update" in readme
+    launch = readme_section("Launch")
+    assert launch.index("gcloud components update") < launch.index("gcloud compute instances create")
+    assert "default-allow-ssh" in flat and "0.0.0.0/0" in flat
+    assert "gcloud compute firewall-rules delete default-allow-ssh" in readme  # optional, the owner's choice
 
 
 def loud(r) -> str:
@@ -1247,7 +1564,8 @@ def loud(r) -> str:
 
 
 @pytest.mark.parametrize("hours,usd,over_plan,over_cap", [
-    (2.5, 1.81, False, False), (2.52, 1.83, True, False), (4.0, 2.90, True, False), (4.02, 2.92, True, True)])
+    (2.5, 1.81, False, False), (2.52, 1.83, True, False), (4.0, 2.90, True, False), (4.02, 2.92, True, False),
+    (4.08, 2.96, True, False), (4.09, 2.97, True, True)])
 def test_the_plan_and_the_session_cap_are_each_a_loud_warning_at_their_own_line(env, hours, usd, over_plan, over_cap):
     r = land(env, end=hours_end(hours))
     assert r.cost["row_hours"] == hours and r.cost["usd"] == usd, r.cost
@@ -1309,6 +1627,36 @@ def test_a_session_already_in_the_log_is_not_counted_twice(env):
     assert again.cost["total_usd"] == pytest.approx(1.06) and again.cost["prior_usd"] == 0
     assert again.row is None and any("already has a row" in n for n in again.notes), again.notes
     assert "not drafting a second row" in again.render()
+
+
+NOLANDING = "realvm-gcp-g2-standard-4-20270110T090000Z-nolanding"  # a paid session that produced no run folder
+
+
+def test_a_paid_session_that_never_landed_counts_toward_the_repo_cap(env):
+    """M2: a session that was paid for but produced no run folder is logged under its launch stamp with -nolanding, and
+    every sum counts it (the run-id key is what keeps a row from being counted twice)."""
+    assert landvm.NOLANDING_SUFFIX == "-nolanding" and NOLANDING.endswith(landvm.NOLANDING_SUFFIX)
+    assert not landvm.RUN_DIR_RE.fullmatch(NOLANDING)  # it can never be mistaken for a run folder
+    log = env["root"] / "docs" / "compute-log.md"
+    log.write_text(LOG_HEADER + log_row(NOLANDING, 2.90, 4.0))
+    r = land(env)
+    assert r.cost["prior_usd"] == pytest.approx(2.90) and r.cost["total_usd"] == pytest.approx(3.96)
+    wipe(env)
+    log.write_text(LOG_HEADER + log_row(NOLANDING, 2.90, 4.0) + log_row(NOLANDING.replace("0110", "0111"), 2.90, 4.0)
+                   + log_row("realvm-gcp-g2-standard-4-20270112T090000Z", 2.90, 4.0))
+    r = land(env)  # 3 x 2.90 + 1.06 = 9.76: under; one more nolanding session and it is over
+    assert r.cost["prior_usd"] == pytest.approx(8.70) and not any("REPO CAP" in w for w in r.warnings)
+    wipe(env)
+    log.write_text(log.read_text() + log_row(NOLANDING.replace("0110", "0113"), 0.50, 0.69))
+    assert any("REPO CAP" in w for w in land(env).warnings)
+
+
+def test_the_readme_and_spec_say_how_a_session_with_no_landing_is_logged():
+    s7, s8 = readme_step(7), readme_step(8)
+    spec = " ".join((ROOT / "specs" / "N5.1-realvm" / "spec.md").read_text().split())
+    for text in (s7 + s8, spec):
+        assert "realvm-gcp-g2-standard-4-<launch UTC stamp>-nolanding" in text
+    assert "counted" in " ".join(s8.split()) and "$10" in s8
 
 
 def test_earlier_sessions_in_results_are_a_warning(env):
@@ -1482,8 +1830,21 @@ def test_the_make_target_exists_and_passes_its_arguments(tmp_path):
 def test_the_module_cannot_run_or_import_anything_from_its_input():
     src = (ROOT / "src" / "gcs" / "landvm.py").read_text()
     for banned in ("subprocess", "os.system", "os.exec", "os.spawn", "os.popen", "eval(", "exec(", "importlib", "__import__",
-                   "pickle", "marshal", "yaml", "runpy", "shell=", "extractall", "extract(", "tempfile.mktemp"):
+                   "pickle", "marshal", "import yaml", "from yaml", "yaml.", "runpy", "shell=", "extractall",
+                   "extract(", "tempfile.mktemp", "ctypes", "socket", "urllib"):
         assert banned not in src, banned  # it prints git commands; with no subprocess it cannot run git
+    # every import, read from the code itself: the standard library's data modules and gcs.realvm, nothing else. The
+    # launch record is read by the module's own small parser, not by a YAML library (D-26).
+    import ast
+    imported = set()
+    for node in ast.walk(ast.parse(src)):
+        if isinstance(node, ast.Import):
+            imported |= {a.name for a in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            imported.add(node.module)
+    assert imported == {"__future__", "argparse", "hashlib", "json", "lzma", "os", "re", "shutil", "stat", "sys",
+                        "tarfile", "tempfile", "zipfile", "zlib", "dataclasses", "datetime", "itertools", "pathlib",
+                        "gcs"}, imported
 
 
 def test_a_script_in_the_input_is_copied_as_text_and_never_executed(env):
@@ -1523,6 +1884,19 @@ def test_the_readme_step1_rerun_keeps_the_evidence_file():
     step1 = readme_step(1)
     assert "sudo bash runbook/00-safeguard.sh" in step1.split("sudo reboot", 1)[1]
     assert "step0-safeguard.txt" in step1.split("sudo reboot", 1)[1]
+
+
+def test_the_em_decision_on_the_launch_record_is_recorded():
+    d = (ROOT / "docs" / "decisions.md").read_text()
+    assert d.index("## D-26") < d.index("## Owner-written decisions")
+    d26 = " ".join(d.split("## D-26")[1].split("\n## ")[0].split())
+    assert "Decided by:** engineering manager (the orchestrating session" in d26 and "not the owner" in d26
+    for text in ("launch-check.yaml", "launch-check.json", "metadata server", "gce_machine_type", "gce_zone",
+                 "NOT PASSING", "project id"):
+        assert text in d26, text
+    spec = " ".join((ROOT / "specs" / "N5.1-realvm" / "spec.md").read_text().split())
+    for f in landvm.LAUNCH_CHECKS:
+        assert f in d26 and f in spec, f
 
 
 def test_the_decision_and_run_state_record_the_tool():

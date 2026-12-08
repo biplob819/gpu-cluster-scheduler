@@ -113,9 +113,8 @@
   for the GPU VM after the upgrade; the console's exact metric name for "GPUs (all regions)"; the console labels for
   host maintenance and automatic restart; whether the cloud cap's automatic deletion appears in
   `gcloud compute operations list`.
-- The landing tool checks the step-0 (in-VM) evidence but not the cloud-side cap; the README's launch check covers the
-  cap by hand. Whether the tool should also require the `gcloud compute instances describe` output is open for the
-  engineering manager.
+- The landing tool checks the step-0 (in-VM) evidence and, since D-26 (engineering manager, 2026-12-08), the cloud's
+  own launch record (`launch-check.yaml` from the launch check), cross-checked against the VM's metadata server.
 - **Pre-run review (L-9)** before any money is spent. Points a reviewer should check against the vendors' docs on
   the day: `nvidia-driver-pinning-620.70.10` + `nvidia-open` on the Google Cloud Ubuntu kernel; the cuda-samples v13.5 single-sample
   CMake build and where its binary lands (the script searches the build dir); the vLLM image's `hf` CLI for the
@@ -132,3 +131,18 @@
 - Owner go, 2026-12-06: ONE paid session on AWS g6.xlarge (1x L4, us-east-1, $0.8048/h), about 2 h, planned ~$2.05, auto-shutdown cap ~$3.28. Repo cap $10, workspace cap $30, $0 spent before this session. A second session needs a new go.
 - **Superseded, 2026-12-08:** the owner moved the session to Google Cloud (D-25: "Now - I want to use GCP instead of AWS, guide step by step"). The AWS go above does not carry over; no AWS session ran and $0 has been spent. **Awaiting owner's go for the GCP session** (one g2-standard-4 session in us-central1, about $1.81 planned, $2.90 cloud-side cap). The pre-run review (L-9) must be repeated for the GCP steps before money is spent.
 - GC-05 stays `building` until the real results and the compute-log row are committed and a verifier passes them.
+
+## Pre-run review of a8de0db (2026-12-08): NOT READY, fixed
+- B1 (blocking): the DKMS build had no compiler (dkms only Recommends gcc; `--no-install-recommends`). Step 1 now
+  installs `gcc make` and checks `dkms status` before asking for the reboot (L-17).
+- EM decision D-26: the landing requires the cloud's launch record; 05-workloads.sh records `gce_machine_type` and
+  `gce_zone` from the metadata server; landvm cross-checks them.
+- M1: gcloud is the launch path, the console path says "No backups", step 7 deletes snapshots and resource policies.
+  M2: a paid session with no run folder is logged as `realvm-gcp-g2-standard-4-<launch UTC stamp>-nolanding` and
+  counted. Minors 1 to 11 done (CUDA pin 13.5.1-1, cap slack 5 min, `curl -4`, one shell for Launch to step 8, SSH key
+  expiry and removal, "Activate", the zones link, the 3 h 30 min rule, why `--max-run-duration`, `gcloud components
+  update`, the optional `default-allow-ssh` note).
+- Not verifiable from a laptop: which compiler the image's kernel on the day was built with (Ubuntu's noble GCP
+  kernel is now 7.0; plain `gcc` is gcc-13); the dkms check stops the run before the reboot if the build fails, and
+  README step 1 says where the log is.
+- **Awaiting owner's go for the GCP session**, after a fresh pre-run review of these fixes (L-9).

@@ -83,7 +83,8 @@ leaves room for both.
    https://cloud.google.com/billing/docs/how-to/budgets-spend-caps), and they do not stop persistent resources anyway.
 5. `05-workloads.sh` refuses to start unless an auto-shutdown is scheduled, and step 8 checks the step-0 evidence.
 6. Right after launch, the laptop check below confirms the cap is set (`DELETE`, `14400` s, `TERMINATE`); if not,
-   delete the VM at once and launch again.
+   delete the VM at once and launch again. It saves gcloud's own record of the VM (`launch-check.yaml`), and step 8
+   lands a session as not passing without it or if it differs from the plan (D-26).
 
 **Other providers checked (history and fallback; not the plan):**
 
@@ -101,9 +102,11 @@ leaves room for both.
 2. **Pre-run review (L-9):** a fresh reviewer reads `versions.env`, the scripts and this README against the vendors'
    current docs before any money is spent.
 3. **A paid Cloud Billing account.** While a billing account is a Free Trial account "you can't ... Add GPUs to your
-   VM instances ... Request a quota increase" (https://cloud.google.com/free/docs/free-cloud-features). Upgrade it to
-   a paid billing account first (console: Billing, then the upgrade button on the Free Trial banner or the account
-   overview). After the upgrade, "Your remaining credit is available for use on products and services covered by the
+   VM instances ... Request a quota increase" (https://cloud.google.com/free/docs/free-cloud-features, last updated
+   2026-12-04, fetched 2026-12-08). Upgrade it to a paid billing account first: open the console's **Welcome page**,
+   click **Activate** in its toolbar, then **Activate** again in the confirmation dialog (same page; if there is no
+   Activate button, check that the account is a Free Trial account and that you are its Billing Account
+   Administrator). After the upgrade, "Your remaining credit is available for use on products and services covered by the
    Free Trial, but they must be consumed within the original 90 days period from your sign-up date", and "Your payment
    method is charged for any usage that exceeds your remaining credit". Whether the remaining credit pays for this GPU
    VM is not stated there: **owner to confirm** on the billing report after the session. Plan as if it is paid in cash.
@@ -125,7 +128,7 @@ leaves room for both.
 8. **A network that only your IP can reach.** The `default` network's pre-populated `default-allow-ssh` rule allows
    SSH from 0.0.0.0/0 (https://cloud.google.com/firewall/docs/firewalls), so the VM gets its own network instead:
    ```
-   MYIP=$(curl -fsS https://ifconfig.me)   # your public IPv4; check it looks right
+   MYIP=$(curl -4 -fsS https://ifconfig.me)   # your public IPv4 (-4: a /32 rule needs IPv4); check it looks right
    gcloud compute networks create gcs-n51-net --subnet-mode=custom
    gcloud compute networks subnets create gcs-n51-subnet --network=gcs-n51-net --region=us-central1 --range=10.10.0.0/24
    gcloud compute firewall-rules create gcs-n51-ssh --network=gcs-n51-net --direction=INGRESS --action=ALLOW \
@@ -133,18 +136,35 @@ leaves room for both.
    ```
    Nothing else is opened: the DCGM exporter and vLLM listen on 127.0.0.1 only. If your IP changes mid-session,
    `gcloud compute firewall-rules update gcs-n51-ssh --source-ranges=<new-ip>/32`.
+   Leave the `default` network alone: this VM does not use it. Optional, the owner's choice: its `default-allow-ssh`
+   rule is open to 0.0.0.0/0 for any other VM on that network, and if the project has no other use for it,
+   `gcloud compute firewall-rules delete default-allow-ssh` removes it.
 
 ## Launch
 
-G2 (L4) machines are offered in us-central1-a, us-central1-b and us-central1-c, not us-central1-f
-(https://cloud.google.com/compute/docs/gpus/gpu-regions-zones). Zones differ in how much L4 capacity they have on the
-day: if creation fails for lack of resources, try the next zone (and use that zone in every command below).
-
-The gcloud way (laptop, your own credentials):
+**Keep one terminal.** Set these once, here, and run Launch and steps 6 to 8 in the **same shell**: every later
+command uses them. (If the shell is lost, set `ZONE` and `VM` again as below and point `IN` at the folder the launch
+check printed; never make a new `IN`, it holds the launch record.)
 
 ```
-gcloud compute instances create gcs-n51 \
-  --zone=us-central1-a \
+gcloud components update      # the gcloud CLI current before the launch (if it came from a package manager, update it there)
+ZONE=us-central1-a VM=gcs-n51
+IN="$(mktemp -d)"; echo "$IN"   # a fresh, empty folder: the launch record now, the results in step 6
+```
+
+G2 (L4) machines are offered in us-central1-a, us-central1-b and us-central1-c, not us-central1-f
+(https://cloud.google.com/compute/docs/regions-zones/gpu-regions-zones, last updated 2026-12-03, fetched 2026-12-08).
+Zones differ in how much L4 capacity they have on the day: if creation fails for lack of resources, set `ZONE` to the
+next zone and run the command again.
+
+**The clock:** Google Cloud deletes the VM, and the results still on it, 4 h after it started. If 3 h 30 min have
+passed since launch, do step 6 now, whatever step you are on.
+
+The gcloud way is the one to use (laptop, your own credentials); the console way below is a fallback:
+
+```
+gcloud compute instances create $VM \
+  --zone=$ZONE \
   --machine-type=g2-standard-4 \
   --provisioning-model=STANDARD \
   --maintenance-policy=TERMINATE --no-restart-on-failure \
@@ -163,7 +183,11 @@ https://cloud.google.com/sdk/gcloud/reference/compute/instances/create, last upd
   (https://cloud.google.com/compute/docs/gpus/create-gpu-vm-g-series). `--no-restart-on-failure`: a VM that Compute
   Engine stops stays stopped instead of coming back with a fresh 4 h.
 - `--max-run-duration=4h --instance-termination-action=DELETE`: the cloud-side cap (safeguard 1). Format "the number
-  of days, hours, minutes, and seconds followed by d, h, m, and s"; DELETE "Permanently delete the VM".
+  of days, hours, minutes, and seconds followed by d, h, m, and s"; DELETE "Permanently delete the VM". A duration,
+  not `--termination-time`: it counts from the moment the VM enters RUNNING, so it is the same 4 h window as the
+  in-VM deadline, and there is no hand-typed RFC 3339 time to get wrong (`--termination-time` sets the termination
+  timestamp "to your specified time"; https://cloud.google.com/compute/docs/instances/limit-vm-runtime, last updated
+  2026-12-03, fetched 2026-12-08).
 - `--image-family=ubuntu-2404-lts-amd64 --image-project=ubuntu-os-cloud`: the plain Canonical Ubuntu 24.04 LTS image,
   not a Deep Learning VM image (which ships the driver, and which G2 cannot boot from anyway: "You can't use Deep
   Learning VM Images as boot disks for instances that use the G2 machine type").
@@ -177,52 +201,67 @@ https://cloud.google.com/sdk/gcloud/reference/compute/instances/create, last upd
 - No `--network-interface nic-type=GVNIC`: gVNIC is required on G2 only for 50 to 100 Gbps networking, Arm or
   Confidential VMs (https://cloud.google.com/compute/docs/networking/using-gvnic); g2-standard-4 tops out at 10 Gbps,
   so the image's default interface is kept.
+- No backup: the gcloud command attaches no snapshot schedule or backup plan. The project's default backup setting
+  only "specifies which method is preselected by default when you create an instance in the Google Cloud console"
+  (https://cloud.google.com/compute/docs/disks/default-backup, last updated 2026-12-03, fetched 2026-12-08).
 - The L4 pins hold on Google's own support table: G2 (L4) needs driver branch R580 or later (Linux 580.95.05 or later)
   and CUDA 13.0 or later (https://cloud.google.com/compute/docs/gpus/install-drivers-gpu); the runbook pins driver
   620.70.10 and CUDA 13.5.
 
-The console way: Compute Engine, VM instances, Create instance. Name `gcs-n51`; region us-central1, zone
-us-central1-a (or -b, -c). Machine configuration: GPUs, GPU type NVIDIA L4, 1 GPU, machine type `g2-standard-4`. OS
-and storage: Change, Public images, Ubuntu, Ubuntu 24.04 LTS x86/64 (not Ubuntu Pro, not a Deep Learning image),
-Balanced persistent disk, 100 GB, the disk deleted with the instance. Networking: network `gcs-n51-net`, subnet
-`gcs-n51-subnet`, network tag `gcs-n51`, an ephemeral external IPv4. Security: no service account; Shielded VM with
-Secure Boot left unticked. Advanced, availability policies: VM provisioning model Standard; on host maintenance
-terminate the VM; automatic restart off; expand "VM provisioning model advanced settings", select "Set a time limit
-for the VM", time limit type By hours, 4, and in the "On VM termination" list select **Delete** (the default is Stop,
-which would leave the disk billed). Create. (The time-limit labels are quoted from limit-vm-runtime above; the other
-console labels are **owner to confirm** on the day: the console changes more often than the flags.)
+The console way (fallback only): Compute Engine, VM instances, Create instance. Name `gcs-n51`; region us-central1,
+zone us-central1-a (or -b, -c). Machine configuration: GPUs, GPU type NVIDIA L4, 1 GPU, machine type `g2-standard-4`.
+OS and storage: Change, Public images, Ubuntu, Ubuntu 24.04 LTS x86/64 (not Ubuntu Pro, not a Deep Learning image),
+Balanced persistent disk, 100 GB, the disk deleted with the instance. **Data protection: in "Back up your data",
+select "No backups".** The console preselects the project's default backup setting, which for a project that never
+set one is a snapshot schedule (`default-schedule-1`: daily snapshots kept up to 14 days, billed as snapshot
+storage) or a backup plan (https://cloud.google.com/compute/docs/disks/default-backup, fetched 2026-12-08); step 7
+deletes any snapshot or schedule a console launch left. Networking: network `gcs-n51-net`, subnet `gcs-n51-subnet`,
+network tag `gcs-n51`, an ephemeral external IPv4. Security: no service account; Shielded VM with Secure Boot left
+unticked. Advanced, availability policies: VM provisioning model Standard; on host maintenance terminate the VM;
+automatic restart off; expand "VM provisioning model advanced settings", select "Set a time limit for the VM", time
+limit type By hours, 4, and in the "On VM termination" list select **Delete** (the default is Stop, which would leave
+the disk billed). Create. (The time-limit labels are quoted from limit-vm-runtime above and the backup labels from
+default-backup; the other console labels are **owner to confirm** on the day: the console changes more often than
+the flags.)
 
-**Check the cap is set** (laptop, straight after creating it):
+**Check the cap is set** (laptop, straight after creating it). This also saves the cloud's own record of the VM into
+`$IN`, which step 8 checks (D-26):
 
 ```
-gcloud compute instances describe gcs-n51 --zone=us-central1-a \
-  --format="yaml(creationTimestamp,status,scheduling,shieldedInstanceConfig,resourceStatus.scheduling.terminationTimestamp)"
+gcloud compute instances describe $VM --zone=$ZONE \
+  --format="yaml(creationTimestamp,machineType,zone,status,scheduling.automaticRestart,scheduling.instanceTerminationAction,scheduling.maxRunDuration,scheduling.onHostMaintenance,scheduling.provisioningModel,shieldedInstanceConfig.enableSecureBoot,resourceStatus.scheduling.terminationTimestamp)" \
+  | tee "$IN/launch-check.yaml"
 ```
-Expected: `scheduling` shows `automaticRestart: false`, `instanceTerminationAction: DELETE`,
-`maxRunDuration: seconds: '14400'`, `onHostMaintenance: TERMINATE`, `provisioningModel: STANDARD`;
-`shieldedInstanceConfig` shows `enableSecureBoot: false`; `resourceStatus.scheduling.terminationTimestamp` is about
-4 h after `creationTimestamp` (field names from https://cloud.google.com/compute/docs/reference/rest/v1/instances). If
-any differs, delete the VM now (step 7) and launch again.
+Expected: `machineType` ends in `/machineTypes/g2-standard-4`; `zone` ends in `/zones/us-central1-a` (or -b, -c);
+`scheduling` shows `automaticRestart: false`, `instanceTerminationAction: DELETE`, `maxRunDuration:` with
+`seconds: '14400'`, `onHostMaintenance: TERMINATE`, `provisioningModel: STANDARD`; `shieldedInstanceConfig` shows
+`enableSecureBoot: false`; `resourceStatus.scheduling.terminationTimestamp` is about 4 h after `creationTimestamp`
+(field names from https://cloud.google.com/compute/docs/reference/rest/v1/instances). If any differs, delete the VM
+now (step 7) and launch again. Leave `launch-check.yaml` as gcloud wrote it: the URLs in it carry the project id, so
+step 8 lands only the checked fields (`launch-check.json`, names only) and never the file itself.
 
-`creationTimestamp` is the launch time for step 8 (it is printed with a time-zone offset, which step 8 accepts as it
-is). Keep it.
+`creationTimestamp` is the launch time, START for step 8 (it is printed with a time-zone offset, which step 8 accepts
+as it is).
 
 ## Copy the repo to the VM (laptop)
 
-No push needed: copy the committed tree. The first `gcloud compute ssh` or `scp` makes an SSH key for you and adds
-its public half to the project's metadata (https://cloud.google.com/sdk/gcloud/reference/compute/ssh); you log in
-as your laptop user name.
+No push needed: copy the committed tree. The first `gcloud compute ssh` or `scp` makes an SSH key for you
+(`~/.ssh/google_compute_engine`) and adds its public half to the project's metadata
+(https://cloud.google.com/sdk/gcloud/reference/compute/ssh, last updated 2026-12-08, fetched 2026-12-08); with
+`--ssh-key-expire-after=8h` the key stops working by itself 8 h later, and step 7 removes it from the metadata.
 
 ```
-ZONE=us-central1-a VM=gcs-n51
 SRC="$(mktemp -d)/gcs-src.tgz"
 git archive --format=tar.gz -o "$SRC" HEAD
-gcloud compute scp --zone=$ZONE "$SRC" $VM:gcs-src.tgz
-gcloud compute ssh $VM --zone=$ZONE --command="mkdir -p gcs && tar -xzf gcs-src.tgz -C gcs && echo $(git rev-parse HEAD) > gcs/CODE_SHA"
-gcloud compute ssh $VM --zone=$ZONE
+gcloud compute scp --zone=$ZONE --ssh-key-expire-after=8h "$SRC" $VM:gcs-src.tgz
+gcloud compute ssh $VM --zone=$ZONE --ssh-key-expire-after=8h --command="mkdir -p gcs && tar -xzf gcs-src.tgz -C gcs && echo $(git rev-parse HEAD) > gcs/CODE_SHA"
+gcloud compute ssh $VM --zone=$ZONE --ssh-key-expire-after=8h
 cd gcs
 ```
-(Plain `ssh` to the VM's external IP works too once a key is in the metadata; the firewall rule lets only your IP in.)
+gcloud logs you in as your laptop user name and prints it in the prompt (`<user>@gcs-n51`). Plain `ssh` works too,
+with the key gcloud made and the user name gcloud prints:
+`ssh -i ~/.ssh/google_compute_engine <user>@<external IP>` (the IP from `gcloud compute instances list`; the firewall
+rule lets only your IP in).
 
 ## Step 0: the auto-shutdown (first thing, and again after every reboot)
 
@@ -270,6 +309,13 @@ time left, not 240.
 
 If the script stops on "Secure Boot is enabled", the VM was created with Secure Boot on: delete it (step 7) and launch
 again without `--shielded-secure-boot` (Launch).
+
+Before it says REBOOT REQUIRED, the script checks `dkms status -m nvidia -k $(uname -r)` shows the module
+`installed` for the running kernel, and stops otherwise (do not reboot then: the VM would come back with no driver).
+It installs `gcc` and `make` itself: NVIDIA's `dkms` package only Recommends a C compiler, and the script installs
+with `--no-install-recommends` (L-17). If it stops there, the build log is under `/var/lib/dkms/nvidia/*/build/`
+(`make.log`); a compiler other than the one the kernel was built with is the usual cause
+(`grep CONFIG_CC_VERSION_TEXT /lib/modules/$(uname -r)/build/.config` names it).
 
 Verify the driver:
 - `nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader`. Expected:
@@ -338,67 +384,90 @@ Verify:
 
 ## Step 6: copy the results back (laptop, straight away)
 
-Pack the run folder and the step-0 evidence into one archive on the VM, copy that one file into a **fresh, empty
-folder** on the laptop, and do not unpack it: nothing from the VM is trusted until step 8 has checked it (the landing
-tool reads the archive itself).
+Copy the run folder and the step-0 evidence into `$IN`, the fresh folder made with `mktemp -d` at Launch, beside the
+`launch-check.yaml` already there. Do not open or run anything in it: nothing from the VM is trusted until step 8 has
+checked it.
 ```
-gcloud compute ssh $VM --zone=$ZONE --command='cd gcs/results/real-vm && ls -d realvm-* && tar -czf ~/session.tgz realvm-* -C ~ step0-safeguard.txt'
-IN=$(mktemp -d)
-gcloud compute scp --zone=$ZONE $VM:session.tgz "$IN/"
+gcloud compute ssh $VM --zone=$ZONE --ssh-key-expire-after=8h --command='ls -d gcs/results/real-vm/realvm-*'
+RUN=realvm-gcp-g2-standard-4-<time>      # the one folder listed above
+gcloud compute scp --recurse --zone=$ZONE --ssh-key-expire-after=8h "$VM:gcs/results/real-vm/$RUN" "$IN/"
+gcloud compute scp --zone=$ZONE --ssh-key-expire-after=8h "$VM:step0-safeguard.txt" "$IN/"
 ls -A "$IN"
 ```
 Expected: the `ls -d` on the VM lists exactly one `realvm-gcp-g2-standard-4-<time>` folder (if a retried step 5 left
-two, name the one to land in place of `realvm-*`), and the laptop folder holds `session.tgz`. Copying the folder
-itself (`gcloud compute scp --recurse`) works too; step 8 takes a folder, a `.tgz` or a `.zip`. The fresh comparison
-check (`python -m gcs.realvm compare --run ... --check`) is part of step 8.
+two, copy the one to land), and `$IN` holds exactly `launch-check.yaml`, that run folder and `step0-safeguard.txt`.
+Step 8 takes the folder (a `.tgz` or `.zip` of it also works). The fresh comparison check
+(`python -m gcs.realvm compare --run ... --check`) is part of step 8.
 
 ## Step 7: teardown (laptop)
 
 ```
-gcloud compute instances delete gcs-n51 --zone=$ZONE --delete-disks=all --quiet
+gcloud compute instances delete $VM --zone=$ZONE --delete-disks=all --quiet
 date -u +%Y-%m-%dT%H:%M:%SZ     # the deletion time: END for step 8
 gcloud compute instances list
 gcloud compute disks list
 gcloud compute addresses list
 gcloud compute snapshots list
+gcloud compute snapshots delete <name> --quiet           # for each snapshot listed, if any
+gcloud compute resource-policies list
+gcloud compute resource-policies delete <name> --region=us-central1 --quiet   # for each listed, if any
 gcloud compute images list --no-standard-images
 gcloud compute firewall-rules delete gcs-n51-ssh --quiet
 gcloud compute networks subnets delete gcs-n51-subnet --region=us-central1 --quiet
 gcloud compute networks delete gcs-n51-net --quiet
+gcloud compute project-info describe --format="value(commonInstanceMetadata.items.ssh-keys)"
+gcloud compute project-info remove-metadata --keys=ssh-keys
 ```
+(The instance is `gcs-n51`: `gcloud compute instances delete gcs-n51` if the shell from Launch is gone.)
 - [ ] Results are on the laptop (step 6 done).
 - [ ] The instance is deleted, not just stopped: `instances list` no longer shows `gcs-n51` (a stopped VM shows as
       `TERMINATED` and still bills its disk). `--delete-disks=all` deletes the disk whatever its auto-delete flag says.
 - [ ] `disks list`, `addresses list` (static IPs: this runbook reserves none), `snapshots list` and
-      `images list --no-standard-images` show nothing from this session.
+      `images list --no-standard-images` show nothing from this session. A console launch with the default backup
+      setting left on makes daily snapshots and a `default-schedule-1` snapshot schedule (a resource policy): delete
+      every snapshot listed, then every resource policy `resource-policies list` shows (it lists all regions;
+      https://cloud.google.com/sdk/gcloud/reference/compute/resource-policies/list, fetched 2026-12-08). A launch
+      with the gcloud command makes neither.
 - [ ] The firewall rule, subnet and network are deleted (the network last; it cannot go while the rule or subnet
       exists).
+- [ ] The SSH key: `project-info describe` shows the `ssh-keys` entry gcloud added. This project is for this run only
+      (Before the session, item 4), so `remove-metadata --keys=ssh-keys` removes only your key; in a shared project,
+      remove just your line in the console (Compute Engine, Metadata, SSH keys) instead.
 - [ ] Note the deletion time. If the cloud cap deleted the VM first, `instances delete` says it was not found; read
       the deletion time from
       `gcloud compute operations list --filter="targetLink~instances/gcs-n51" --format="table(operationType,status,insertTime,endTime)"`
       (that the automatic deletion is listed there is **owner to confirm**; the project's activity log shows it too).
+- [ ] A session that was paid for but has nothing to land (no run folder came back): it is still logged. Add a row to
+      `docs/compute-log.md` with the hours from `creationTimestamp` to the deletion time at $0.7255/h and the run id
+      `realvm-gcp-g2-standard-4-<launch UTC stamp>-nolanding` (the launch stamp as `YYYYMMDDTHHMMSSZ` in UTC), and
+      commit it like any other row. Step 8 and the GC-05 contract test count it toward the $10 cap.
 - [ ] The next day: Billing, Reports, this project, grouped by SKU: the G2 and disk charges match the hours x price.
 
 ## Step 8: record it (laptop)
 
-The launch time is the `creationTimestamp` from the launch check, the end the deletion time from step 7:
+The launch time is the `creationTimestamp` in `$IN/launch-check.yaml`, the end the deletion time from step 7:
 ```
-make land-vm DIR="$IN/session.tgz" START=2026-12-09T06:03:12.000-08:00 END=2026-12-09T16:20:00Z
+grep creationTimestamp "$IN/launch-check.yaml"
+make land-vm DIR="$IN" START=2026-12-09T06:03:12.000-08:00 END=2026-12-09T16:20:00Z
 ```
-The tool treats the archive (or folder) as untrusted (it refuses symlinks, absolute paths, `..`, special files,
-oversize content and any other layout, and never runs anything in it), checks the session against everything the
-GC-05 contract test and this runbook read (the D-17 pins, vectorAdd's success output, the renamed ratio and byte DCGM
-metrics, the synthetic workloads, `gcp` / `g2-standard-4` / `us-central1` at $0.7068/h, the session times, and the
-step-0 auto-shutdown evidence), and prints `PASS` or every problem it found. A passing session lands in
-`results/real-vm/<run_id>/`. A failed or partial one still lands, labelled, in `results/real-vm/not-passing/<run_id>/`
-(published pass or fail). It never overwrites a session: the same results again change nothing, different results
-under the same run id are refused.
+The tool treats the folder (or an archive of it) as untrusted (it refuses symlinks, absolute paths, `..`, special
+files, oversize content and any other layout, and never runs anything in it), checks the session against everything
+the GC-05 contract test and this runbook read (the D-17 pins, vectorAdd's success output, the renamed ratio and byte
+DCGM metrics, the synthetic workloads, `gcp` / `g2-standard-4` / `us-central1` at $0.7068/h, the session times, and
+the step-0 auto-shutdown evidence), and the launch record (D-26): `g2-standard-4` in us-central1-a, -b or -c,
+STANDARD, DELETE after 14400 s, TERMINATE on host maintenance, no automatic restart, Secure Boot off, START within a
+minute of `creationTimestamp`, and the machine type and zone the VM itself recorded in run.json against it. A
+session with no `launch-check.yaml`, or one that differs, lands as not passing with the reason. It prints `PASS` or
+every problem it found. A passing session lands in `results/real-vm/<run_id>/`. A failed or partial one still lands,
+labelled, in `results/real-vm/not-passing/<run_id>/` (published pass or fail). It never overwrites a session: the
+same results again change nothing, different results under the same run id are refused.
 
 It then prints the session cost (hours x $0.7255/h: the D-25 price plus disk and IPv4) against the plan (about
-$1.81), the one-session cap ($2.90) and this repo's $10 cap, with a loud warning to check the Google Cloud console if
-the cost is over the plan or there is no deletion time (leave END out and it says so). It drafts the compute-log row
-and the exact next commands. It commits nothing and edits no file outside `results/real-vm/`:
-the row is not committed.
+$1.81), the one-session cap ($2.90, warned about only past 4 h plus 5 min) and this repo's $10 cap, with a loud
+warning to check the Google Cloud console if the cost is over the plan or there is no deletion time (leave END out
+and it says so). Every earlier compute-log row with a `realvm-` run id is counted toward the $10, a session logged
+as `realvm-gcp-g2-standard-4-<launch UTC stamp>-nolanding` (step 7) included. It drafts the compute-log row and the
+exact next commands. It commits nothing and edits no file outside `results/real-vm/`: the row is not committed.
 
 Then, by hand:
 - Append the printed row to `docs/compute-log.md` (date, `GCP g2-standard-4 us-central1`, `1x NVIDIA L4`, hours, cost

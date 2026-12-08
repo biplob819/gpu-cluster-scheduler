@@ -32,6 +32,19 @@ load_versions() {
   done < "$HERE/versions.env"
 }
 
+# gce_meta KEY: one instance fact from the Compute Engine metadata server (machine-type, zone). It answers
+# "projects/PROJECT_NUM/machineTypes/NAME" (or .../zones/NAME); only NAME is kept, so the project number never reaches
+# the results (the repo is public). No credential is needed: the VM has no service account, and the metadata server
+# answers any process on the VM. "unknown" when it does not answer or answers something else.
+# https://cloud.google.com/compute/docs/metadata/predefined-metadata-keys (fetched 2026-12-08)
+gce_meta() {
+  local v
+  v="$(curl -fsS --max-time 5 -H 'Metadata-Flavor: Google' \
+    "http://metadata.google.internal/computeMetadata/v1/instance/$1" 2> /dev/null || true)"
+  v="${v##*/}"
+  case "$v" in '' | *[!a-z0-9-]*) echo unknown ;; *) echo "$v" ;; esac
+}
+
 usage_exit() {
   echo "usage: $SCRIPT [--dry-run]" >&2
   echo "  --dry-run  print every command this step would run, run none (no root, GPU or Ubuntu needed)" >&2

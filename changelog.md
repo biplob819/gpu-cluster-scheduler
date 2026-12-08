@@ -61,6 +61,19 @@
   teardown of the VM, disks, firewall rule and network. `gcs.landvm` checks and costs the GCP session (the AWS one
   now lands as not passing); run folders may have hyphens in the instance name. Step 0 says a guest power-off only
   stops a GCP VM. Pins unchanged. D-16's AWS go is superseded; the GCP session waits for the owner's go.
+- 2026-12-08: pre-run review of a8de0db (NOT READY) fixes. B1: step 1 installs `gcc` and `make` with the kernel headers
+  (NVIDIA's dkms only Recommends a compiler) and stops before the reboot unless `dkms status` shows the nvidia module
+  installed for the running kernel (L-17). D-26 (engineering manager): landvm requires the cloud's launch record
+  (`launch-check.yaml`, teed by the launch check into `$IN`), checks machine type, zone, provisioning, the 4 h DELETE
+  cap, host maintenance, restart, Secure Boot and START against `creationTimestamp`, cross-checks run.json's new
+  `gce_machine_type` and `gce_zone` (from the VM's metadata server), and lands only `launch-check.json` (no project
+  id); the contract test requires it. M1: gcloud is the launch path; the console path sets Data protection to "No
+  backups"; step 7 deletes snapshots, resource policies and the project SSH key. M2: a paid session with no landing is
+  logged as `realvm-gcp-g2-standard-4-<launch UTC stamp>-nolanding` and counted toward the $10. Minors: CUDA pin
+  `cuda-toolkit-13-5=13.5.1-1`; the session-cap warning has 5 min of slack past 4 h; `curl -4`; `ZONE`, `VM`, `IN`
+  set once at Launch; `--ssh-key-expire-after=8h` and plain-ssh details; the free-trial "Activate" path; the
+  gpu-regions-zones link; the 3 h 30 min rule; why `--max-run-duration`; `gcloud components update`; an optional
+  `default-allow-ssh` note.
 
 ## [N3.1] Scheduling policies
 

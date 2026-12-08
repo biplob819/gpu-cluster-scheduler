@@ -39,7 +39,9 @@ esac
 KVER="$(uname -r)"
 write_file "$GCS_APT_CONF_DIR/99gcs-lock-timeout" 0644 'DPkg::Lock::Timeout "600";'
 run apt-get update
-run apt-get install -y --no-install-recommends "linux-headers-$KVER" ca-certificates curl
+# gcc and make by name: NVIDIA's dkms only Recommends a C compiler, --no-install-recommends skips Recommends, and the
+# plain cloud image has none, so without them the DKMS module build fails (L-17). gcc is gcc-13 on Ubuntu 24.04.
+run apt-get install -y --no-install-recommends "linux-headers-$KVER" ca-certificates curl gcc make
 
 if [ "$(installed_version cuda-keyring)" = "1.1-1" ]; then
   say "cuda-keyring 1.1-1 already installed"
@@ -53,5 +55,19 @@ fi
 
 run apt-get install -y --no-install-recommends "$GCS_DRIVER_PINNING_PKG"
 run apt-get install -y --no-install-recommends "$GCS_DRIVER_PKG"
+
+# apt can finish with the DKMS build failed; a reboot then comes back with no driver. Check the module is installed
+# for the running kernel first (dkms status lines: "nvidia/<version>, <kernel>, <arch>: installed").
+printf '+ %s\n' "dkms status -m nvidia -k $KVER"
+if [ "$DRY_RUN" -eq 0 ]; then
+  dkms_out="$(dkms status -m nvidia -k "$KVER" 2>&1 || true)"
+  installed=0
+  while IFS= read -r line; do
+    case "$line" in "nvidia/"*", $KVER, "*": installed"*) installed=1 ;; esac
+  done <<< "$dkms_out"
+  [ "$installed" -eq 1 ] \
+    || die "the nvidia DKMS module is not installed for kernel $KVER (dkms status said: ${dkms_out:-nothing}). Do not reboot. See the build log: ls /var/lib/dkms/nvidia/*/build/make.log (runbook/README.md, step 1)"
+  say "nvidia DKMS module installed for kernel $KVER"
+fi
 say "REBOOT REQUIRED: sudo reboot, reconnect, re-arm the auto-shutdown first (the reboot cleared it):"
 say "  sudo bash runbook/00-safeguard.sh   then verify: nvidia-smi (runbook/README.md, step 1)"

@@ -165,7 +165,8 @@ run uv run --project "$REPO" python -m gcs.realvm runinfo --out "$OUT" \
   "exporter_image=$GCS_DCGM_EXPORTER_IMAGE" "exporter_digest=$GCS_DCGM_EXPORTER_DIGEST" \
   "exporter_repo_digest=$(q docker image inspect --format '{{index .RepoDigests 0}}' "$EXPORTER_IMG")" \
   "pytorch_image=$PYIMG" "vllm_image=$VLLMIMG" "model=$GCS_VLLM_MODEL" "kernel=$(uname -r)" \
-  "os=$(os_field PRETTY_NAME)" "code_sha=$(q code_sha)"
+  "os=$(os_field PRETTY_NAME)" "code_sha=$(q code_sha)" \
+  "gce_machine_type=$(q gce_meta machine-type)" "gce_zone=$(q gce_meta zone)"
 run uv run --project "$REPO" python -m gcs.realvm compare --run "$OUT"
 say "done: $OUT"
 say "next, from the laptop: copy it back (README step 6), then tear the VM down (README step 7)"

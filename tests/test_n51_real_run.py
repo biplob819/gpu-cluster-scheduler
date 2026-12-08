@@ -89,6 +89,17 @@ def real_run_problems(root: Path, run: Path) -> list[str]:
                 problems.append("comparison.json differs from a fresh `python -m gcs.realvm compare`")
         except ValueError as exc:
             problems.append(f"comparison failed: {exc}")
+    launch = run / "launch-check.json"  # D-26: the cloud's own launch record, reduced by the landing tool
+    if not launch.is_file():
+        problems.append("launch-check.json missing (the cloud's launch record; D-26)")
+    else:
+        try:
+            rec = json.loads(launch.read_text())
+        except ValueError:
+            rec = None
+        if not isinstance(rec, dict) or rec.get("machine_type") != meta.get("instance_type") \
+                or rec.get("instance_termination_action") != "DELETE" or rec.get("max_run_duration_s") != 14400:
+            problems.append("launch-check.json does not show this instance type launched with the 4 h DELETE cap")
     rows = [r for r in compute_log_rows(root) if run.name in r[6]]
     if not rows:
         problems.append("docs/compute-log.md has no row naming the run")
@@ -136,11 +147,14 @@ def committed_tree(tmp_path) -> tuple[Path, Path]:
             "instance_type": "g2-standard-4", "region": "us-central1", "gpu_name": "NVIDIA L4", "hourly_usd": 0.7068,
             "driver_version": p["GCS_DRIVER_VERSION"], "exporter_digest": p["GCS_DCGM_EXPORTER_DIGEST"],
             "container_toolkit_version": p["GCS_NCT_VERSION"].split("-")[0],
-            "cuda_version": f"Cuda compilation tools, release {p['GCS_CUDA_RELEASE']}, V13.5.37"}
+            "cuda_version": f"Cuda compilation tools, release {p['GCS_CUDA_RELEASE']}, V13.5.79"}
     (run / "run.json").write_text(json.dumps(meta))
     (run / "runbook-check.txt").write_text("PASS nvidia-smi\nPASS cuda-samples\nPASS gpu-container\n"
                                            "PASS dcgm-exporter\nALL 4 CHECKS PASSED\n")
     (run / "comparison.json").write_text(json.dumps(realvm.compare(run)))
+    (run / "launch-check.json").write_text(json.dumps({"machine_type": "g2-standard-4", "zone": "us-central1-a",
+                                                        "instance_termination_action": "DELETE",
+                                                        "max_run_duration_s": 14400}))
     (root / "docs" / "compute-log.md").write_text(
         "| Date | Provider | GPU | Hours | Cost (USD) | What ran | Run IDs |\n| --- | --- | --- | --- | --- | --- | --- |\n"
         f"| 2026-12-07 | GCP g2-standard-4 us-central1 | 1x L4 | 2.5 | 1.81 | N5.1 runbook | {run.name} |\n")
@@ -180,6 +194,17 @@ def test_the_real_run_checks_pass_on_a_complete_run_and_fail_on_each_gap(tmp_pat
     assert broken(lambda: log.write_text(good_log.replace(run.name, "another-run")), "no row naming the run")
     assert broken(lambda: log.write_text(good_log.replace("| 1.81 |", "| 10.50 |")), "over the 10 USD cap")
     assert broken(lambda: log.write_text(good_log.replace("| 1.81 |", "| about 2 |")), "is not a number")
+    # M2: a paid session with no run folder is logged as <launch stamp>-nolanding, and the cap counts it
+    nolanding = "| 2026-12-08 | GCP g2-standard-4 us-central1 | 1x L4 | 4.0 | 8.20 | no landing | " \
+                "realvm-gcp-g2-standard-4-20261208T090000Z-nolanding |\n"
+    assert broken(lambda: log.write_text(good_log + nolanding), "over the 10 USD cap")
+    assert not broken(lambda: log.write_text(good_log + nolanding.replace("8.20", "8.19")), "over the 10 USD cap")
+    assert broken(lambda: (run / "launch-check.json").unlink(), "launch-check.json missing")
+    for bad in ({"machine_type": "g2-standard-8", "instance_termination_action": "DELETE", "max_run_duration_s": 14400},
+                {"machine_type": "g2-standard-4", "instance_termination_action": "STOP", "max_run_duration_s": 14400},
+                {"machine_type": "g2-standard-4", "instance_termination_action": "DELETE", "max_run_duration_s": 28800}):
+        assert broken(lambda b=bad: (run / "launch-check.json").write_text(json.dumps(b)), "4 h DELETE cap"), bad
+    assert broken(lambda: (run / "launch-check.json").write_text("not json"), "4 h DELETE cap")
     assert broken(lambda: log.write_text(good_log.replace("| 2.5 | 1.81 |", "| 2.5 | 1.20 |")),
                   "not hours x hourly_usd")
     assert broken(lambda: log.write_text(good_log.replace("| 2.5 | 1.81 |", "| 3.5 | 1.81 |")),

@@ -106,7 +106,7 @@ EXPECT = {
     "01-driver.sh": [V["GCS_CUDA_KEYRING_DEB"], V["GCS_CUDA_KEYRING_SHA256"], V["GCS_DRIVER_PINNING_PKG"],
                      f"apt-get install -y --no-install-recommends {V['GCS_DRIVER_PKG']}",
                      f"apt-get install -y --no-install-recommends {V['GCS_DRIVER_PINNING_PKG']}",
-                     "apt-get install -y --no-install-recommends linux-headers-"],
+                     "apt-get install -y --no-install-recommends linux-headers-", "dkms status -m nvidia -k "],
     "02-cuda.sh": [f"{V['GCS_CUDA_TOOLKIT_PKG']}={V['GCS_CUDA_TOOLKIT_VERSION']}", V["GCS_CUDA_SAMPLES_TAG"],
                    "deviceQuery", "vectorAdd", "CMAKE_CUDA_ARCHITECTURES"],
     "03-container-toolkit.sh": [f"nvidia-container-toolkit={V['GCS_NCT_VERSION']}",
@@ -121,7 +121,7 @@ EXPECT = {
                         f"{V['GCS_VLLM_IMAGE']}@{V['GCS_VLLM_DIGEST']}", V["GCS_VLLM_MODEL"],
                         "--no-enable-prefix-caching", f"--gpu-memory-utilization {V['GCS_VLLM_GPU_MEM_UTIL']}",
                         "--dtype float16", "ibench run", "--engine-version " + V["GCS_VLLM_VERSION"],
-                        "train_synthetic.py", "127.0.0.1:8000"],
+                        "train_synthetic.py", "127.0.0.1:8000", "gce_machine_type=", "gce_zone="],
     "runbook-check.sh": ["nvidia-smi", "deviceQuery", "vectorAdd", f"{V['GCS_UBUNTU_IMAGE']}@{V['GCS_UBUNTU_DIGEST']}",
                          f"127.0.0.1:{V['GCS_DCGM_EXPORTER_PORT']}/metrics"],
 }
@@ -217,7 +217,7 @@ def test_cuda_step_skips_install_and_build_when_done(sandbox):
     state = Path(sandbox["env"]["GCS_STATE_DIR"])
     nvcc = sandbox["tmp"] / "cuda" / "bin" / "nvcc"
     nvcc.parent.mkdir(parents=True)
-    nvcc.write_text(f'#!/bin/bash\necho "Cuda compilation tools, release {V["GCS_CUDA_RELEASE"]}, V13.5.37"\n')
+    nvcc.write_text(f'#!/bin/bash\necho "Cuda compilation tools, release {V["GCS_CUDA_RELEASE"]}, V13.5.79"\n')
     nvcc.chmod(0o755)
     for b in ("deviceQuery", "vectorAdd"):
         p = state / "cuda-samples-build" / b
@@ -410,13 +410,58 @@ def test_driver_step_dies_on_a_keyring_with_the_wrong_hash(sandbox):
     assert "dpkg -i" not in calls(sandbox) and "nvidia-open" not in calls(sandbox)
 
 
-def test_driver_step_installs_a_keyring_whose_hash_matches(sandbox):
+KVER = "6.14.0-1021-gcp"  # a Google Cloud Ubuntu kernel name, for the stub uname
+
+
+def _dkms(sandbox, status: str) -> None:
+    """Stub `uname -r` and `dkms status`: the module build is what a fake apt can never show (L-17)."""
+    _stub(sandbox["bin"], "uname", f'if [ "$1" = -r ]; then echo {KVER}; else /usr/bin/uname "$@"; fi')
+    _stub(sandbox["bin"], "dkms", f'echo "dkms $*" >> "{sandbox["log"]}"; printf "%b" "{status}"')
+
+
+def _driver_real_run(sandbox, status: str) -> subprocess.CompletedProcess:
     import hashlib
     (sandbox["tmp"] / "state").mkdir()
     env = dict(_keyring_env(sandbox, b"fake keyring"), GCS_CUDA_KEYRING_SHA256=hashlib.sha256(b"fake keyring").hexdigest())
-    r = run("01-driver.sh", env=env)
+    _dkms(sandbox, status)
+    return run("01-driver.sh", env=env)
+
+
+def test_driver_step_installs_a_keyring_whose_hash_matches(sandbox):
+    r = _driver_real_run(sandbox, f"nvidia/{V['GCS_DRIVER_VERSION']}, {KVER}, x86_64: installed\\n")
     assert r.returncode == 0, r.stderr
     assert "dpkg -i" in calls(sandbox) and f"--no-install-recommends {V['GCS_DRIVER_PKG']}" in calls(sandbox)
+    assert "REBOOT REQUIRED" in r.stdout and f"dkms status -m nvidia -k {KVER}" in calls(sandbox)
+
+
+def test_driver_step_installs_a_compiler_and_make_for_the_dkms_build(sandbox):
+    """B1: NVIDIA's dkms only Recommends gcc, and --no-install-recommends skips Recommends, so the DKMS build had no
+    compiler on the plain cloud image. Step 1 installs gcc and make itself, on the same line as the kernel headers."""
+    r = run("01-driver.sh", "--dry-run", env=sandbox["env"])
+    line = next(x for x in r.stdout.splitlines() if x.startswith("+ apt-get install") and "linux-headers-" in x)
+    assert set(line.split()) >= {"gcc", "make", "--no-install-recommends"}, line
+    driver = next(x for x in r.stdout.splitlines() if x.endswith(f"--no-install-recommends {V['GCS_DRIVER_PKG']}"))
+    assert r.stdout.index(line) < r.stdout.index(driver)  # the compiler is there before the module is built
+
+
+def test_the_missing_compiler_is_a_lesson():
+    lessons = (ROOT / "docs" / "lessons.md").read_text()
+    l17 = " ".join(lessons.split("## L-17")[1].split("\n## ")[0].split())
+    for text in ("fake apt", "compiler", "Depends", "Recommends", "--no-install-recommends", "dkms status"):
+        assert text in l17, text
+
+
+@pytest.mark.parametrize("status,why", [
+    ("", "nothing"),
+    (f"nvidia/{V['GCS_DRIVER_VERSION']}, 6.8.0-1015-gcp, x86_64: installed\\n", "another kernel"),
+    (f"nvidia/{V['GCS_DRIVER_VERSION']}: added\\n", "added, never built"),
+    (f"nvidia/{V['GCS_DRIVER_VERSION']}, {KVER}, x86_64: built\\n", "built, not installed"),
+])
+def test_driver_step_fails_clearly_when_the_module_is_not_installed_for_this_kernel(status, why, sandbox):
+    r = _driver_real_run(sandbox, status)
+    assert r.returncode != 0, why
+    assert f"not installed for kernel {KVER}" in r.stderr and "dkms status" in r.stderr, r.stderr
+    assert "REBOOT REQUIRED" not in r.stdout, why  # no reboot into a machine with no driver
 
 
 @pytest.mark.parametrize("value,refused", [(b"\x06\x00\x00\x00\x01", True), (b"\x06\x00\x00\x00\x00", False)])
@@ -462,6 +507,26 @@ def test_workloads_warn_outside_tmux_or_screen(sandbox):
     readme = (RB / "README.md").read_text()
     step5 = readme[readme.index("## Step 5"):readme.index("## Step 6")]
     assert "tmux new -s gcs" in step5 and "tmux attach -t gcs" in step5
+
+
+@pytest.mark.parametrize("key,answer,want", [
+    ("machine-type", "projects/123456789012/machineTypes/g2-standard-4", "g2-standard-4"),
+    ("zone", "projects/123456789012/zones/us-central1-b", "us-central1-b"),
+    ("zone", "", "unknown"), ("machine-type", "<html>404 not found</html>", "unknown")])
+def test_the_vm_records_its_machine_type_and_zone_from_the_metadata_server(sandbox, key, answer, want):
+    """D-26: run.json carries what the VM itself says it is, for the landing tool to cross-check against the cloud's
+    launch record. Only the basename is kept: the project number in the answer stays off the public record."""
+    log_file = sandbox["log"]
+    _stub(sandbox["bin"], "curl", f'echo "curl $*" >> "{log_file}"; printf "%s" "{answer}"')
+    r = subprocess.run(["bash", "-c", '. "$0/lib.sh"; gce_meta "$1"', str(RB), key], env=sandbox["env"],
+                       capture_output=True, text=True, check=False, timeout=30)
+    assert (r.returncode, r.stdout) == (0, want + "\n"), r.stderr
+    assert "123456789012" not in r.stdout
+    log = calls(sandbox)
+    assert f"http://metadata.google.internal/computeMetadata/v1/instance/{key}" in log
+    assert "Metadata-Flavor: Google" in log and "--max-time" in log
+    script = (RB / "05-workloads.sh").read_text()
+    assert '"gce_machine_type=$(q gce_meta machine-type)"' in script and '"gce_zone=$(q gce_meta zone)"' in script
 
 
 def test_workloads_refuse_without_the_session_facts(sandbox):

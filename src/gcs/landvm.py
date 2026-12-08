@@ -1,18 +1,22 @@
 """Land the paid real-VM session's results (N5.1, runbook README step 8).
 
-README step 6 copies the session back from the VM into a fresh folder: the run folder
-(`realvm-<provider>-<instance>-<time>/`) and `step0-safeguard.txt`. This tool takes that folder (or a tar or zip of it)
-and:
+README step 6 copies the session back from the VM into the fresh folder the launch check made: the run folder
+(`realvm-<provider>-<instance>-<time>/`) and `step0-safeguard.txt`, beside `launch-check.yaml`, the cloud's own record
+of the VM the launch check saved there (D-26). This tool takes that folder (or a tar or zip of it) and:
 
 1. treats it as UNTRUSTED data: it is copied into a fresh temporary folder first, refusing absolute paths, `..`,
    symlinks and hard links, special files, odd names, duplicates, anything over the size limits, and any layout other
    than the one above. Nothing in it is ever executed or imported; this module has no way to run anything;
 2. checks it against everything the GC-05 contract test and the runbook README read (the D-17 pins, the vendors'
-   success output, the renamed ratio and byte metrics, the synthetic workloads, the instance type, the session times
-   and the auto-shutdown evidence) and prints PASS, or every problem it finds;
+   success output, the renamed ratio and byte metrics, the synthetic workloads, the instance type, the session times,
+   the auto-shutdown evidence, and the launch record: machine type, zone, on demand, the 4 h DELETE cap, no restart,
+   Secure Boot off, its creation time against START, and the VM's own machine type and zone against it) and prints
+   PASS, or every problem it finds;
 3. lands it: a passing session in `results/real-vm/<run_id>/`, where the contract test looks; a failed or partial one
    in `results/real-vm/not-passing/<run_id>/` with a LANDING.json label (results are published pass or fail, and the
-   contract test must not go red on them). It never overwrites a session; the same session again changes nothing;
+   contract test must not go red on them). The launch record lands only as `launch-check.json`, its checked fields
+   with the project id removed (gcloud's URLs carry it; the repo is public). It never overwrites a session; the same
+   session again changes nothing;
 4. drafts the `docs/compute-log.md` row and the cost against the plan, the session cap and the repo cap, and prints
    the exact next commands. It never commits, pushes, tags, edits the catalog or the compute log, or runs git.
 
@@ -59,9 +63,22 @@ ALL_IN_USD_H = HOURLY_USD + DISK_USD_H + IPV4_USD_H
 PLAN_USD = 1.81  # D-25: about 2.5 h
 SESSION_CAP_USD = 2.90  # D-25: the 4 h --max-run-duration after which Compute Engine deletes the VM
 REPO_CAP_USD = 10.0  # the PRD's cap for this repo (the GC-05 contract test checks the same number)
+MAX_RUN_S = 14400  # D-25: --max-run-duration=4h, counted from when the VM entered RUNNING
+# The cap counts from RUNNING, a few seconds after creationTimestamp (START), deletion "can take up to 30 seconds
+# longer", and END is read off a clock: a session up to 5 min past 4 h is the cap working, not failing.
+CAP_SLACK_S = 300.0
+# A paid session that produced no run folder (lost before step 6, say) is still logged: its run id is
+# realvm-gcp-g2-standard-4-<launch UTC stamp>-nolanding. Every cap sum counts each compute-log row whose run id
+# starts realvm- (this one included); the run id is what keeps a row from being counted twice.
+NOLANDING_SUFFIX = "-nolanding"
 
 # ---- the shape of what step 6 copies back -------------------------------------------------------------------------
 STEP0_FILE = "step0-safeguard.txt"
+LAUNCH_FILE = "launch-check.yaml"  # D-26: `gcloud compute instances describe ... --format=yaml(...)`, from the laptop
+LAUNCH_JSON = "launch-check.json"  # what lands of it: the checked fields, basenames only, no project id
+LAUNCH_ZONES = ("us-central1-a", "us-central1-b", "us-central1-c")  # the us-central1 zones that offer G2 (L4)
+LAUNCH_MAX_BYTES = 64 * 1024  # the real record is well under 2 KiB
+LAUNCH_MAX_DEPTH = 4  # its deepest field is resourceStatus.scheduling.terminationTimestamp (3)
 # realvm-<provider>-<instance>-<UTC stamp>; GCP instance names have hyphens (g2-standard-4)
 RUN_DIR_RE = re.compile(r"realvm-[a-z0-9]+-[a-z0-9]+(?:[.-][a-z0-9]+)*-\d{8}T\d{6}Z")
 ALLOWED_RUN_FILES = frozenset({"comparison.json", "dcgm-first-scrape.prom", "dcgm-labels.json", "dcgm.jsonl",
@@ -276,9 +293,10 @@ def stage(source: Path, dest: Path, limits: Limits = LIMITS) -> tuple[int, int, 
         raise Refused(f"cannot read archive {source}: {type(exc).__name__}: {str(exc)[:100]}") from None
 
 
-def check_layout(staged: Path) -> tuple[str, bool]:
-    """The staged folder must hold exactly one run folder, optionally step0-safeguard.txt, and nothing else; the run
-    folder only what 05-workloads.sh writes. Returns (run folder name, step-0 file present)."""
+def check_layout(staged: Path) -> tuple[str, bool, bool]:
+    """The staged folder must hold exactly one run folder, optionally step0-safeguard.txt and launch-check.yaml, and
+    nothing else; the run folder only what 05-workloads.sh writes. Returns (run folder name, step-0 file present,
+    launch record present). A missing file is a problem for validate, not a refusal: the session still lands."""
     top = sorted(os.listdir(staged))
     if "run.json" in top:
         raise Refused("unexpected layout: this is the run folder itself; give the folder that holds the run folder "
@@ -287,16 +305,17 @@ def check_layout(staged: Path) -> tuple[str, bool]:
     if len(runs) != 1:
         raise Refused(f"unexpected layout: expected exactly one run folder (realvm-<provider>-<instance>-<time>), "
                       f"found {len(runs)} in {top}")
-    extra = [n for n in top if n not in (runs[0], STEP0_FILE)]
+    extra = [n for n in top if n not in (runs[0], STEP0_FILE, LAUNCH_FILE)]
     if extra:
         raise Refused(f"unexpected layout: unexpected top-level entries {extra}")
-    if STEP0_FILE in top and not (staged / STEP0_FILE).is_file():
-        raise Refused(f"unexpected layout: {STEP0_FILE} is not a file")
+    for name in (STEP0_FILE, LAUNCH_FILE):
+        if name in top and not (staged / name).is_file():
+            raise Refused(f"unexpected layout: {name} is not a file")
     for entry in sorted((staged / runs[0]).iterdir()):
         ok = ALLOWED_RUN_DIRS if entry.is_dir() else ALLOWED_RUN_FILES
         if entry.name not in ok:
             raise Refused(f"unexpected layout: {runs[0]}/{entry.name} is not something the runbook writes")
-    return runs[0], STEP0_FILE in top
+    return runs[0], STEP0_FILE in top, LAUNCH_FILE in top
 
 
 # ---- validate: everything the contract test and the README read ----------------------------------------------------
@@ -343,6 +362,10 @@ def _gpu(v, pins, run_name):
     return None if isinstance(v, str) and GPU_MODEL in v else _wrong("gpu_name", v, f"an {GPU_MODEL}")
 
 
+def _zone(v, pins, run_name):
+    return None if isinstance(v, str) and v in LAUNCH_ZONES else _wrong("gce_zone", v, f"one of {', '.join(LAUNCH_ZONES)}")
+
+
 def _sha(v, pins, run_name):
     return None if isinstance(v, str) and re.fullmatch(r"[0-9a-f]{7,40}", v) else _wrong("code_sha", v, "a git sha")
 
@@ -363,6 +386,9 @@ RUN_JSON_CHECKS = {
     "synthetic_workload": _eq("synthetic_workload", lambda p, n: True),
     "run_id": _eq("run_id", lambda p, n: n),
     "code_sha": _sha,
+    # D-26: what the VM's own metadata server said (05-workloads.sh), cross-checked against the launch record too
+    "gce_machine_type": _eq("gce_machine_type", lambda p, n: INSTANCE_TYPE),
+    "gce_zone": _zone,
 }
 
 
@@ -572,6 +598,259 @@ def check_safeguard(path: Path | None, pins: dict, start_ts: float, first_phase_
     return Step0(blocks, problems, warnings)
 
 
+# ---- the cloud's own launch record (D-26) --------------------------------------------------------------------------
+# The README's launch check prints `gcloud compute instances describe` as YAML and tees it into launch-check.yaml; it
+# is read here by a small parser for exactly what gcloud prints: nested `key: value` mappings, plain, 'single' or
+# "double" quoted scalars, comments and one optional `---`. Anything else (anchors, aliases, tags, lists, flow
+# collections, block scalars, a second document) is a problem, never interpreted: no YAML library, nothing to run.
+
+class _NotGcloudYaml(ValueError):
+    pass
+
+
+_KEY_LINE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*):(?:[ ]+(.*))?")
+_REFUSED_START = {"&": "an anchor (&)", "*": "an alias (*)", "!": "a tag (!)", "[": "a flow collection ([...])",
+                  "{": "a flow collection ({...})", "|": "a block scalar (|)", ">": "a block scalar (>)",
+                  "-": "a list (-)", "@": "a reserved character (@)", "`": "a reserved character (`)",
+                  "%": "a directive (%)"}
+
+
+def _scalar(raw: str, n: int):
+    v = raw.strip()
+    if v.startswith("'"):
+        m = re.fullmatch(r"'((?:[^']|'')*)'(?:\s+#.*)?", v)
+        if not m:
+            raise _NotGcloudYaml(f"line {n}: a single-quoted string that does not close")
+        return m.group(1).replace("''", "'")
+    if v.startswith('"'):
+        m = re.fullmatch(r'"((?:[^"\\]|\\["\\])*)"(?:\s+#.*)?', v)
+        if not m:
+            raise _NotGcloudYaml(f"line {n}: a double-quoted string with escapes this tool does not read")
+        return re.sub(r'\\(["\\])', r"\1", m.group(1))
+    v = re.sub(r"\s+#.*$", "", v)
+    if v == "{}":
+        return {}
+    if v[:1] in _REFUSED_START:
+        raise _NotGcloudYaml(f"line {n}: {_REFUSED_START[v[:1]]}")
+    if ": " in v or v.endswith(":"):
+        raise _NotGcloudYaml(f"line {n}: a value with ': ' in it (not a mapping gcloud prints)")
+    if v in ("true", "True", "TRUE", "false", "False", "FALSE"):
+        return v.lower() == "true"
+    if v in ("", "~", "null", "Null", "NULL"):
+        return None
+    if re.fullmatch(r"[0-9]{1,18}", v):
+        return int(v)
+    return v
+
+
+def parse_launch_record(data: bytes) -> dict:
+    """The launch record as a dict, or _NotGcloudYaml saying why it is not the plain gcloud YAML read here."""
+    if len(data) > LAUNCH_MAX_BYTES:
+        raise _NotGcloudYaml(f"{len(data)} bytes, over {LAUNCH_MAX_BYTES // 1024} KiB")
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise _NotGcloudYaml("not UTF-8 text") from None
+    root: dict = {}
+    stack: list[tuple[int, dict]] = [(0, root)]  # (indent of its keys, mapping)
+    pending: tuple[int, str, dict] | None = None  # a `key:` with no value yet: a nested mapping, or null
+    started = content = False
+    for n, line in enumerate(text.split("\n"), 1):
+        line = line.rstrip("\r")
+        if "\t" in line:
+            raise _NotGcloudYaml(f"line {n}: a tab (YAML indents with spaces)")
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        if s == "---" or s.startswith("--- "):
+            if started or content:
+                raise _NotGcloudYaml(f"line {n}: a second document (---)")
+            started = True
+            continue
+        if s == "...":
+            raise _NotGcloudYaml(f"line {n}: a document end marker (...)")
+        if s.startswith("- ") or s == "-":
+            raise _NotGcloudYaml(f"line {n}: a list (-)")
+        m = _KEY_LINE.fullmatch(s)
+        if not m:
+            raise _NotGcloudYaml(f"line {n}: not a mapping entry (key: value)")
+        content = True
+        indent = len(line) - len(line.lstrip(" "))
+        if pending is not None:
+            p_indent, p_key, p_map = pending
+            pending = None
+            if indent > p_indent:
+                p_map[p_key] = {}
+                stack.append((indent, p_map[p_key]))
+            else:
+                p_map[p_key] = None
+        while stack[-1][0] > indent:
+            stack.pop()
+        if stack[-1][0] != indent:
+            raise _NotGcloudYaml(f"line {n}: an indent that matches no mapping above it")
+        if len(stack) > LAUNCH_MAX_DEPTH:
+            raise _NotGcloudYaml(f"line {n}: nested too deep (more than {LAUNCH_MAX_DEPTH} levels)")
+        key, value = m.group(1), m.group(2)
+        target = stack[-1][1]
+        if key in target:
+            raise _NotGcloudYaml(f"line {n}: a duplicate key {key!r}")
+        if value is None or not re.sub(r"\s+#.*$", "", " " + value).strip():
+            target[key] = None
+            pending = (indent, key, target)
+        else:
+            target[key] = _scalar(value, n)
+    if not content:
+        raise _NotGcloudYaml("empty: no fields at all")
+    return root
+
+
+_MISSING = object()
+
+
+def _at(rec: dict, path: str):
+    v = rec
+    for k in path.split("."):
+        if not isinstance(v, dict) or k not in v:
+            return _MISSING
+        v = v[k]
+    return v
+
+
+def _resource_name(v, kind: str) -> str | None:
+    """`.../<kind>/<name>` (gcloud prints full URLs with the project id in them) or a bare name: the name only."""
+    if not isinstance(v, str):
+        return None
+    m = re.fullmatch(rf"(?:[^\s]*/)?{kind}/([a-z0-9-]{{1,63}})", v) or re.fullmatch(r"([a-z0-9-]{1,63})", v)
+    return m.group(1) if m else None
+
+
+def _run_s(v) -> int | None:
+    s = v.get("seconds", _MISSING) if isinstance(v, dict) else _MISSING
+    if isinstance(s, bool) or s is _MISSING:
+        return None
+    if isinstance(s, int):
+        return s
+    return int(s) if isinstance(s, str) and re.fullmatch(r"[0-9]{1,12}", s) else None
+
+
+def _launch_time(v) -> float | None:
+    if not isinstance(v, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})", v):
+        return None
+    try:
+        return datetime.fromisoformat(v).timestamp()
+    except ValueError:
+        return None
+
+
+def _shown(v) -> str:
+    return repr(v)[:60]
+
+
+def _launch_eq(field: str, want):
+    def check(v, start_ts):
+        return None if v == want and type(v) is type(want) else \
+            f"{LAUNCH_FILE} {field}={_shown(v)}, expected {want!r}"
+    return check
+
+
+def _launch_name(field: str, kind: str, ok, want: str):
+    def check(v, start_ts):
+        name = _resource_name(v, kind)
+        if name is None:
+            return f"{LAUNCH_FILE} {field} is not a {kind} name or URL, expected {want}"
+        return None if ok(name) else f"{LAUNCH_FILE} {field}={name!r}, expected {want}"
+    return check
+
+
+def _launch_run(v, start_ts):
+    s = _run_s(v)
+    if s == MAX_RUN_S:
+        return None
+    shown = f"{s} s" if s is not None else _shown(v)
+    return f"{LAUNCH_FILE} maxRunDuration={shown}, expected seconds: '{MAX_RUN_S}' (--max-run-duration=4h)"
+
+
+def _launch_created(v, start_ts):
+    ts = _launch_time(v)
+    if ts is None:
+        return f"{LAUNCH_FILE} creationTimestamp={_shown(v)} is not an ISO 8601 time with a zone"
+    d = abs(ts - start_ts)
+    if d > CLOCK_SLACK_S:
+        return (f"{LAUNCH_FILE} creationTimestamp {v} is {d:.0f} s from START ({_iso(start_ts)}): START must be the "
+                f"instance's creationTimestamp, within {CLOCK_SLACK_S:.0f} s (README step 8)")
+    return None
+
+
+# field -> (where gcloud prints it, the check). Every one is what D-25's launch command sets (D-26).
+LAUNCH_CHECKS = {
+    "machineType": ("machineType", _launch_name("machineType", "machineTypes", lambda x: x == INSTANCE_TYPE,
+                                                repr(INSTANCE_TYPE))),
+    "zone": ("zone", _launch_name("zone", "zones", lambda x: x in LAUNCH_ZONES, f"one of {', '.join(LAUNCH_ZONES)}")),
+    "provisioningModel": ("scheduling.provisioningModel", _launch_eq("provisioningModel", "STANDARD")),
+    "instanceTerminationAction": ("scheduling.instanceTerminationAction",
+                                  _launch_eq("instanceTerminationAction", "DELETE")),
+    "maxRunDuration": ("scheduling.maxRunDuration", _launch_run),
+    "onHostMaintenance": ("scheduling.onHostMaintenance", _launch_eq("onHostMaintenance", "TERMINATE")),
+    "automaticRestart": ("scheduling.automaticRestart", _launch_eq("automaticRestart", False)),
+    "enableSecureBoot": ("shieldedInstanceConfig.enableSecureBoot", _launch_eq("enableSecureBoot", False)),
+    "creationTimestamp": ("creationTimestamp", _launch_created),
+}
+
+
+def _plain(v):
+    """A scalar for the landed record; nothing with a path in it (a project id could hide there)."""
+    if isinstance(v, str):
+        return None if "/" in v else v[:100]
+    return v if isinstance(v, (bool, int)) or v is None else None
+
+
+def reduce_launch_record(rec: dict) -> dict:
+    """What lands of the launch record: its checked fields, the status and the termination time, basenames only."""
+    get = lambda path: None if _at(rec, path) is _MISSING else _at(rec, path)
+    return {"creation_timestamp": _plain(get("creationTimestamp")),
+            "machine_type": _resource_name(get("machineType"), "machineTypes"),
+            "zone": _resource_name(get("zone"), "zones"),
+            "provisioning_model": _plain(get("scheduling.provisioningModel")),
+            "instance_termination_action": _plain(get("scheduling.instanceTerminationAction")),
+            "max_run_duration_s": _run_s(get("scheduling.maxRunDuration")),
+            "on_host_maintenance": _plain(get("scheduling.onHostMaintenance")),
+            "automatic_restart": _plain(get("scheduling.automaticRestart")),
+            "enable_secure_boot": _plain(get("shieldedInstanceConfig.enableSecureBoot")),
+            "status": _plain(get("status")),
+            "termination_timestamp": _plain(get("resourceStatus.scheduling.terminationTimestamp"))}
+
+
+def check_launch(path: Path | None, start_ts: float, meta: dict) -> tuple[list[str], dict | None]:
+    """The launch record against D-25's launch command, START against its creation time, and the VM's own metadata
+    (run.json gce_*) against it. Returns (problems, the record to land or None)."""
+    f = LAUNCH_FILE
+    if path is None:
+        missing = (f"{f} missing: the cloud's own launch record, which the README's launch check tees into $IN "
+                   "(README Launch, 'Check the cap is set'; D-26). Without it nothing shows the VM had the 4 h cap")
+        return [missing], None
+    try:
+        rec = parse_launch_record(path.read_bytes())
+    except _NotGcloudYaml as exc:
+        return [f"{f} is not the plain gcloud YAML this tool reads: {exc}"], None
+    problems = []
+    for name, (where, check) in LAUNCH_CHECKS.items():
+        v = _at(rec, where)
+        if v is _MISSING:
+            problems.append(f"{f} {name} is missing ({where}); the README's launch check prints it")
+            continue
+        bad = check(v, start_ts)
+        if bad:
+            problems.append(bad)
+    reduced = reduce_launch_record(rec)
+    for key, field_, launched in (("gce_machine_type", "machineType", reduced["machine_type"]),
+                                  ("gce_zone", "zone", reduced["zone"])):
+        seen = meta.get(key)
+        if isinstance(seen, str) and launched is not None and seen != launched:
+            problems.append(f"run.json {key}={seen!r} differs from {f} {field_} {launched!r}: the VM that ran is "
+                            "not the one the launch record shows")
+    return problems, reduced
+
+
 def _iso(ts: float) -> str:
     return datetime.fromtimestamp(ts, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -583,9 +862,10 @@ def _guard(label: str, fn, *args) -> list[str]:
         return [f"{label} cannot be read: {type(exc).__name__}: {str(exc)[:120]}"]
 
 
-def validate(run: Path, step0: Path | None, pins: dict, start_ts: float, end_ts: float | None
-             ) -> tuple[list[str], list[str], list[dict]]:
-    """Returns (problems, warnings, step-0 blocks). Never raises on bad data: unreadable files are problems."""
+def validate(run: Path, step0: Path | None, launch: Path | None, pins: dict, start_ts: float, end_ts: float | None
+             ) -> tuple[list[str], list[str], list[dict], dict | None]:
+    """Returns (problems, warnings, step-0 blocks, the launch record to land). Never raises on bad data: unreadable
+    files are problems."""
     problems: list[str] = []
     for name in sorted(REQUIRED_RUN_FILES):
         if not (run / name).is_file():
@@ -621,11 +901,16 @@ def validate(run: Path, step0: Path | None, pins: dict, start_ts: float, end_ts:
         s0 = Step0([], [f"{STEP0_FILE} cannot be read: {type(exc).__name__}: {str(exc)[:120]}"])
     problems += s0.problems
     warnings = list(s0.warnings)
+    try:
+        more, launch_rec = check_launch(launch, start_ts, _meta(run))
+    except OSError as exc:
+        more, launch_rec = [f"{LAUNCH_FILE} cannot be read: {type(exc).__name__}: {str(exc)[:120]}"], None
+    problems += more
     if first_phase is not None and first_phase < start_ts - CLOCK_SLACK_S:
         problems.append(f"the first phase began at {_iso(first_phase)}, before the launch time {_iso(start_ts)}")
     if end_ts is not None and last_phase is not None and last_phase > end_ts + CLOCK_SLACK_S:
         problems.append(f"the termination time {_iso(end_ts)} is before the last phase ended ({_iso(last_phase)})")
-    return problems, warnings, s0.blocks
+    return problems, warnings, s0.blocks, launch_rec
 
 
 # ---- cost ------------------------------------------------------------------------------------------------------------
@@ -768,18 +1053,18 @@ def _file_hash(path: Path) -> str:
     return h.hexdigest()
 
 
-def _same_session(run: Path, step0: Path | None, dest: Path) -> bool:
+def _same_session(run: Path, extras: list[Path], dest: Path) -> bool:
     def files(base: Path) -> dict[str, str]:
         return {str(p.relative_to(base)): _file_hash(p) for p in sorted(base.rglob("*")) if p.is_file()}
     want = files(run)
-    if step0 is not None:
-        want[STEP0_FILE] = _file_hash(step0)
+    for extra in extras:
+        want[extra.name] = _file_hash(extra)
     have = files(dest)
     have.pop("LANDING.json", None)
     return want == have
 
 
-def _copy_into(run: Path, step0: Path | None, dest: Path, label: dict | None) -> None:
+def _copy_into(run: Path, extras: list[Path], dest: Path, label: dict | None) -> None:
     tmp = dest.parent / f".landing-{dest.name}-{os.getpid()}"
     dest.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -791,9 +1076,9 @@ def _copy_into(run: Path, step0: Path | None, dest: Path, label: dict | None) ->
             else:
                 shutil.copyfile(p, target)
                 os.chmod(target, 0o644)
-        if step0 is not None:
-            shutil.copyfile(step0, tmp / STEP0_FILE)
-            os.chmod(tmp / STEP0_FILE, 0o644)
+        for extra in extras:  # the step-0 evidence and the reduced launch record, beside the run's own files
+            shutil.copyfile(extra, tmp / extra.name)
+            os.chmod(tmp / extra.name, 0o644)
         if label is not None:
             (tmp / "LANDING.json").write_text(json.dumps(label, indent=1, sort_keys=True) + "\n")
         os.rename(tmp, dest)
@@ -813,19 +1098,26 @@ def land(source, *, start, end=None, root: Path = ROOT, now=None, limits: Limits
     try:
         staged = work / "in"
         stats = stage(Path(source), staged, limits)
-        run_name, has_step0 = check_layout(staged)
-        return _land_staged(staged, run_name, has_step0, stats, str(source), start_dt, end_dt, now_dt, root)
+        run_name, has_step0, has_launch = check_layout(staged)
+        return _land_staged(staged, run_name, has_step0, has_launch, stats, str(source), start_dt, end_dt, now_dt,
+                            root)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
 
-def _land_staged(staged: Path, run_name: str, has_step0: bool, stats, source: str, start_dt: datetime,
-                 end_dt: datetime | None, now_dt: datetime, root: Path) -> Landing:
+def _land_staged(staged: Path, run_name: str, has_step0: bool, has_launch: bool, stats, source: str,
+                 start_dt: datetime, end_dt: datetime | None, now_dt: datetime, root: Path) -> Landing:
     pins = load_pins(root)
     run = staged / run_name
     step0 = staged / STEP0_FILE if has_step0 else None
-    problems, warnings, blocks = validate(run, step0, pins, start_dt.timestamp(),
-                                          end_dt.timestamp() if end_dt else None)
+    launch = staged / LAUNCH_FILE if has_launch else None
+    problems, warnings, blocks, launch_rec = validate(run, step0, launch, pins, start_dt.timestamp(),
+                                                      end_dt.timestamp() if end_dt else None)
+    extras = [step0] if step0 is not None else []
+    if launch_rec is not None:  # written outside the staged input, so it can never be mistaken for part of it
+        reduced = staged.parent / LAUNCH_JSON
+        reduced.write_text(json.dumps(launch_rec, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        extras.append(reduced)
     status = "PASS" if not problems else "NOT-PASSING"
     base = root / "results" / "real-vm"
     here = base / run_name if status == "PASS" else base / "not-passing" / run_name
@@ -836,7 +1128,7 @@ def _land_staged(staged: Path, run_name: str, has_step0: bool, stats, source: st
                       "session is landed once and never overwritten. If that landing was a mistake, move it away "
                       "yourself and run this again")
     if os.path.lexists(here):
-        if not os.path.islink(here) and _same_session(run, step0, here):
+        if not os.path.islink(here) and _same_session(run, extras, here):
             notes.append(f"already landed, identical, nothing changed: {here}")
         else:
             raise Refused(f"{run_name} already landed ({here}) and these results differ; not overwriting an earlier "
@@ -847,7 +1139,7 @@ def _land_staged(staged: Path, run_name: str, has_step0: bool, stats, source: st
             "end_utc": _iso(end_dt.timestamp()) if end_dt else None, "tool": "gcs.landvm",
             "note": "This session did not pass the landing checks. Its results are published as they came (pass or "
                     "fail); it is kept out of results/real-vm/realvm-*, which the GC-05 contract test reads."}
-        _copy_into(run, step0, here, label)
+        _copy_into(run, extras, here, label)
 
     # cost: the hours are start to end (or to now, provisional), at the D-25 rate with its disk and IPv4
     provisional = end_dt is None
@@ -862,7 +1154,9 @@ def _land_staged(staged: Path, run_name: str, has_step0: bool, stats, source: st
             except ValueError:
                 pass
     cost["prior_usd"], cost["total_usd"] = prior, prior + cost["usd"]
-    others = sorted({p.name for p in list(base.glob("realvm-*")) + list(base.glob("not-passing/realvm-*"))} - {run_name})
+    landed = {p.name for p in list(base.glob("realvm-*")) + list(base.glob("not-passing/realvm-*"))}
+    unlanded = {r[6] for r in rows if r[6].startswith("realvm-") and r[6].endswith(NOLANDING_SUFFIX)}
+    others = sorted((landed | unlanded) - {run_name})
     if others:
         warnings.append(f"{len(others)} earlier session(s) already landed ({', '.join(others)}): a further paid "
                         "session needs the owner's go (RUN-STATE)")
@@ -875,10 +1169,11 @@ def _land_staged(staged: Path, run_name: str, has_step0: bool, stats, source: st
         warnings.append(f"OVER THE PLAN: ${cost['usd']:.2f} is above the planned ~${PLAN_USD:.2f} (D-25). Check the "
                         "Google Cloud console: the instance deleted, no disk, static IP, snapshot or image left, "
                         "and the day-after bill")
-    if cost["usd"] > SESSION_CAP_USD:
-        warnings.append(f"OVER THE SESSION CAP: ${cost['usd']:.2f} is above ${SESSION_CAP_USD:.2f}, what the 4 h "
-                        "cloud-side cap (--max-run-duration=4h, then DELETE) should have allowed at most. Check "
-                        "the Google Cloud console now: the safeguard did not do its job")
+    if cost["hours"] * 3600 > MAX_RUN_S + CAP_SLACK_S:
+        warnings.append(f"OVER THE SESSION CAP: {cost['hours']:.2f} h (${cost['usd']:.2f}) is more than 4 h plus "
+                        f"{CAP_SLACK_S / 60:.0f} min, when the cloud-side cap (--max-run-duration=4h, then DELETE) "
+                        f"deletes the VM (about ${SESSION_CAP_USD:.2f}). Check the Google Cloud console now: the "
+                        "safeguard did not do its job")
     if cost["total_usd"] > REPO_CAP_USD:
         warnings.append(f"OVER THE ${REPO_CAP_USD:.0f} REPO CAP: ${cost['total_usd']:.2f} with the sessions already "
                         f"logged; the GC-05 contract test fails above ${REPO_CAP_USD:.2f}. Tell the owner before "

@@ -158,3 +158,11 @@ It also found:
 **Control:**
 - Every per-job metric states, in the spec, what it does for retried, preempted or re-admitted jobs (N3.1 spec, "Metric extensions").
 - A test with a re-admitted gang checks each per-job metric (`tests/test_n31_metrics.py::test_a_gang_waits_for_a_whole_placement_and_every_partial_interval_counts`), and a committed-events test lists exactly which jobs a change moves.
+
+## L-17: A fake apt cannot reveal a missing compiler
+
+**What happened:** Step 1 installed everything with `--no-install-recommends`, and every test passed against a fake apt-get. The pre-run review of a8de0db found that NVIDIA's `dkms` only Recommends `gcc | c-compiler` (it Depends on `kmod, dpkg-dev, make | build-essential, pahole, patch`), and the plain Ubuntu 24.04 cloud image has no compiler, so on the real VM the DKMS build of the driver module would have failed and the reboot would have brought back no driver.
+**Why:** A stub that logs its argv and exits 0 shows which packages were asked for, never what installing them pulls in. `--no-install-recommends` turns every Recommends into "not installed", and only the package metadata says which of a package's needs are Recommends.
+**Control:**
+- When a step uses `--no-install-recommends`, read each package's Depends and Recommends in the repo's own Packages index and name what the step needs from Recommends explicitly (step 1 now installs `gcc` and `make`).
+- Check the outcome a fake cannot fake before acting on it: step 1 stops before the reboot unless `dkms status` shows the nvidia module `installed` for the running kernel, and a test covers each way that line can be wrong (`tests/test_n51_runbook.py::test_driver_step_fails_clearly_when_the_module_is_not_installed_for_this_kernel`).
