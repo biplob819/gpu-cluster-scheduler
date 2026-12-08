@@ -74,6 +74,11 @@
   set once at Launch; `--ssh-key-expire-after=8h` and plain-ssh details; the free-trial "Activate" path; the
   gpu-regions-zones link; the 3 h 30 min rule; why `--max-run-duration`; `gcloud components update`; an optional
   `default-allow-ssh` note.
+- 2026-12-08: D-27 (engineering manager), after every us-central1 G2 zone was out of capacity: fallback regions
+  us-east4, us-east1, us-west1 after us-central1, each at its own price (Google's pages, fetched 2026-12-08; $2.90
+  worst case in each). `gcs.landvm.REGIONS` and the contract test accept a listed region with its price and a zone of
+  that region, and cost the session there; README fallback steps, a subnet per fallback region on `gcs-n51-net`
+  and its teardown.
 
 ## [N3.1] Scheduling policies
 

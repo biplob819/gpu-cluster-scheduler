@@ -22,6 +22,7 @@ import yaml
 from test_n51_real_run import (
     CAP_USD,
     COST_TOLERANCE,
+    D27_REGIONS,
     MIN_COVERAGE,
     pins,
     real_run_problems,
@@ -805,7 +806,7 @@ def test_the_superseded_aws_session_is_not_the_plan(env):
               hourly_usd=0.8048)
     r = land(env)
     assert r.status == "NOT-PASSING" and r.exit_code == 1 and r.dest == failing_dest(env)
-    for key, want in (("provider", "'gcp'"), ("instance_type", "'g2-standard-4'"), ("region", "'us-central1'"),
+    for key, want in (("provider", "'gcp'"), ("instance_type", "'g2-standard-4'"), ("region", "'us-central1"),
                       ("hourly_usd", "'0.7068 (D-25)'")):
         assert has(r.problems, f"run.json {key}=", f"expected {want}"), (key, r.problems)
     assert r.cost["usd"] == 1.06  # costed at the plan's rate; the row names what actually ran
@@ -1251,7 +1252,8 @@ LAUNCH_CASES = {
 def test_the_launch_checks_are_exactly_these():
     assert set(landvm.LAUNCH_CHECKS) == set(LAUNCH_CASES)
     assert landvm.LAUNCH_FILE == "launch-check.yaml" and landvm.LAUNCH_JSON == "launch-check.json"
-    assert landvm.LAUNCH_ZONES == ("us-central1-a", "us-central1-b", "us-central1-c")
+    assert landvm.LAUNCH_ZONES == ("us-central1-a", "us-central1-b", "us-central1-c")  # the plan's region (D-25)
+    assert landvm.LAUNCH_ZONES == landvm.REGIONS["us-central1"].zones
     assert landvm.MAX_RUN_S == 14400 and landvm.LAUNCH_MAX_BYTES == 64 * 1024
 
 
@@ -1397,6 +1399,147 @@ def test_the_landed_launch_record_is_identical_on_a_re_run(env):
     set_launch(env, launch_record(status="STOPPING"))  # a different launch record is a different landing
     with pytest.raises(landvm.Refused, match="already landed"):
         land(env)
+
+
+# ---- the region: us-central1 first, then the D-27 fallbacks, each at its own price ------------------------------------
+
+# region -> (listed $/h for g2-standard-4, pd-balanced $/GiB-month, all in $/h, plan $, 4 h cap $): Google's pricing
+# pages fetched 2026-12-08 (D-27). Disk = $/GiB-month / 730 h x 100 GiB; IPv4 $0.005/h in every region.
+D27_NUMBERS = {
+    "us-central1": (0.706832276, 0.10, 0.7255, 1.81, 2.90),
+    "us-east4": (0.704517824, 0.11, 0.7246, 1.81, 2.90),
+    "us-east1": (0.706832276, 0.10, 0.7255, 1.81, 2.90),
+    "us-west1": (0.706832276, 0.10, 0.7255, 1.81, 2.90),
+}
+
+
+def test_the_d27_regions_are_these_in_this_order():
+    assert landvm.REGION_ORDER == ("us-central1", "us-east4", "us-east1", "us-west1")
+    assert list(landvm.REGIONS) == list(landvm.REGION_ORDER) == list(D27_REGIONS)
+    for name, r in landvm.REGIONS.items():
+        listed, disk_month, all_in, plan, cap = D27_NUMBERS[name]
+        assert (r.hourly_usd, r.zones) == D27_REGIONS[name], name  # the contract test's own copy
+        assert r.listed_usd == listed and r.hourly_usd == round(listed, 4) and r.disk_usd_gib_month == disk_month
+        assert r.disk_usd_h == round(disk_month / 730 * 100, 4)
+        assert round(r.all_in_usd_h, 4) == all_in and r.plan_usd == plan and r.cap_usd == cap, name
+        assert r.cap_usd == round(4 * r.all_in_usd_h, 2) and r.plan_usd == round(2.5 * r.all_in_usd_h, 2)
+        assert all(z.rsplit("-", 1)[0] == name for z in r.zones), name  # every zone belongs to its region
+    p = landvm.REGIONS[landvm.REGION]
+    assert (p.hourly_usd, p.disk_usd_h, p.all_in_usd_h, p.plan_usd, p.cap_usd) == (
+        landvm.HOURLY_USD, landvm.DISK_USD_H, landvm.ALL_IN_USD_H, landvm.PLAN_USD, landvm.SESSION_CAP_USD)
+    # worst case: every listed region's cap, two sessions (a failed one and its repeat) inside the $10
+    assert 2 * max(r.cap_usd for r in landvm.REGIONS.values()) <= landvm.REPO_CAP_USD
+
+
+def in_region(env, region: str, zone: str, *, hourly=None, gce_zone=None, launch_zone=None):
+    """Make the fixture a session in `region`: run.json, the VM's own zone and the launch record."""
+    base = "https://www.googleapis.com/compute/v1/projects/" + PROJECT
+    lz = launch_zone or zone
+    edit_json(env["run"] / "run.json", region=region, gce_zone=gce_zone or zone,
+              hourly_usd=landvm.REGIONS[region].hourly_usd if hourly is None and region in landvm.REGIONS
+              else hourly)
+    set_launch(env, launch_record(zone=f"{base}/zones/{lz}", machineType=f"{base}/zones/{lz}/machineTypes/g2-standard-4"))
+
+
+@pytest.mark.parametrize("region,zone", [(r, z) for r, (_, zones) in D27_REGIONS.items() for z in zones])
+def test_every_listed_region_and_zone_lands_at_that_regions_price(env, region, zone):
+    in_region(env, region, zone)
+    r = land(env)
+    assert (r.status, r.problems) == ("PASS", []), (region, zone)
+    reg = landvm.REGIONS[region]
+    assert r.cost["region"] == region and r.cost["all_in_usd_h"] == reg.all_in_usd_h
+    assert r.cost["compute_usd"] == pytest.approx(1.46 * reg.hourly_usd)
+    assert r.cost["usd"] == round(1.46 * reg.all_in_usd_h, 2)
+    assert f"${reg.hourly_usd}" in r.row and f"GCP g2-standard-4 {region}" in r.row
+    out = r.render()
+    assert f"${reg.all_in_usd_h:.4f}/h" in out and f"{reg.plan_usd:.2f}" in out and f"{reg.cap_usd:.2f}" in out
+    log = env["root"] / "docs" / "compute-log.md"  # and the contract test takes the drafted row as it is
+    log.write_text(log.read_text() + r.row + "\n")
+    assert real_run_problems(env["root"], passing_dest(env)) == []
+
+
+def test_us_east4_is_priced_at_its_own_rate_not_the_plans():
+    east4, central = landvm.REGIONS["us-east4"], landvm.REGIONS["us-central1"]
+    assert east4.hourly_usd == 0.7045 and east4.disk_usd_h == 0.0151 and central.disk_usd_h == 0.0137
+    assert round(east4.all_in_usd_h, 4) == 0.7246 != round(central.all_in_usd_h, 4)
+
+
+@pytest.mark.parametrize("case,setup,needles", [
+    ("an unlisted region at its own price", {"region": "us-west4", "zone": "us-west4-a", "hourly": 0.7961},
+     [("run.json region=", "us-central1"), ("launch-check.yaml zone", "us-west4-a"), ("run.json gce_zone", "us-west4-a")]),
+    ("a listed region at the plan's price", {"region": "us-east4", "zone": "us-east4-a", "hourly": 0.7068},
+     [("run.json hourly_usd=0.7068", "0.7045", "us-east4")]),
+    ("the plan's region at a fallback's price", {"region": "us-central1", "zone": "us-central1-a", "hourly": 0.7045},
+     [("run.json hourly_usd=0.7045", "0.7068", "us-central1")]),
+    ("a launch zone outside the chosen region", {"region": "us-east4", "zone": "us-east4-a", "gce_zone": "us-central1-a", "launch_zone": "us-central1-a"},
+     [("launch-check.yaml zone", "us-central1-a", "us-east4"), ("run.json gce_zone", "us-central1-a", "us-east4")]),
+    ("the VM in another zone of the region than the record", {"region": "us-east4", "zone": "us-east4-a", "gce_zone": "us-east4-c"},
+     [("run.json gce_zone='us-east4-c'", "launch-check.yaml", "'us-east4-a'")]),
+    ("a zone of the region that offers no G2", {"region": "us-east4", "zone": "us-east4-b"},
+     [("launch-check.yaml zone", "us-east4-b"), ("run.json gce_zone", "us-east4-b")]),
+    ("a fallback's zone with the plan's region", {"region": "us-central1", "zone": "us-east1-b"},
+     [("launch-check.yaml zone", "us-east1-b", "us-central1"), ("run.json gce_zone", "us-east1-b", "us-central1")]),
+    ("two fallbacks mixed", {"region": "us-east1", "zone": "us-east1-b", "launch_zone": "us-west1-a", "gce_zone": "us-west1-a"},
+     [("launch-check.yaml zone", "us-west1-a", "us-east1"), ("run.json gce_zone", "us-west1-a", "us-east1")]),
+    ("a region name that is not text", {"region": "us-east4", "zone": "us-east4-a"}, None),
+])
+def test_region_price_and_zone_must_agree_with_each_other_and_the_list(env, case, setup, needles):
+    if needles is None:  # the region key itself wrong in type: named, never a crash in the price lookup
+        in_region(env, **setup)
+        edit_json(env["run"] / "run.json", region=["us-east4"])
+        p = problems_after(env, lambda: None)
+        assert has(p, "run.json region=") and has(p, "run.json hourly_usd") and not has(p, "cannot be read"), p
+        return
+    in_region(env, **setup)
+    p = problems_after(env, lambda: None)
+    for n in needles:
+        assert has(p, *n), (case, n, p)
+
+
+def test_an_unlisted_region_is_costed_at_the_launch_zones_region_or_the_plans(env):
+    in_region(env, "us-east4", "us-east4-a")
+    edit_json(env["run"] / "run.json", region="mars-1")  # the record still shows us-east4: priced there
+    r = land(env)
+    assert r.status == "NOT-PASSING" and r.cost["region"] == "us-east4"
+    wipe(env)
+    in_region(env, "us-west4", "us-west4-a", hourly=0.7961)  # nothing listed anywhere: the plan's price, flagged
+    r = land(env)
+    assert r.cost["region"] == "us-central1" and r.cost["all_in_usd_h"] == landvm.ALL_IN_USD_H
+
+
+def test_the_readme_documents_the_fallback_regions_and_their_subnets():
+    readme = (ROOT / "runbook" / "README.md").read_text()
+    flat = " ".join(readme.split())
+    launch, s5, s7 = readme_section("Launch"), readme_step(5), readme_step(7)
+    for i, (name, r) in enumerate(landvm.REGIONS.items()):
+        assert name in flat and f"${r.listed_usd}" in flat and f"{r.hourly_usd}" in flat, name
+        if name == landvm.REGION:
+            continue
+        cmd = (f"gcloud compute networks subnets create gcs-n51-subnet-{name} --network=gcs-n51-net "
+               f"--region={name} --range=10.10.{i}.0/24")
+        assert cmd in readme, cmd
+        assert f"gcloud compute networks subnets delete gcs-n51-subnet-{name} --region={name}" in s7, name
+        assert f"GCS_REGION={name} GCS_HOURLY_USD={r.hourly_usd}" in readme, name
+    assert "--subnet=$SUBNET" in launch and "SUBNET=gcs-n51-subnet" in launch and "REGION=us-central1" in launch
+    assert "gcloud compute networks subnets list --network=gcs-n51-net" in s7
+    assert "D-27" in s5 and "D-27" in launch
+    assert "https://cloud.google.com/products/compute/pricing/accelerator-optimized" in readme
+
+
+def test_the_em_decision_on_fallback_regions_is_recorded():
+    d = (ROOT / "docs" / "decisions.md").read_text()
+    assert d.index("## D-27") < d.index("## Owner-written decisions")
+    d27 = " ".join(d.split("## D-27")[1].split("\n## ")[0].split())
+    assert "Decided by:** engineering manager (the orchestrating session" in d27 and "not the owner" in d27
+    for name, r in landvm.REGIONS.items():
+        assert name in d27 and f"${r.listed_usd}" in d27 and f"${r.cap_usd:.2f}" in d27, name
+        for z in r.zones:
+            assert z in d27, z
+    for text in ("ZONE_RESOURCE_POOL_EXHAUSTED", "2026-12-08", "$10", "fetched 2026-12-08", "-nolanding",
+                 "10.10.1.0/24"):
+        assert text in d27, text
+    spec = " ".join((ROOT / "specs" / "N5.1-realvm" / "spec.md").read_text().split())
+    assert "D-27" in spec and all(name in spec for name in landvm.REGIONS)
 
 
 # ---- timestamps ------------------------------------------------------------------------------------------------------

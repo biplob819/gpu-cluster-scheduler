@@ -63,6 +63,46 @@ ALL_IN_USD_H = HOURLY_USD + DISK_USD_H + IPV4_USD_H
 PLAN_USD = 1.81  # D-25: about 2.5 h
 SESSION_CAP_USD = 2.90  # D-25: the 4 h --max-run-duration after which Compute Engine deletes the VM
 REPO_CAP_USD = 10.0  # the PRD's cap for this repo (the GC-05 contract test checks the same number)
+
+
+@dataclass(frozen=True)
+class Region:
+    """One region a session may run in (D-27), with ITS prices, read from Google's pricing pages on 2026-12-08."""
+    zones: tuple[str, ...]  # the zones that offer g2-standard-4 (read-only machine-types check, 2026-12-08)
+    listed_usd: float  # g2-standard-4 on demand, the L4 included, $/h as listed
+    disk_usd_gib_month: float  # pd-balanced, $/GiB-month (Google bills a month as 730 h)
+
+    @property
+    def hourly_usd(self) -> float:
+        return round(self.listed_usd, 4)
+
+    @property
+    def disk_usd_h(self) -> float:
+        return round(self.disk_usd_gib_month / 730 * 100, 4)  # the 100 GiB boot disk
+
+    @property
+    def all_in_usd_h(self) -> float:
+        return self.hourly_usd + self.disk_usd_h + IPV4_USD_H  # IPv4 is $0.005/h in every region
+
+    @property
+    def plan_usd(self) -> float:
+        return round(2.5 * self.all_in_usd_h, 2)
+
+    @property
+    def cap_usd(self) -> float:
+        return round(MAX_RUN_S / 3600 * self.all_in_usd_h, 2)
+
+
+# D-27 (engineering manager, 2026-12-08): us-central1 first, then these fallbacks in this order (cheapest all-in first;
+# us-east1 before us-west1 at the same price). Each is costed at its own price; the zone must be one of its own.
+REGIONS = {
+    "us-central1": Region(("us-central1-a", "us-central1-b", "us-central1-c"), 0.706832276, 0.10),
+    "us-east4": Region(("us-east4-a", "us-east4-c"), 0.704517824, 0.11),
+    "us-east1": Region(("us-east1-b", "us-east1-c", "us-east1-d"), 0.706832276, 0.10),
+    "us-west1": Region(("us-west1-a", "us-west1-b", "us-west1-c"), 0.706832276, 0.10),
+}
+REGION_ORDER = tuple(REGIONS)
+ALL_ZONES = tuple(z for r in REGIONS.values() for z in r.zones)
 MAX_RUN_S = 14400  # D-25: --max-run-duration=4h, counted from when the VM entered RUNNING
 # The cap counts from RUNNING, a few seconds after creationTimestamp (START), deletion "can take up to 30 seconds
 # longer", and END is read off a clock: a session up to 5 min past 4 h is the cap working, not failing.
@@ -337,36 +377,54 @@ def _wrong(key: str, value, want) -> str:
     return f"run.json {key}={value!r}, expected {want!r}"
 
 
-def _cuda_ok(v, pins, run_name):
+def _cuda_ok(v, pins, run_name, meta=None):
     return None if re.search(rf"release {re.escape(pins['GCS_CUDA_RELEASE'])}(?![0-9])", str(v)) \
         else _wrong("cuda_version", v, f"release {pins['GCS_CUDA_RELEASE']}")
 
 
 def _eq(key: str, want_fn):
-    def check(v, pins, run_name):
+    def check(v, pins, run_name, meta=None):
         want = want_fn(pins, run_name)
         return None if v == want and type(v) is type(want) else _wrong(key, v, want)
     return check
 
 
-def _hourly(v, pins, run_name):
-    return None if _is_num(v) and abs(v - HOURLY_USD) < 1e-9 else _wrong("hourly_usd", v, f"{HOURLY_USD} (D-25)")
+def region_of(meta: dict | None) -> str | None:
+    """run.json's region if it is a D-27 region, else None (never raises on a hostile value)."""
+    r = (meta or {}).get("region")
+    return r if isinstance(r, str) and r in REGIONS else None
 
 
-def _repo_digest(v, pins, run_name):
+def _region(v, pins, run_name, meta=None):
+    fallbacks = ", ".join(r for r in REGION_ORDER if r != REGION)
+    return None if isinstance(v, str) and v in REGIONS else \
+        _wrong("region", v, f"{REGION} (or a D-27 fallback: {fallbacks})")
+
+
+def _hourly(v, pins, run_name, meta=None):
+    name = region_of(meta)
+    want = REGIONS[name].hourly_usd if name else HOURLY_USD
+    label = f"{want} (D-25)" if name is None else f"{want} ({'D-25' if name == REGION else 'D-27'}, {name})"
+    return None if _is_num(v) and abs(v - want) < 1e-9 else _wrong("hourly_usd", v, label)
+
+
+def _repo_digest(v, pins, run_name, meta=None):
     want = "@" + pins["GCS_DCGM_EXPORTER_DIGEST"]
     return None if isinstance(v, str) and v.endswith(want) else _wrong("exporter_repo_digest", v, f"...{want}")
 
 
-def _gpu(v, pins, run_name):
+def _gpu(v, pins, run_name, meta=None):
     return None if isinstance(v, str) and GPU_MODEL in v else _wrong("gpu_name", v, f"an {GPU_MODEL}")
 
 
-def _zone(v, pins, run_name):
-    return None if isinstance(v, str) and v in LAUNCH_ZONES else _wrong("gce_zone", v, f"one of {', '.join(LAUNCH_ZONES)}")
+def _zone(v, pins, run_name, meta=None):
+    name = region_of(meta)
+    zones = REGIONS[name].zones if name else ALL_ZONES
+    where = f" ({name})" if name else " (a D-27 zone)"
+    return None if isinstance(v, str) and v in zones else _wrong("gce_zone", v, f"one of {', '.join(zones)}{where}")
 
 
-def _sha(v, pins, run_name):
+def _sha(v, pins, run_name, meta=None):
     return None if isinstance(v, str) and re.fullmatch(r"[0-9a-f]{7,40}", v) else _wrong("code_sha", v, "a git sha")
 
 
@@ -379,7 +437,7 @@ RUN_JSON_CHECKS = {
     "exporter_repo_digest": _repo_digest,
     "instance_type": _eq("instance_type", lambda p, n: INSTANCE_TYPE),
     "provider": _eq("provider", lambda p, n: PROVIDER),
-    "region": _eq("region", lambda p, n: REGION),
+    "region": _region,
     "gpu_name": _gpu,
     "hourly_usd": _hourly,
     "simulated": _eq("simulated", lambda p, n: False),
@@ -401,7 +459,7 @@ def check_run_json(run: Path, pins: dict) -> list[str]:
         if key not in meta:
             problems.append(f"run.json {key} is missing")
             continue
-        bad = check(meta[key], pins, run.name)
+        bad = check(meta[key], pins, run.name, meta)
         if bad:
             problems.append(bad)
     return problems
@@ -785,7 +843,8 @@ def _launch_created(v, start_ts):
 LAUNCH_CHECKS = {
     "machineType": ("machineType", _launch_name("machineType", "machineTypes", lambda x: x == INSTANCE_TYPE,
                                                 repr(INSTANCE_TYPE))),
-    "zone": ("zone", _launch_name("zone", "zones", lambda x: x in LAUNCH_ZONES, f"one of {', '.join(LAUNCH_ZONES)}")),
+    "zone": ("zone", _launch_name("zone", "zones", lambda x: x in ALL_ZONES,
+                                  f"a D-27 zone ({', '.join(ALL_ZONES)})")),
     "provisioningModel": ("scheduling.provisioningModel", _launch_eq("provisioningModel", "STANDARD")),
     "instanceTerminationAction": ("scheduling.instanceTerminationAction",
                                   _launch_eq("instanceTerminationAction", "DELETE")),
@@ -842,6 +901,10 @@ def check_launch(path: Path | None, start_ts: float, meta: dict) -> tuple[list[s
         if bad:
             problems.append(bad)
     reduced = reduce_launch_record(rec)
+    name, zone = region_of(meta), reduced["zone"]
+    if name is not None and zone in ALL_ZONES and zone not in REGIONS[name].zones:  # D-27: one region, all of it
+        problems.append(f"{f} zone {zone!r} is not in run.json's region {name!r} (D-27: "
+                        f"{', '.join(REGIONS[name].zones)})")
     for key, field_, launched in (("gce_machine_type", "machineType", reduced["machine_type"]),
                                   ("gce_zone", "zone", reduced["zone"])):
         seen = meta.get(key)
@@ -929,11 +992,25 @@ def parse_utc(text, label: str) -> datetime:
         raise Refused(f"{label} time {text!r} is not an ISO 8601 UTC time such as 2026-12-07T14:03:00Z") from None
 
 
-def session_cost(start: datetime, end: datetime) -> dict:
+def priced_region(meta: dict, launch_rec: dict | None) -> str:
+    """The region the session is costed in (D-27): run.json's if listed, else the launch record's zone's, else the
+    plan's. A session priced by the fallback is not passing anyway: its region is a problem of its own."""
+    name = region_of(meta)
+    if name is not None:
+        return name
+    zone = (launch_rec or {}).get("zone")
+    if isinstance(zone, str) and zone in ALL_ZONES:
+        return zone.rsplit("-", 1)[0]
+    return REGION
+
+
+def session_cost(start: datetime, end: datetime, region: str = REGION) -> dict:
+    r = REGIONS[region]
     hours = max((end - start).total_seconds(), 0.0) / 3600
     row_hours = round(hours, 2)
-    return {"hours": hours, "row_hours": row_hours, "compute_usd": row_hours * HOURLY_USD,
-            "usd": round(row_hours * ALL_IN_USD_H, 2)}
+    return {"hours": hours, "row_hours": row_hours, "compute_usd": row_hours * r.hourly_usd,
+            "usd": round(row_hours * r.all_in_usd_h, 2), "region": region, "hourly_usd": r.hourly_usd,
+            "disk_usd_h": r.disk_usd_h, "all_in_usd_h": r.all_in_usd_h, "plan_usd": r.plan_usd, "cap_usd": r.cap_usd}
 
 
 def compute_log_rows(root: Path) -> list[list[str]]:
@@ -965,7 +1042,8 @@ def draft_row(meta: dict, pins: dict, run_name: str, start: datetime, end: datet
             f"{pins['GCS_VLLM_VERSION']} {pins['GCS_VLLM_MODEL']} via ibench, concurrency 16); {when}; "
             f"driver {pins['GCS_DRIVER_VERSION']}, CUDA {pins['GCS_CUDA_RELEASE']}, container toolkit "
             f"{pins['GCS_NCT_VERSION'].split('-')[0]}, DCGM exporter {exporter} (DCGM {dcgm}); cost = hours x "
-            f"(${HOURLY_USD} + disk + IPv4, D-25); code {sha}")
+            f"(${cost['hourly_usd']} + disk + IPv4, {cost['region']}, "
+            f"{'D-25' if cost['region'] == REGION else 'D-27'}); code {sha}")
     provider = f"{_cell(meta.get('provider') or PROVIDER, 20).upper()} {_cell(meta.get('instance_type') or INSTANCE_TYPE, 30)}" \
                f" {_cell(meta.get('region') or REGION, 30)}"
     gpu = f"1x {_cell(meta.get('gpu_name') or 'unknown', 60)}"
@@ -1008,9 +1086,11 @@ class Landing:
         c = self.cost
         kind = "so far, NOT final" if c["provisional"] else "final"
         out.append("")
-        out.append(f"cost ({kind}): {c['row_hours']:.2f} h x ${ALL_IN_USD_H:.4f}/h = ${c['usd']:.2f}  "
-                    f"(${HOURLY_USD}/h compute + ${DISK_USD_H}/h disk + ${IPV4_USD_H}/h IPv4, D-25)")
-        out.append(f"      planned ~${PLAN_USD:.2f} | one-session cap ${SESSION_CAP_USD:.2f} | this repo's cap "
+        rule = "D-25" if c["region"] == REGION else "D-27"
+        out.append(f"cost ({kind}): {c['row_hours']:.2f} h x ${c['all_in_usd_h']:.4f}/h = ${c['usd']:.2f}  "
+                    f"(${c['hourly_usd']}/h compute + ${c['disk_usd_h']}/h disk + ${IPV4_USD_H}/h IPv4, "
+                    f"{c['region']}, {rule})")
+        out.append(f"      planned ~${c['plan_usd']:.2f} | one-session cap ${c['cap_usd']:.2f} | this repo's cap "
                     f"${REPO_CAP_USD:.2f}: ${c['prior_usd']:.2f} logged earlier + ${c['usd']:.2f} = "
                     f"${c['total_usd']:.2f}")
         for w in self.warnings:
@@ -1143,7 +1223,8 @@ def _land_staged(staged: Path, run_name: str, has_step0: bool, has_launch: bool,
 
     # cost: the hours are start to end (or to now, provisional), at the D-25 rate with its disk and IPv4
     provisional = end_dt is None
-    cost = session_cost(start_dt, end_dt or now_dt) | {"provisional": provisional}
+    region = priced_region(_meta(run), launch_rec)
+    cost = session_cost(start_dt, end_dt or now_dt, region) | {"provisional": provisional}
     rows = compute_log_rows(root)
     logged = [r for r in rows if run_name in r[6]]
     prior = 0.0
@@ -1163,16 +1244,17 @@ def _land_staged(staged: Path, run_name: str, has_step0: bool, has_launch: bool,
     if provisional:
         warnings.append("THE VM MAY STILL BE RUNNING: no termination time was given, so nothing confirms that "
                         "billing has stopped. Open the Google Cloud console now (Compute Engine, VM instances, "
-                        "us-central1) and delete the instance with its disk (README step 7); a VM that only stopped "
+                        f"{region}) and delete the instance with its disk (README step 7); a VM that only stopped "
                         "still bills its disk. The cost below is only what has accrued so far")
-    if cost["usd"] > PLAN_USD:
-        warnings.append(f"OVER THE PLAN: ${cost['usd']:.2f} is above the planned ~${PLAN_USD:.2f} (D-25). Check the "
+    if cost["usd"] > cost["plan_usd"]:
+        warnings.append(f"OVER THE PLAN: ${cost['usd']:.2f} is above the planned ~${cost['plan_usd']:.2f} "
+                        f"({region}, {'D-25' if region == REGION else 'D-27'}). Check the "
                         "Google Cloud console: the instance deleted, no disk, static IP, snapshot or image left, "
                         "and the day-after bill")
     if cost["hours"] * 3600 > MAX_RUN_S + CAP_SLACK_S:
         warnings.append(f"OVER THE SESSION CAP: {cost['hours']:.2f} h (${cost['usd']:.2f}) is more than 4 h plus "
                         f"{CAP_SLACK_S / 60:.0f} min, when the cloud-side cap (--max-run-duration=4h, then DELETE) "
-                        f"deletes the VM (about ${SESSION_CAP_USD:.2f}). Check the Google Cloud console now: the "
+                        f"deletes the VM (about ${cost['cap_usd']:.2f} in {region}). Check the Google Cloud console now: the "
                         "safeguard did not do its job")
     if cost["total_usd"] > REPO_CAP_USD:
         warnings.append(f"OVER THE ${REPO_CAP_USD:.0f} REPO CAP: ${cost['total_usd']:.2f} with the sessions already "

@@ -361,6 +361,23 @@ Inference p95 latency is reported as not evaluable at N2.1. A latency model (ibe
 **Why it loses:** the owner's eyes at launch leave no record a verifier can check, and the 4 h DELETE cap is the safeguard the whole cost plan rests on. A missing file costs a not-passing label, not the results: the session still lands and is published, and the record can be re-created while the VM exists.
 **Reopen if:** gcloud's YAML output changes shape (the parser then names the line it cannot read), the launch moves off gcloud, or the owner decides the launch-time check alone is enough.
 
+## D-27: A pre-reviewed fallback: us-central1 first, then us-east4, us-east1, us-west1, each at its own price (engineering manager, 2026-12-08)
+
+**Date:** 2026-12-08 · **Decided by:** engineering manager (the orchestrating session, not the owner), after all three us-central1 G2 zones returned `ZONE_RESOURCE_POOL_EXHAUSTED` / stockout at 18:05Z on 2026-12-08 (no VM was created); written up by the builder (N5.1). No VM, network or credential was used by the builder; prices are from Google's public pages.
+
+**Decision:** the plan stays us-central1. If none of its zones has capacity, the session moves to the first region in this order that has, each region costed at its own price (g2-standard-4 from https://cloud.google.com/products/compute/pricing/accelerator-optimized, the page's region list; pd-balanced from the same page's disk table; external IPv4 $0.005/h in every region from https://cloud.google.com/vpc/network-pricing; all fetched 2026-12-08). All in = the price used (4 dp) + 100 GiB x $/GiB-month / 730 + $0.005:
+1. us-central1, zones us-central1-a, us-central1-b, us-central1-c: $0.706832276/h (0.7068), disk $0.10/GiB-month ($0.0137/h), $0.7255/h all in, plan $1.81, 4 h cap $2.90 (D-25).
+2. us-east4, zones us-east4-a, us-east4-c: $0.704517824/h (0.7045), disk $0.11/GiB-month ($0.0151/h), $0.7246/h, plan $1.81, cap $2.90.
+3. us-east1, zones us-east1-b, us-east1-c, us-east1-d: $0.706832276/h (0.7068), disk $0.10/GiB-month ($0.0137/h), $0.7255/h, plan $1.81, cap $2.90.
+4. us-west1, zones us-west1-a, us-west1-b, us-west1-c: $0.706832276/h (0.7068), disk $0.10/GiB-month ($0.0137/h), $0.7255/h, plan $1.81, cap $2.90.
+- Zones are the ones a read-only `gcloud compute machine-types list` showed offering g2-standard-4 on 2026-12-08. Google's zone table lists G2 in fewer (not us-east1-d, not us-west1-c); a VM can only be created where the machine type is offered, so the landing tool accepts the wider list.
+- The landing tool and the GC-05 contract test accept any listed region at ITS price: run.json's `region` must be listed, its `hourly_usd` that region's price, its `gce_zone` and the launch record's zone a zone of that region (and equal). Any other combination lands as not passing, with each disagreement named. The session is costed at run.json's region (or, if that is not listed, the launch zone's region, else us-central1's price), against that region's plan and cap.
+- The 4 h DELETE cap, the image, the pins and every other check are unchanged. Worst case is $2.90 in every listed region: two sessions (a failed one and its repeat) $5.80, three $8.70, inside the $10 repo cap, with a paid session that never landed logged as `realvm-gcp-g2-standard-4-<launch UTC stamp>-nolanding` and counted the same way (D-26's M2 rule).
+- The subnet is regional: a fallback region gets its own subnet on the same `gcs-n51-net` network (`gcs-n51-subnet-us-east4` 10.10.1.0/24, `gcs-n51-subnet-us-east1` 10.10.2.0/24, `gcs-n51-subnet-us-west1` 10.10.3.0/24; non-overlapping), made only when needed and deleted in step 7. The firewall rule targets the network tag and covers it.
+**Strongest argument against:** wait for us-central1 capacity instead; one region keeps the plan, the price and the checks single, and the retry loop may succeed within hours.
+**Why it loses:** waiting has no bound, and the fallback costs nothing until used: every listed region has the same 4 h cap and a worst case of $2.90, the checks stay exact (each region's own price and zones), and switching is a variable change in one shell, reviewed now rather than improvised on the day. us-west4 ($0.79610514/h, $0.11 disk) and the non-US regions are left out: dearer, or further from the plan, and the owner's go was for a US session.
+**Reopen if:** prices change by more than 20%, a listed region loses G2 or the L4 quota there is refused, or the owner wants a region outside the list (that needs a new decision and the owner's go).
+
 ## Owner-written decisions
 
 The owner writes these entries himself, in his own words, once the evidence exists. Build sessions leave them alone and never draft them.

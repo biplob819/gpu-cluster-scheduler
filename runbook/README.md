@@ -55,6 +55,27 @@ with `--instance-termination-action=DELETE`; "automatic termination can take up 
 **$2.90** for the worst case of one session. Two sessions (one failed and repeated) cost at most $5.80. The $10 cap
 leaves room for both.
 
+**Fallback regions (D-27, engineering manager, 2026-12-08):** us-central1 first. If all three of its G2 zones are out
+of capacity (on 2026-12-08 every one returned `ZONE_RESOURCE_POOL_EXHAUSTED`), the next region in this order, each
+costed at its own price. Prices read from Google's pricing pages on 2026-12-08 (fetched 2026-12-08): g2-standard-4
+from https://cloud.google.com/products/compute/pricing/accelerator-optimized (the region list on that page), the
+disk from the same page's "Disk pricing" table for that region ($/GiB-month; Google bills a month as 730 h), and the
+external IPv4 at $0.005/h, one price for every region (https://cloud.google.com/vpc/network-pricing). Zones are those
+that offer g2-standard-4 (read-only `gcloud compute machine-types list` check, 2026-12-08).
+
+| Order | Region | Zones | g2-standard-4 listed | Used | pd-balanced 100 GiB | All in | Plan 2.5 h | 4 h cap |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 (the plan) | us-central1 (Iowa) | a, b, c | $0.706832276/h | 0.7068 | $0.10/GiB-month = $0.0137/h | $0.7255/h | $1.81 | $2.90 |
+| 2 | us-east4 (Northern Virginia) | a, c | $0.704517824/h | 0.7045 | $0.11/GiB-month = $0.0151/h | $0.7246/h | $1.81 | $2.90 |
+| 3 | us-east1 (South Carolina) | b, c, d | $0.706832276/h | 0.7068 | $0.10/GiB-month = $0.0137/h | $0.7255/h | $1.81 | $2.90 |
+| 4 | us-west1 (Oregon) | a, b, c | $0.706832276/h | 0.7068 | $0.10/GiB-month = $0.0137/h | $0.7255/h | $1.81 | $2.90 |
+
+The worst case of one session is $2.90 in every listed region, so two sessions (one failed and repeated) still cost
+at most $5.80, and three $8.70, inside the $10 (a paid session with no landing is logged and counted the same way,
+step 7). us-west4 also offers G2 but at $0.79610514/h, so it is not on the list. Google's zone table shows G2 in
+us-east1-b and -c and us-west1-a and -b only; the machine-types check also lists us-east1-d and us-west1-c, which
+the landing tool accepts because a VM can only be created where the machine type is offered.
+
 **Safeguards (D-25):**
 1. **Cloud-side hard cap (the one that ends billing):** the VM is created with `--max-run-duration=4h
    --instance-termination-action=DELETE` (supported for standard, on-demand VMs: "Otherwise (default), the
@@ -134,6 +155,14 @@ leaves room for both.
    gcloud compute firewall-rules create gcs-n51-ssh --network=gcs-n51-net --direction=INGRESS --action=ALLOW \
      --rules=tcp:22 --source-ranges="$MYIP/32" --target-tags=gcs-n51
    ```
+   The subnet is regional. Only if us-central1 has no capacity (Launch, "Fallback region"), add one subnet in the
+   fallback region on the same network, each with its own range (subnets on one network cannot overlap); the
+   firewall rule is network-wide (it targets the tag), so it covers the new subnet too:
+   ```
+   gcloud compute networks subnets create gcs-n51-subnet-us-east4 --network=gcs-n51-net --region=us-east4 --range=10.10.1.0/24
+   gcloud compute networks subnets create gcs-n51-subnet-us-east1 --network=gcs-n51-net --region=us-east1 --range=10.10.2.0/24
+   gcloud compute networks subnets create gcs-n51-subnet-us-west1 --network=gcs-n51-net --region=us-west1 --range=10.10.3.0/24
+   ```
    Nothing else is opened: the DCGM exporter and vLLM listen on 127.0.0.1 only. If your IP changes mid-session,
    `gcloud compute firewall-rules update gcs-n51-ssh --source-ranges=<new-ip>/32`.
    Leave the `default` network alone: this VM does not use it. Optional, the owner's choice: its `default-allow-ssh`
@@ -143,12 +172,12 @@ leaves room for both.
 ## Launch
 
 **Keep one terminal.** Set these once, here, and run Launch and steps 6 to 8 in the **same shell**: every later
-command uses them. (If the shell is lost, set `ZONE` and `VM` again as below and point `IN` at the folder the launch
+command uses them. (If the shell is lost, set `ZONE`, `VM`, `REGION` and `SUBNET` again as below and point `IN` at the folder the launch
 check printed; never make a new `IN`, it holds the launch record.)
 
 ```
 gcloud components update      # the gcloud CLI current before the launch (if it came from a package manager, update it there)
-ZONE=us-central1-a VM=gcs-n51
+ZONE=us-central1-a VM=gcs-n51 REGION=us-central1 SUBNET=gcs-n51-subnet
 IN="$(mktemp -d)"; echo "$IN"   # a fresh, empty folder: the launch record now, the results in step 6
 ```
 
@@ -156,6 +185,20 @@ G2 (L4) machines are offered in us-central1-a, us-central1-b and us-central1-c, 
 (https://cloud.google.com/compute/docs/regions-zones/gpu-regions-zones, last updated 2026-12-03, fetched 2026-12-08).
 Zones differ in how much L4 capacity they have on the day: if creation fails for lack of resources, set `ZONE` to the
 next zone and run the command again.
+
+**Fallback region (D-27):** if all three us-central1 zones fail for lack of resources (`ZONE_RESOURCE_POOL_EXHAUSTED`
+or a stockout), move to the next region in the D-27 table above, in order: us-east4, then us-east1, then us-west1.
+For that region:
+1. Check its L4 quota (quotas are per region; read-only):
+   `gcloud compute regions describe us-east4 --flatten=quotas --filter="quotas.metric=NVIDIA_L4_GPUS" --format="value(quotas.limit,quotas.usage)"`.
+   It must show a limit of at least 1 (else request it as in "Before the session", item 5).
+2. Create its subnet (Before the session, item 8), for example
+   `gcloud compute networks subnets create gcs-n51-subnet-us-east4 --network=gcs-n51-net --region=us-east4 --range=10.10.1.0/24`.
+3. Set, in the same shell: `ZONE=us-east4-a REGION=us-east4 SUBNET=gcs-n51-subnet-us-east4` (the zone from the
+   table; the next one if that zone is out too), and run the create command below unchanged.
+4. In step 5, export that region's values (step 5 lists them); step 8 then costs the session at that region's price
+   and checks the zone, the region and the price agree. Nothing else changes: the cap, the image and the checks are
+   the same in every region.
 
 **The clock:** Google Cloud deletes the VM, and the results still on it, 4 h after it started. If 3 h 30 min have
 passed since launch, do step 6 now, whatever step you are on.
@@ -171,7 +214,7 @@ gcloud compute instances create $VM \
   --max-run-duration=4h --instance-termination-action=DELETE \
   --image-family=ubuntu-2404-lts-amd64 --image-project=ubuntu-os-cloud \
   --boot-disk-size=100GB --boot-disk-type=pd-balanced --boot-disk-auto-delete \
-  --network=gcs-n51-net --subnet=gcs-n51-subnet --tags=gcs-n51 \
+  --network=gcs-n51-net --subnet=$SUBNET --tags=gcs-n51 \
   --no-service-account --no-scopes
 ```
 
@@ -232,7 +275,8 @@ gcloud compute instances describe $VM --zone=$ZONE \
   --format="yaml(creationTimestamp,machineType,zone,status,scheduling.automaticRestart,scheduling.instanceTerminationAction,scheduling.maxRunDuration,scheduling.onHostMaintenance,scheduling.provisioningModel,shieldedInstanceConfig.enableSecureBoot,resourceStatus.scheduling.terminationTimestamp)" \
   | tee "$IN/launch-check.yaml"
 ```
-Expected: `machineType` ends in `/machineTypes/g2-standard-4`; `zone` ends in `/zones/us-central1-a` (or -b, -c);
+Expected: `machineType` ends in `/machineTypes/g2-standard-4`; `zone` ends in `/zones/$ZONE` (us-central1-a, or the
+fallback zone);
 `scheduling` shows `automaticRestart: false`, `instanceTerminationAction: DELETE`, `maxRunDuration:` with
 `seconds: '14400'`, `onHostMaintenance: TERMINATE`, `provisioningModel: STANDARD`; `shieldedInstanceConfig` shows
 `enableSecureBoot: false`; `resourceStatus.scheduling.terminationTimestamp` is about 4 h after `creationTimestamp`
@@ -369,6 +413,9 @@ screen). The values are the D-25 session; step 8 checks them, so a session elsew
 tmux new -s gcs          # if the connection drops: ssh back in, then  tmux attach -t gcs
 cd ~/gcs
 export GCS_PROVIDER=gcp GCS_INSTANCE_TYPE=g2-standard-4 GCS_REGION=us-central1 GCS_HOURLY_USD=0.7068
+#   in a D-27 fallback region, in place of the last two:  GCS_REGION=us-east4 GCS_HOURLY_USD=0.7045
+#                                                         GCS_REGION=us-east1 GCS_HOURLY_USD=0.7068
+#                                                         GCS_REGION=us-west1 GCS_HOURLY_USD=0.7068
 sudo --preserve-env=GCS_PROVIDER,GCS_INSTANCE_TYPE,GCS_REGION,GCS_HOURLY_USD bash runbook/05-workloads.sh
 ```
 It installs uv 0.11.21 (sha256-checked), runs `uv sync` (gcs and the pinned ibench v0.2.0), pulls the images,
@@ -410,10 +457,14 @@ gcloud compute addresses list
 gcloud compute snapshots list
 gcloud compute snapshots delete <name> --quiet           # for each snapshot listed, if any
 gcloud compute resource-policies list
-gcloud compute resource-policies delete <name> --region=us-central1 --quiet   # for each listed, if any
+gcloud compute resource-policies delete <name> --region=<its region> --quiet   # for each listed, if any
 gcloud compute images list --no-standard-images
 gcloud compute firewall-rules delete gcs-n51-ssh --quiet
 gcloud compute networks subnets delete gcs-n51-subnet --region=us-central1 --quiet
+gcloud compute networks subnets delete gcs-n51-subnet-us-east4 --region=us-east4 --quiet   # each fallback subnet made
+gcloud compute networks subnets delete gcs-n51-subnet-us-east1 --region=us-east1 --quiet
+gcloud compute networks subnets delete gcs-n51-subnet-us-west1 --region=us-west1 --quiet
+gcloud compute networks subnets list --network=gcs-n51-net   # nothing left before the network goes
 gcloud compute networks delete gcs-n51-net --quiet
 gcloud compute project-info describe --format="value(commonInstanceMetadata.items.ssh-keys)"
 gcloud compute project-info remove-metadata --keys=ssh-keys
@@ -428,8 +479,8 @@ gcloud compute project-info remove-metadata --keys=ssh-keys
       every snapshot listed, then every resource policy `resource-policies list` shows (it lists all regions;
       https://cloud.google.com/sdk/gcloud/reference/compute/resource-policies/list, fetched 2026-12-08). A launch
       with the gcloud command makes neither.
-- [ ] The firewall rule, subnet and network are deleted (the network last; it cannot go while the rule or subnet
-      exists).
+- [ ] The firewall rule, every subnet (the us-central1 one and any D-27 fallback subnet; delete only those you made)
+      and the network are deleted (the network last; it cannot go while the rule or a subnet exists).
 - [ ] The SSH key: `project-info describe` shows the `ssh-keys` entry gcloud added. This project is for this run only
       (Before the session, item 4), so `remove-metadata --keys=ssh-keys` removes only your key; in a shared project,
       remove just your line in the console (Compute Engine, Metadata, SSH keys) instead.
@@ -438,7 +489,7 @@ gcloud compute project-info remove-metadata --keys=ssh-keys
       `gcloud compute operations list --filter="targetLink~instances/gcs-n51" --format="table(operationType,status,insertTime,endTime)"`
       (that the automatic deletion is listed there is **owner to confirm**; the project's activity log shows it too).
 - [ ] A session that was paid for but has nothing to land (no run folder came back): it is still logged. Add a row to
-      `docs/compute-log.md` with the hours from `creationTimestamp` to the deletion time at $0.7255/h and the run id
+      `docs/compute-log.md` with the hours from `creationTimestamp` to the deletion time at the region's all-in rate ($0.7255/h in us-central1; the D-27 table) and the run id
       `realvm-gcp-g2-standard-4-<launch UTC stamp>-nolanding` (the launch stamp as `YYYYMMDDTHHMMSSZ` in UTC), and
       commit it like any other row. Step 8 and the GC-05 contract test count it toward the $10 cap.
 - [ ] The next day: Billing, Reports, this project, grouped by SKU: the G2 and disk charges match the hours x price.
@@ -453,8 +504,9 @@ make land-vm DIR="$IN" START=2026-12-09T06:03:12.000-08:00 END=2026-12-09T16:20:
 The tool treats the folder (or an archive of it) as untrusted (it refuses symlinks, absolute paths, `..`, special
 files, oversize content and any other layout, and never runs anything in it), checks the session against everything
 the GC-05 contract test and this runbook read (the D-17 pins, vectorAdd's success output, the renamed ratio and byte
-DCGM metrics, the synthetic workloads, `gcp` / `g2-standard-4` / `us-central1` at $0.7068/h, the session times, and
-the step-0 auto-shutdown evidence), and the launch record (D-26): `g2-standard-4` in us-central1-a, -b or -c,
+DCGM metrics, the synthetic workloads, `gcp` / `g2-standard-4` / `us-central1` at $0.7068/h or a D-27 fallback
+region at its own price, the session times, and
+the step-0 auto-shutdown evidence), and the launch record (D-26): `g2-standard-4` in a zone of run.json's region (D-27),
 STANDARD, DELETE after 14400 s, TERMINATE on host maintenance, no automatic restart, Secure Boot off, START within a
 minute of `creationTimestamp`, and the machine type and zone the VM itself recorded in run.json against it. A
 session with no `launch-check.yaml`, or one that differs, lands as not passing with the reason. It prints `PASS` or
@@ -462,7 +514,8 @@ every problem it found. A passing session lands in `results/real-vm/<run_id>/`. 
 labelled, in `results/real-vm/not-passing/<run_id>/` (published pass or fail). It never overwrites a session: the
 same results again change nothing, different results under the same run id are refused.
 
-It then prints the session cost (hours x $0.7255/h: the D-25 price plus disk and IPv4) against the plan (about
+It then prints the session cost (hours x $0.7255/h in us-central1: the D-25 price plus disk and IPv4; a D-27
+region's own all-in rate elsewhere) against the plan (about
 $1.81), the one-session cap ($2.90, warned about only past 4 h plus 5 min) and this repo's $10 cap, with a loud
 warning to check the Google Cloud console if the cost is over the plan or there is no deletion time (leave END out
 and it says so). Every earlier compute-log row with a `realvm-` run id is counted toward the $10, a session logged

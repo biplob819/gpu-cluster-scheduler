@@ -151,3 +151,13 @@
 ## Session log (GCP, 2026-12-08/09, driven from the laptop)
 - Fresh pre-run review of 4a4000c + e64820c: **READY**, no blocking findings (752 passed, 2 skipped). Its two MAJOR items are driving procedure for a session run from a tool rather than a terminal, applied here: `--quiet` on gcloud ssh/scp with a key made beforehand with no passphrase; a fixed durable `IN`; every long step detached on the VM with a log and an exit line, polled; first-boot apt jobs stopped before step 1; and the VM state checked on every poll.
 - `IN` for this session: `~/gcs-n51-in-20261208T180159Z` on the laptop (outside the repo).
+
+## us-central1 out of capacity (2026-12-08): fallback regions (D-27)
+- 18:05Z: all three us-central1 G2 zones returned `ZONE_RESOURCE_POOL_EXHAUSTED` / stockout; no VM was created
+  ($0). The coordinator's retry loop keeps trying us-central1; the builder ran no gcloud create or delete and did not
+  touch `gcs-n51-net`, its subnet or its firewall rule.
+- D-27 (engineering manager): us-central1, then us-east4 ($0.7246/h all in), us-east1 and us-west1 ($0.7255/h), each
+  $2.90 worst case. landvm and the contract test accept each at its own price with a zone of that region. README:
+  "Fallback region" under Launch, a subnet per fallback region (10.10.1.0/24, .2, .3) and its teardown, the step-5
+  values per region, the regional L4 quota check.
+- Still awaiting the owner's go and a fresh pre-run review (L-9) of these changes.

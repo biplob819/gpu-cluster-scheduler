@@ -18,6 +18,14 @@ CAP_USD = 10.0  # this repo's paid GPU cap (PRD "Compute"; workspace CLAUDE.md)
 JOB_PHASES = ("train", "infer")
 COST_TOLERANCE = 0.05  # disk (about $0.0137/h) and external IPv4 ($0.005/h) on top of the instance price (D-25)
 MIN_COVERAGE = 0.9  # ok scrapes per job phase, as a share of its seconds (1 Hz capture)
+# D-27: the regions a session may run in, in order, each with ITS g2-standard-4 price ($/h, used as 4 dp) and the
+# zones that offer g2-standard-4 there. Kept equal to gcs.landvm.REGIONS by tests/test_n51_land.py.
+D27_REGIONS = {
+    "us-central1": (0.7068, ("us-central1-a", "us-central1-b", "us-central1-c")),
+    "us-east4": (0.7045, ("us-east4-a", "us-east4-c")),
+    "us-east1": (0.7068, ("us-east1-b", "us-east1-c", "us-east1-d")),
+    "us-west1": (0.7068, ("us-west1-a", "us-west1-b", "us-west1-c")),
+}
 
 
 def pins() -> dict[str, str]:
@@ -100,6 +108,15 @@ def real_run_problems(root: Path, run: Path) -> list[str]:
         if not isinstance(rec, dict) or rec.get("machine_type") != meta.get("instance_type") \
                 or rec.get("instance_termination_action") != "DELETE" or rec.get("max_run_duration_s") != 14400:
             problems.append("launch-check.json does not show this instance type launched with the 4 h DELETE cap")
+        elif meta.get("region") in D27_REGIONS and rec.get("zone") not in D27_REGIONS[meta["region"]][1]:
+            problems.append(f"launch-check.json zone {rec.get('zone')!r} is not a D-27 zone of region "
+                            f"{meta['region']!r}")
+    region = meta.get("region")  # D-27: one of the listed regions, at that region's price
+    if region not in D27_REGIONS:
+        problems.append(f"run.json region {region!r} is not a D-27 region ({', '.join(D27_REGIONS)})")
+    elif meta.get("hourly_usd") != D27_REGIONS[region][0]:
+        problems.append(f"run.json hourly_usd {meta.get('hourly_usd')!r} is not {region}'s D-27 price "
+                        f"{D27_REGIONS[region][0]}")
     rows = [r for r in compute_log_rows(root) if run.name in r[6]]
     if not rows:
         problems.append("docs/compute-log.md has no row naming the run")
@@ -205,6 +222,14 @@ def test_the_real_run_checks_pass_on_a_complete_run_and_fail_on_each_gap(tmp_pat
                 {"machine_type": "g2-standard-4", "instance_termination_action": "DELETE", "max_run_duration_s": 28800}):
         assert broken(lambda b=bad: (run / "launch-check.json").write_text(json.dumps(b)), "4 h DELETE cap"), bad
     assert broken(lambda: (run / "launch-check.json").write_text("not json"), "4 h DELETE cap")
+    # D-27: a listed region at its own price, its launch zone in that region
+    launch = json.loads((run / "launch-check.json").read_text())
+    assert broken(set_meta(region="us-west4", hourly_usd=0.7961), "not a D-27 region")
+    assert broken(set_meta(region="us-east4"), "not us-east4's D-27 price 0.7045")  # central's price, east4's region
+    assert broken(set_meta(hourly_usd=0.7045), "not us-central1's D-27 price 0.7068")
+    assert broken(lambda: (run / "launch-check.json").write_text(json.dumps(launch | {"zone": "us-east4-a"})),
+                  "is not a D-27 zone of region 'us-central1'")
+
     assert broken(lambda: log.write_text(good_log.replace("| 2.5 | 1.81 |", "| 2.5 | 1.20 |")),
                   "not hours x hourly_usd")
     assert broken(lambda: log.write_text(good_log.replace("| 2.5 | 1.81 |", "| 3.5 | 1.81 |")),
@@ -222,6 +247,18 @@ def test_the_real_run_checks_pass_on_a_complete_run_and_fail_on_each_gap(tmp_pat
         "".join(x + "\n" for x in (run / "phases.jsonl").read_text().splitlines() if '"infer"' not in x)),
         "no infer phase")
     assert real_run_problems(root, run) == []  # restored
+
+
+@pytest.mark.parametrize("region", sorted(D27_REGIONS))
+def test_the_contract_accepts_every_d27_region_at_its_own_price(tmp_path, region):
+    root, run = committed_tree(tmp_path)
+    hourly, zones = D27_REGIONS[region]
+    meta = json.loads((run / "run.json").read_text())
+    (run / "run.json").write_text(json.dumps(meta | {"region": region, "hourly_usd": hourly}))
+    for zone in zones:
+        rec = json.loads((run / "launch-check.json").read_text())
+        (run / "launch-check.json").write_text(json.dumps(rec | {"zone": zone}))
+        assert real_run_problems(root, run) == [], (region, zone)
 
 
 def test_the_contract_proof_skips_only_while_no_run_is_committed(tmp_path):

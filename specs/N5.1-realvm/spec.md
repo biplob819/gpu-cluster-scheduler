@@ -112,6 +112,11 @@ nothing is committed. Per-session numbers, and what each does when a session is 
   a session the cap itself ended is not reported as the cap failing.
   The session checked is the D-25 one (`gcp`, `g2-standard-4`, `us-central1`, 0.7068); a session elsewhere, the
   superseded AWS g6.xlarge plan included, lands as not passing.
+- **The region** (D-27): us-central1 first, then us-east4, us-east1, us-west1, each with its own price, zones, plan and
+  4 h cap (`gcs.landvm.REGIONS`; the contract test keeps its own copy, kept equal by a test). run.json's `region` must
+  be listed and its `hourly_usd` that region's price; `gce_zone` and the launch record's zone must be zones of that
+  region and equal. The session is costed at run.json's region, or the launch zone's region if run.json's is not
+  listed, else us-central1's price (and it is not passing anyway). Every listed region's worst case is $2.90.
 - **The repo cap** ($10, as the contract test) sums every `realvm-` row in `docs/compute-log.md`, failed and partial
   sessions included, plus this session unless the log already has a row naming it (landing the same results again never
   counts a session twice).
