@@ -2428,3 +2428,35 @@ def test_the_row_names_what_actually_ran_even_when_it_is_not_the_plan(env):
               gpu_name="NVIDIA L4 x")
     cells = [c.strip() for c in land(env).row.strip().strip("|").split("|")]
     assert cells[1] == "AWS g6.xlarge us-east-1" and cells[2] == "1x NVIDIA L4 x"
+
+
+def test_no_readme_or_runbook_line_uses_a_bare_var_colon_word_zsh_reads_as_a_modifier():
+    # zsh (the macOS default shell) reads `$VM:gcs...` as `$VM` with the `:g`/`:s` modifier; braces are needed.
+    import re
+    bad = []
+    for path in [ROOT / "runbook" / "README.md", *sorted((ROOT / "runbook").glob("*.sh"))]:
+        for i, ln in enumerate(path.read_text().splitlines(), 1):
+            if re.search(r"\$[A-Za-z_][A-Za-z_0-9]*:[A-Za-z]", ln):
+                bad.append(f"{path.name}:{i}")
+    assert not bad, bad
+    readme = (ROOT / "runbook" / "README.md").read_text()
+    for target in ('"${VM}:gcs-src.tgz"', '"${VM}:gcs/results/real-vm/$RUN"', '"${VM}:step0-safeguard.txt"'):
+        assert target in readme, target
+
+
+def test_the_fallback_step_sets_vm_and_saves_range_and_step0_checks_processes_and_operations(tmp_path):
+    fb = fallback_steps()
+    flat = " ".join(fb.split())
+    assert "VM=gcs-n51 REGION=us-east4 ZONE=us-east4-a RANGE=10.10.1.0/24" in fb
+    writer = next(ln for ln in fb.splitlines() if ln.rstrip().endswith("> ~/gcs-n51-session.env"))
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "ZONE": "us-east4-a", "VM": "gcs-n51",
+           "REGION": "us-east4", "SUBNET": "gcs-n51-subnet-us-east4", "RANGE": "10.10.1.0/24"}
+    subprocess.run(["bash", "-c", writer], env=env, check=True, timeout=30)
+    out = subprocess.run(["bash", "-c", '. ~/gcs-n51-session.env; echo "$VM $RANGE"'],
+                         env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}, capture_output=True, text=True,
+                         check=True, timeout=30).stdout
+    assert out == "gcs-n51 10.10.1.0/24\n"
+    assert 'pgrep -fl "compute instances create"' in flat
+    assert 'gcloud compute operations list --filter="operationType=insert AND status!=DONE"' in flat
+    assert "does not cancel an insert already sent to the server" in flat
+    assert "it is the session: do not launch a fallback" in flat

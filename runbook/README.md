@@ -181,7 +181,7 @@ launch record.
 gcloud components update      # the gcloud CLI current before the launch (if it came from a package manager, update it there)
 ZONE=us-central1-a VM=gcs-n51 REGION=us-central1 SUBNET=gcs-n51-subnet
 printf 'ZONE=%s\nVM=%s\nREGION=%s\nSUBNET=%s\n' "$ZONE" "$VM" "$REGION" "$SUBNET" > ~/gcs-n51-session.env
-IN="$(mktemp -d)"; echo "$IN"   # a fresh, empty folder: the launch record now, the results in step 6
+IN="$(mktemp -d)"; echo "$IN"   # a fresh, empty folder: the launch record now, the results in step 6 (if RUN-STATE records a durable IN for this session, use that instead)
 ```
 
 G2 (L4) machines are offered in us-central1-a, us-central1-b and us-central1-c, not us-central1-f
@@ -193,14 +193,19 @@ next zone and run the command again.
 or a stockout), move to the next region in the D-27 table above, in order: us-east4, then us-east1, then us-west1.
 For that region:
 0. Stop any create retry in another zone or region first; `gcloud compute instances list --filter=name=gcs-n51` must
-   list nothing before you create. (Two creates running at once could leave two paid VMs.)
+   list nothing before you create. (Two creates running at once could leave two paid VMs.) Killing a retry loop does
+   not cancel an insert already sent to the server, so all three must hold:
+   `pgrep -fl "compute instances create"` prints nothing;
+   `gcloud compute operations list --filter="operationType=insert AND status!=DONE"` lists nothing;
+   `gcloud compute instances list --filter=name=gcs-n51` lists 0 items (an empty list may also print a harmless
+   "filter keys were not present" warning). If a VM from the retry exists, it is the session: do not launch a fallback.
 1. Set its values, in the same shell, and write them to the session file again (the region and the zone from the D-27
    table, the next zone if that one is out too; the range from Before the session, item 8: us-east4 `10.10.1.0/24`,
    us-east1 `10.10.2.0/24`, us-west1 `10.10.3.0/24`):
    ```
-   REGION=us-east4 ZONE=us-east4-a RANGE=10.10.1.0/24
+   VM=gcs-n51 REGION=us-east4 ZONE=us-east4-a RANGE=10.10.1.0/24
    SUBNET=gcs-n51-subnet-$REGION
-   printf 'ZONE=%s\nVM=%s\nREGION=%s\nSUBNET=%s\n' "$ZONE" "$VM" "$REGION" "$SUBNET" > ~/gcs-n51-session.env
+   printf 'ZONE=%s\nVM=%s\nREGION=%s\nSUBNET=%s\nRANGE=%s\n' "$ZONE" "$VM" "$REGION" "$SUBNET" "$RANGE" > ~/gcs-n51-session.env
    ```
 2. Check its L4 quota (quotas are per region; read-only):
    `gcloud compute regions describe $REGION --flatten=quotas --format="csv[no-heading](quotas.metric,quotas.limit,quotas.usage)" | grep '^NVIDIA_L4_GPUS,'`.
@@ -315,7 +320,7 @@ No push needed: copy the committed tree. The first `gcloud compute ssh` or `scp`
 ```
 SRC="$(mktemp -d)/gcs-src.tgz"
 git archive --format=tar.gz -o "$SRC" HEAD
-gcloud compute scp --zone=$ZONE --ssh-key-expire-after=8h "$SRC" $VM:gcs-src.tgz
+gcloud compute scp --zone=$ZONE --ssh-key-expire-after=8h "$SRC" "${VM}:gcs-src.tgz"
 gcloud compute ssh $VM --zone=$ZONE --ssh-key-expire-after=8h --command="mkdir -p gcs && tar -xzf gcs-src.tgz -C gcs && echo $(git rev-parse HEAD) > gcs/CODE_SHA"
 gcloud compute ssh $VM --zone=$ZONE --ssh-key-expire-after=8h
 cd gcs
@@ -461,8 +466,8 @@ checked it.
 ```
 gcloud compute ssh $VM --zone=$ZONE --ssh-key-expire-after=8h --command='ls -d gcs/results/real-vm/realvm-*'
 RUN=realvm-gcp-g2-standard-4-<time>      # the one folder listed above
-gcloud compute scp --recurse --zone=$ZONE --ssh-key-expire-after=8h "$VM:gcs/results/real-vm/$RUN" "$IN/"
-gcloud compute scp --zone=$ZONE --ssh-key-expire-after=8h "$VM:step0-safeguard.txt" "$IN/"
+gcloud compute scp --recurse --zone=$ZONE --ssh-key-expire-after=8h "${VM}:gcs/results/real-vm/$RUN" "$IN/"
+gcloud compute scp --zone=$ZONE --ssh-key-expire-after=8h "${VM}:step0-safeguard.txt" "$IN/"
 ls -A "$IN"
 ```
 Expected: the `ls -d` on the VM lists exactly one `realvm-gcp-g2-standard-4-<time>` folder (if a retried step 5 left
