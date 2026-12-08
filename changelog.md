@@ -79,6 +79,13 @@
   worst case in each). `gcs.landvm.REGIONS` and the contract test accept a listed region with its price and a zone of
   that region, and cost the session there; README fallback steps, a subnet per fallback region on `gcs-n51-net`
   and its teardown.
+- 2026-12-09: pre-run review of a7a0a8a (NOT READY) fixes. B1: the regional quota check no longer passes `--filter`
+  to `regions describe` (gcloud rejects it); it flattens the quotas and greps `NVIDIA_L4_GPUS` (L-18, and a test
+  fails on any `describe` line with `--filter`). B2: RUN-STATE says a fallback-region launch needs the owner's go in
+  the owner's own words. M1: `05-workloads.sh` refuses a `GCS_REGION` that is not the VM's (metadata zone); step 5
+  exports from a `case "$REGION"` block. M2: fallback step 0 stops create retries elsewhere first. Minors: fallback
+  subnet deletes marked "only if you made it", `~/gcs-n51-session.env`, `$REGION` in the quota and subnet commands,
+  the console path's fallback region and subnet, `GCP g2-standard-4 <region>` in the compute-log row.
 
 ## [N3.1] Scheduling policies
 

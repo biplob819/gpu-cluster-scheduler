@@ -172,12 +172,15 @@ the landing tool accepts because a VM can only be created where the machine type
 ## Launch
 
 **Keep one terminal.** Set these once, here, and run Launch and steps 6 to 8 in the **same shell**: every later
-command uses them. (If the shell is lost, set `ZONE`, `VM`, `REGION` and `SUBNET` again as below and point `IN` at the folder the launch
-check printed; never make a new `IN`, it holds the launch record.)
+command uses them. `ZONE`, `VM`, `REGION` and `SUBNET` are also written once to `~/gcs-n51-session.env` on the
+laptop (not in `$IN`: the landing tool refuses any extra file there); after every new shell, run `source
+~/gcs-n51-session.env` and point `IN` at the folder the launch check printed. Never make a new `IN`: it holds the
+launch record.
 
 ```
 gcloud components update      # the gcloud CLI current before the launch (if it came from a package manager, update it there)
 ZONE=us-central1-a VM=gcs-n51 REGION=us-central1 SUBNET=gcs-n51-subnet
+printf 'ZONE=%s\nVM=%s\nREGION=%s\nSUBNET=%s\n' "$ZONE" "$VM" "$REGION" "$SUBNET" > ~/gcs-n51-session.env
 IN="$(mktemp -d)"; echo "$IN"   # a fresh, empty folder: the launch record now, the results in step 6
 ```
 
@@ -189,16 +192,30 @@ next zone and run the command again.
 **Fallback region (D-27):** if all three us-central1 zones fail for lack of resources (`ZONE_RESOURCE_POOL_EXHAUSTED`
 or a stockout), move to the next region in the D-27 table above, in order: us-east4, then us-east1, then us-west1.
 For that region:
-1. Check its L4 quota (quotas are per region; read-only):
-   `gcloud compute regions describe us-east4 --flatten=quotas --filter="quotas.metric=NVIDIA_L4_GPUS" --format="value(quotas.limit,quotas.usage)"`.
-   It must show a limit of at least 1 (else request it as in "Before the session", item 5).
-2. Create its subnet (Before the session, item 8), for example
-   `gcloud compute networks subnets create gcs-n51-subnet-us-east4 --network=gcs-n51-net --region=us-east4 --range=10.10.1.0/24`.
-3. Set, in the same shell: `ZONE=us-east4-a REGION=us-east4 SUBNET=gcs-n51-subnet-us-east4` (the zone from the
-   table; the next one if that zone is out too), and run the create command below unchanged.
-4. In step 5, export that region's values (step 5 lists them); step 8 then costs the session at that region's price
-   and checks the zone, the region and the price agree. Nothing else changes: the cap, the image and the checks are
-   the same in every region.
+0. Stop any create retry in another zone or region first; `gcloud compute instances list --filter=name=gcs-n51` must
+   list nothing before you create. (Two creates running at once could leave two paid VMs.)
+1. Set its values, in the same shell, and write them to the session file again (the region and the zone from the D-27
+   table, the next zone if that one is out too; the range from Before the session, item 8: us-east4 `10.10.1.0/24`,
+   us-east1 `10.10.2.0/24`, us-west1 `10.10.3.0/24`):
+   ```
+   REGION=us-east4 ZONE=us-east4-a RANGE=10.10.1.0/24
+   SUBNET=gcs-n51-subnet-$REGION
+   printf 'ZONE=%s\nVM=%s\nREGION=%s\nSUBNET=%s\n' "$ZONE" "$VM" "$REGION" "$SUBNET" > ~/gcs-n51-session.env
+   ```
+2. Check its L4 quota (quotas are per region; read-only):
+   `gcloud compute regions describe $REGION --flatten=quotas --format="csv[no-heading](quotas.metric,quotas.limit,quotas.usage)" | grep '^NVIDIA_L4_GPUS,'`.
+   Expected: `NVIDIA_L4_GPUS,1.0,0.0`; the second field must be at least 1 (else request it as in "Before the
+   session", item 5).
+3. Create its subnet (Before the session, item 8), unless you made it earlier:
+   `gcloud compute networks subnets create gcs-n51-subnet-$REGION --network=gcs-n51-net --region=$REGION --range=$RANGE`.
+4. Run the create command below unchanged.
+5. In step 5, set `REGION` on the VM to the region you launched in; the case block there exports that region's
+   values, and the script refuses a region that is not the VM's. Step 8 then costs the session at that region's
+   price and checks the zone, the region and the price agree. Nothing else changes: the cap, the image and the
+   checks are the same in every region.
+
+Untested (L-18): the builder has not run the step 0 and step 2 commands; each is run read-only before the pre-run
+review says READY.
 
 **The clock:** Google Cloud deletes the VM, and the results still on it, 4 h after it started. If 3 h 30 min have
 passed since launch, do step 6 now, whatever step you are on.
@@ -252,15 +269,16 @@ https://cloud.google.com/sdk/gcloud/reference/compute/instances/create, last upd
   620.70.10 and CUDA 13.5.
 
 The console way (fallback only): Compute Engine, VM instances, Create instance. Name `gcs-n51`; region us-central1,
-zone us-central1-a (or -b, -c). Machine configuration: GPUs, GPU type NVIDIA L4, 1 GPU, machine type `g2-standard-4`.
+zone us-central1-a (or -b, -c), or in a D-27 fallback region that region and its zone from the D-27 table.
+Machine configuration: GPUs, GPU type NVIDIA L4, 1 GPU, machine type `g2-standard-4`.
 OS and storage: Change, Public images, Ubuntu, Ubuntu 24.04 LTS x86/64 (not Ubuntu Pro, not a Deep Learning image),
 Balanced persistent disk, 100 GB, the disk deleted with the instance. **Data protection: in "Back up your data",
 select "No backups".** The console preselects the project's default backup setting, which for a project that never
 set one is a snapshot schedule (`default-schedule-1`: daily snapshots kept up to 14 days, billed as snapshot
 storage) or a backup plan (https://cloud.google.com/compute/docs/disks/default-backup, fetched 2026-12-08); step 7
-deletes any snapshot or schedule a console launch left. Networking: network `gcs-n51-net`, subnet `gcs-n51-subnet`,
-network tag `gcs-n51`, an ephemeral external IPv4. Security: no service account; Shielded VM with Secure Boot left
-unticked. Advanced, availability policies: VM provisioning model Standard; on host maintenance terminate the VM;
+deletes any snapshot or schedule a console launch left. Networking: network `gcs-n51-net`, subnet `gcs-n51-subnet`
+(in a D-27 fallback region, `gcs-n51-subnet-<region>`), network tag `gcs-n51`, an ephemeral external IPv4.
+Security: no service account; Shielded VM with Secure Boot left unticked. Advanced, availability policies: VM provisioning model Standard; on host maintenance terminate the VM;
 automatic restart off; expand "VM provisioning model advanced settings", select "Set a time limit for the VM", time
 limit type By hours, 4, and in the "On VM termination" list select **Delete** (the default is Stop, which would leave
 the disk billed). Create. (The time-limit labels are quoted from limit-vm-runtime above and the backup labels from
@@ -407,15 +425,21 @@ Verify (wait about 10 s):
 ## Step 5: the measured session (about 45 min with the preparation)
 
 Run it inside tmux, so a dropped SSH connection does not kill the run (the script warns if it is not inside tmux or
-screen). The values are the D-25 session; step 8 checks them, so a session elsewhere lands as not passing.
+screen). Export the values for the region you launched in (D-27); step 5 refuses a region that is not the VM's
+(it compares `GCS_REGION` with the zone the metadata server reports), and step 8 checks them again. The shell on the
+VM does not have the laptop's variables: set `REGION` here.
 
 ```
 tmux new -s gcs          # if the connection drops: ssh back in, then  tmux attach -t gcs
 cd ~/gcs
-export GCS_PROVIDER=gcp GCS_INSTANCE_TYPE=g2-standard-4 GCS_REGION=us-central1 GCS_HOURLY_USD=0.7068
-#   in a D-27 fallback region, in place of the last two:  GCS_REGION=us-east4 GCS_HOURLY_USD=0.7045
-#                                                         GCS_REGION=us-east1 GCS_HOURLY_USD=0.7068
-#                                                         GCS_REGION=us-west1 GCS_HOURLY_USD=0.7068
+REGION=us-central1       # the region you launched in (Launch): us-central1, or a D-27 fallback region
+case "$REGION" in
+  us-central1) export GCS_PROVIDER=gcp GCS_INSTANCE_TYPE=g2-standard-4 GCS_REGION=us-central1 GCS_HOURLY_USD=0.7068 ;;
+  us-east4) export GCS_PROVIDER=gcp GCS_INSTANCE_TYPE=g2-standard-4 GCS_REGION=us-east4 GCS_HOURLY_USD=0.7045 ;;
+  us-east1) export GCS_PROVIDER=gcp GCS_INSTANCE_TYPE=g2-standard-4 GCS_REGION=us-east1 GCS_HOURLY_USD=0.7068 ;;
+  us-west1) export GCS_PROVIDER=gcp GCS_INSTANCE_TYPE=g2-standard-4 GCS_REGION=us-west1 GCS_HOURLY_USD=0.7068 ;;
+  *) unset GCS_REGION GCS_HOURLY_USD; echo "REGION=$REGION is not a D-27 region: nothing exported" >&2 ;;
+esac
 sudo --preserve-env=GCS_PROVIDER,GCS_INSTANCE_TYPE,GCS_REGION,GCS_HOURLY_USD bash runbook/05-workloads.sh
 ```
 It installs uv 0.11.21 (sha256-checked), runs `uv sync` (gcs and the pinned ibench v0.2.0), pulls the images,
@@ -461,9 +485,9 @@ gcloud compute resource-policies delete <name> --region=<its region> --quiet   #
 gcloud compute images list --no-standard-images
 gcloud compute firewall-rules delete gcs-n51-ssh --quiet
 gcloud compute networks subnets delete gcs-n51-subnet --region=us-central1 --quiet
-gcloud compute networks subnets delete gcs-n51-subnet-us-east4 --region=us-east4 --quiet   # each fallback subnet made
-gcloud compute networks subnets delete gcs-n51-subnet-us-east1 --region=us-east1 --quiet
-gcloud compute networks subnets delete gcs-n51-subnet-us-west1 --region=us-west1 --quiet
+gcloud compute networks subnets delete gcs-n51-subnet-us-east4 --region=us-east4 --quiet   # only if you made it
+gcloud compute networks subnets delete gcs-n51-subnet-us-east1 --region=us-east1 --quiet   # only if you made it
+gcloud compute networks subnets delete gcs-n51-subnet-us-west1 --region=us-west1 --quiet   # only if you made it
 gcloud compute networks subnets list --network=gcs-n51-net   # nothing left before the network goes
 gcloud compute networks delete gcs-n51-net --quiet
 gcloud compute project-info describe --format="value(commonInstanceMetadata.items.ssh-keys)"
@@ -523,7 +547,7 @@ as `realvm-gcp-g2-standard-4-<launch UTC stamp>-nolanding` (step 7) included. It
 exact next commands. It commits nothing and edits no file outside `results/real-vm/`: the row is not committed.
 
 Then, by hand:
-- Append the printed row to `docs/compute-log.md` (date, `GCP g2-standard-4 us-central1`, `1x NVIDIA L4`, hours, cost
+- Append the printed row to `docs/compute-log.md` (date, `GCP g2-standard-4 <region>`, `1x NVIDIA L4`, hours, cost
   in USD, what ran, the run id; the contract test allows 5% or $0.05 around hours x the hourly price in run.json).
 - Fill in "Failures and fixes" below with anything that went wrong, and how it was fixed.
 - Run the commands the tool printed: the contract test, `python3 harness/node_converge.py N5.1`, then commit

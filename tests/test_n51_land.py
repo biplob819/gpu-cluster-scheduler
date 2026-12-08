@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import stat
+import subprocess
 import tarfile
 import zipfile
 from datetime import UTC, datetime, timedelta, timezone
@@ -1526,6 +1527,84 @@ def test_the_readme_documents_the_fallback_regions_and_their_subnets():
     assert "https://cloud.google.com/products/compute/pricing/accelerator-optimized" in readme
 
 
+# B1 (review of a7a0a8a): `regions describe` takes no --filter; flatten the quotas and grep the L4 row instead
+QUOTA_CHECK = ('gcloud compute regions describe $REGION --flatten=quotas '
+               '--format="csv[no-heading](quotas.metric,quotas.limit,quotas.usage)" | grep \'^NVIDIA_L4_GPUS,\'')
+STOP_RETRIES = ("Stop any create retry in another zone or region first; "
+                "`gcloud compute instances list --filter=name=gcs-n51` must list nothing before you create.")
+
+
+def fallback_steps() -> str:
+    launch = readme_section("Launch")
+    return launch[launch.index("**Fallback region (D-27):**"):launch.index("**The clock:**")]
+
+
+def test_the_readme_regional_quota_check_is_a_command_gcloud_accepts():
+    fb = fallback_steps()
+    assert QUOTA_CHECK in fb
+    flat = " ".join(fb.split())
+    assert "`NVIDIA_L4_GPUS,1.0,0.0`" in flat and "the second field must be at least 1" in flat
+    readme = (ROOT / "runbook" / "README.md").read_text().replace("\\\n", " ")  # continuation lines joined
+    describes = [ln for ln in readme.splitlines() if re.search(r"\bgcloud\b.*\bdescribe\b", ln)]
+    assert len(describes) >= 3  # the quota check, the launch check, project-info
+    for ln in describes:
+        assert "--filter" not in ln, ln  # gcloud rejects --filter on describe commands
+
+
+def test_the_readme_fallback_stops_other_create_retries_first():
+    """M2 (review of a7a0a8a): a create retry still running elsewhere could make a second paid VM."""
+    fb = fallback_steps()
+    flat = " ".join(fb.split())
+    assert STOP_RETRIES in flat
+    assert re.search(r"^0\. Stop any create retry", fb, re.MULTILINE)
+    assert flat.index(STOP_RETRIES) < flat.index(QUOTA_CHECK)
+
+
+def test_the_readme_fallback_minor_fixes_are_in_place(tmp_path):
+    fb, launch, s7, s8 = fallback_steps(), readme_section("Launch"), readme_step(7), readme_step(8)
+    # m3: the variables are set first, then the quota and subnet commands use $REGION
+    subnet = "gcloud compute networks subnets create gcs-n51-subnet-$REGION --network=gcs-n51-net --region=$REGION"
+    sets = fb.index("REGION=us-east4")
+    assert subnet in fb and sets < fb.index(QUOTA_CHECK) and sets < fb.index(subnet)
+    assert "subnets create gcs-n51-subnet-us-" not in fb  # no hard-coded region left in the fallback steps
+    # m2: ZONE, VM, REGION and SUBNET go to a file outside $IN, sourced after every new shell
+    flat_launch = " ".join(launch.split())
+    assert "source ~/gcs-n51-session.env" in flat_launch and "after every new shell" in flat_launch
+    assert "$IN/gcs-n51-session.env" not in launch
+    writers = [ln for ln in launch.splitlines() if ln.rstrip().endswith("> ~/gcs-n51-session.env")]
+    assert len(writers) == 2  # at Launch, and again in a fallback region
+    assert launch.index(writers[0].strip()) < launch.index("gcloud compute instances create")
+    for w in writers:  # it writes the four values, and sourcing it gives them back
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "ZONE": "us-east4-c", "VM": "gcs-n51",
+               "REGION": "us-east4", "SUBNET": "gcs-n51-subnet-us-east4"}
+        subprocess.run(["bash", "-c", w], env=env, check=True, timeout=30)
+        out = subprocess.run(["bash", "-c", '. ~/gcs-n51-session.env; echo "$ZONE $VM $REGION $SUBNET"'],
+                             env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}, capture_output=True, text=True,
+                             check=True, timeout=30).stdout
+        assert out == "us-east4-c gcs-n51 us-east4 gcs-n51-subnet-us-east4\n", w
+    # m1: a fallback subnet is deleted only if it was made
+    for name in landvm.REGIONS:
+        if name == landvm.REGION:
+            continue
+        line = next(ln for ln in s7.splitlines() if f"subnets delete gcs-n51-subnet-{name} " in ln)
+        assert line.rstrip().endswith("# only if you made it"), line
+    # m4: the console way names the fallback region, its zone and its subnet
+    console = " ".join(launch[launch.index("The console way (fallback only)"):launch.index("**Check the cap")].split())
+    assert "D-27" in console and "gcs-n51-subnet-<region>" in console and "its zone" in console
+    # m5: the compute-log row names the region the session ran in
+    assert "`GCP g2-standard-4 <region>`" in s8 and "GCP g2-standard-4 us-central1" not in s8
+
+
+def test_the_untested_gcloud_line_is_a_lesson_and_a_fallback_launch_needs_its_own_go():
+    lessons = (ROOT / "docs" / "lessons.md").read_text()
+    l18 = " ".join(lessons.split("## L-18")[1].split("\n## ")[0].split())
+    for text in ("gcloud", "--filter", "read-only", "untested", "READY", "describe"):
+        assert text in l18, text
+    state = " ".join((ROOT / "specs" / "N5.1-realvm" / "RUN-STATE.md").read_text().split())
+    assert ("fallback-region launch needs the owner's go recorded in the owner's own words, and the orchestrator "
+            "records it") in state
+
+
 def test_the_em_decision_on_fallback_regions_is_recorded():
     d = (ROOT / "docs" / "decisions.md").read_text()
     assert d.index("## D-27") < d.index("## Owner-written decisions")
@@ -1594,12 +1673,32 @@ def test_the_cost_constants_are_the_decisions():
 
 def test_the_readme_session_is_the_one_the_tool_lands():
     """What step 5 exports is exactly what the landing tool accepts, so a session run from the README can pass."""
+    for name, r in landvm.REGIONS.items():  # M1 (review of a7a0a8a): one case block, run here for each D-27 region
+        assert step5_exports(name) == {"GCS_PROVIDER": landvm.PROVIDER, "GCS_INSTANCE_TYPE": landvm.INSTANCE_TYPE,
+                                       "GCS_REGION": name, "GCS_HOURLY_USD": str(r.hourly_usd)}, name
+    assert step5_exports("us-central1")["GCS_HOURLY_USD"] == str(landvm.HOURLY_USD) == "0.7068"
+    assert step5_exports("us-east4")["GCS_HOURLY_USD"] == "0.7045"
+    assert step5_exports("us-west4") == {} and step5_exports("mars-1") == {}  # not listed: nothing exported
     step5 = readme_step(5)
-    exported = dict(re.findall(r"\b(GCS_[A-Z_]+)=(\S+)", step5.split("export ", 1)[1].splitlines()[0]))
-    assert exported == {"GCS_PROVIDER": landvm.PROVIDER, "GCS_INSTANCE_TYPE": landvm.INSTANCE_TYPE,
-                        "GCS_REGION": landvm.REGION, "GCS_HOURLY_USD": str(landvm.HOURLY_USD)}
+    assert 'case "$REGION" in' in step5 and "GCS_REGION=us-central1 GCS_HOURLY_USD=0.7068" not in \
+        step5.split('case "$REGION" in')[0]  # no literal export ahead of the case block
+    flat5 = " ".join(step5.split())
+    assert "the values for the region you launched in (D-27); step 5 refuses a region that is not the VM's" in flat5
+    assert "The values are the D-25 session" not in flat5
     assert landvm.RUN_DIR_RE.fullmatch(f"realvm-{landvm.PROVIDER}-{landvm.INSTANCE_TYPE}-20270115T074500Z")
     assert f"realvm-{landvm.PROVIDER}-{landvm.INSTANCE_TYPE}-" in readme_step(6)
+
+
+def step5_exports(region: str) -> dict[str, str]:
+    """Run step 5's REGION line and case block in bash with REGION=<region>; return the GCS_ variables it exports."""
+    block = readme_step(5).split("```", 2)[1]
+    lines = block.splitlines()
+    first = next(i for i, ln in enumerate(lines) if ln.startswith("REGION="))
+    last = next(i for i, ln in enumerate(lines) if ln.strip() == "esac")
+    code = "\n".join([f"REGION={region}", *lines[first + 1:last + 1]])
+    out = subprocess.run(["bash", "-c", code + '\nenv | grep "^GCS_" || true'], env={"PATH": "/usr/bin:/bin"},
+                         capture_output=True, text=True, check=True, timeout=30).stdout
+    return dict(ln.split("=", 1) for ln in out.splitlines())
 
 
 def launch_command() -> str:

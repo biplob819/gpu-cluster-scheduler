@@ -43,6 +43,9 @@ if [ "$DRY_RUN" -eq 0 ]; then
     [ -n "${!v:-}" ] || missing="$missing $v"
   done
   [ -z "$missing" ] || die "set$missing first (where the run happens and what it costs per hour; README step 5)"
+  # D-27: the exported region must be the VM's own. gce_meta keeps only the zone's name (us-east4-a, not
+  # projects/N/zones/us-east4-a), so ${z%-*} is its region; "unknown" (no metadata answer) is left to step 8.
+  z="$(gce_meta zone)"; [ "$z" = unknown ] || [ "${z%-*}" = "$GCS_REGION" ] || die "GCS_REGION=$GCS_REGION but this VM is in $z: export that region's values (README step 5, D-27)"
   [ -e "$GCS_SHUTDOWN_SCHEDULED_FILE" ] || die "no auto-shutdown scheduled: run sudo bash runbook/00-safeguard.sh first"
   curl -fsS --max-time 10 "$METRICS_URL" > /dev/null || die "the DCGM exporter does not answer at $METRICS_URL (step 4)"
 fi

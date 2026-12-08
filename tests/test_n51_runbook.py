@@ -544,7 +544,41 @@ def test_workloads_refuse_without_a_scheduled_shutdown(sandbox):
     r = run("05-workloads.sh", env=env)
     assert r.returncode != 0
     assert "00-safeguard.sh" in r.stderr
-    assert calls(sandbox) == ""
+    assert not_metadata(calls(sandbox)) == []  # only the read-only metadata query (the D-27 zone check) ran
+
+
+def not_metadata(log: str) -> list[str]:
+    return [ln for ln in log.splitlines() if "http://metadata.google.internal/computeMetadata/v1/" not in ln]
+
+
+@pytest.mark.parametrize("zone,region,refused", [
+    ("us-east4-a", "us-central1", True),   # launched in a fallback region, exported the plan's values
+    ("us-central1-b", "us-east4", True),
+    ("us-east4-a", "us-east4", False),
+    ("us-central1-a", "us-central1", False),
+    ("", "us-central1", False)])           # no metadata answer: "unknown", left to step 8's launch-record check
+def test_workloads_refuse_a_region_that_is_not_the_vms(sandbox, zone, region, refused):
+    """M1 (review of a7a0a8a): step 5 compares GCS_REGION with the zone the metadata server reports (D-27)."""
+    log_file = sandbox["log"]
+    answer = f"projects/123456789012/zones/{zone}" if zone else ""
+    _stub(sandbox["bin"], "curl", f'echo "curl $*" >> "{log_file}"; printf "%s" "{answer}"')
+    env = dict(_fake_root(sandbox), GCS_PROVIDER="gcp", GCS_INSTANCE_TYPE="g2-standard-4", GCS_REGION=region,
+               GCS_HOURLY_USD="0.7068")
+    r = run("05-workloads.sh", env=env)
+    assert r.returncode != 0
+    if refused:
+        assert f"GCS_REGION={region} but this VM is in {zone}" in r.stderr and "D-27" in r.stderr, r.stderr
+        assert "00-safeguard.sh" not in r.stderr
+    else:  # it got past the region check, to the next guard
+        assert "but this VM is in" not in r.stderr and "00-safeguard.sh" in r.stderr, r.stderr
+    assert "123456789012" not in r.stderr + r.stdout
+    log = calls(sandbox)
+    assert "http://metadata.google.internal/computeMetadata/v1/instance/zone" in log
+    assert not_metadata(log) == []
+    script = (RB / "05-workloads.sh").read_text()
+    block = script[script.index('if [ "$DRY_RUN" -eq 0 ]; then'):]
+    assert block.index('[ -z "$missing" ]') < block.index('z="$(gce_meta zone)"') \
+        < block.index('[ -e "$GCS_SHUTDOWN_SCHEDULED_FILE" ]')
 
 
 # ---- make runbook-check ---------------------------------------------------------------------------------------

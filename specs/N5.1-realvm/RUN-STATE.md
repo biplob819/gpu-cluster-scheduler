@@ -161,3 +161,9 @@
   "Fallback region" under Launch, a subnet per fallback region (10.10.1.0/24, .2, .3) and its teardown, the step-5
   values per region, the regional L4 quota check.
 - Still awaiting the owner's go and a fresh pre-run review (L-9) of these changes.
+
+## Pre-run review of a7a0a8a (2026-12-09): NOT READY, fixed
+- B1: the regional quota check used `--filter` on `regions describe`, which gcloud rejects; now `--flatten=quotas` with a csv format and `grep '^NVIDIA_L4_GPUS,'` (expected `NVIDIA_L4_GPUS,1.0,0.0`), pinned by a test that fails on any `describe` line with `--filter` (L-18).
+- B2: no owner go is written here. A fallback-region launch needs the owner's go recorded in the owner's own words, and the orchestrator records it. The conditional go of 2026-12-08 names one session in us-central1 only.
+- M1: 05-workloads.sh refuses a `GCS_REGION` that is not the region of the zone the metadata server reports; README step 5 exports from a `case "$REGION"` block. M2: fallback step 0 stops any create retry elsewhere first (`gcloud compute instances list --filter=name=gcs-n51` lists nothing). Minors m1 to m5 done.
+- The builder ran no gcloud command; the new `instances list --filter=name=gcs-n51` and the quota check are still to be run read-only before READY (L-18).

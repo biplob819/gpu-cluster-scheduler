@@ -166,3 +166,11 @@ It also found:
 **Control:**
 - When a step uses `--no-install-recommends`, read each package's Depends and Recommends in the repo's own Packages index and name what the step needs from Recommends explicitly (step 1 now installs `gcc` and `make`).
 - Check the outcome a fake cannot fake before acting on it: step 1 stops before the reboot unless `dkms status` shows the nvidia module `installed` for the running kernel, and a test covers each way that line can be wrong (`tests/test_n51_runbook.py::test_driver_step_fails_clearly_when_the_module_is_not_installed_for_this_kernel`).
+
+## L-18: A runbook gcloud command was never run before review
+
+**What happened:** a7a0a8a added a regional L4 quota check to the runbook's fallback steps: `gcloud compute regions describe us-east4 --flatten=quotas --filter=... --format=...`. The pre-run review found that gcloud rejects `--filter` on a `describe` command, so the first command of a fallback launch would have failed on the day. Every test passed: they pinned the text of the line, not whether gcloud accepts it.
+**Why:** The line was written from memory of the flags and went into a READY candidate without being run. A string test cannot tell a command gcloud accepts from one it refuses.
+**Control:**
+- Every new or changed gcloud line in the runbook is run read-only (a `describe`, `list` or `--help` against the real project) before the pre-run review is asked for READY, or it is marked untested in the README and the review is told so. A line that creates, changes or deletes anything is never run to test it; its flags are checked against `gcloud <command> --help` instead.
+- The quota check is now `gcloud compute regions describe $REGION --flatten=quotas --format="csv[no-heading](quotas.metric,quotas.limit,quotas.usage)" | grep '^NVIDIA_L4_GPUS,'`, and a test fails if any `gcloud ... describe` line in the README carries `--filter` (`tests/test_n51_land.py::test_the_readme_regional_quota_check_is_a_command_gcloud_accepts`).
