@@ -167,3 +167,8 @@
 - B2: no owner go is written here. A fallback-region launch needs the owner's go recorded in the owner's own words, and the orchestrator records it. The conditional go of 2026-12-08 names one session in us-central1 only.
 - M1: 05-workloads.sh refuses a `GCS_REGION` that is not the region of the zone the metadata server reports; README step 5 exports from a `case "$REGION"` block. M2: fallback step 0 stops any create retry elsewhere first (`gcloud compute instances list --filter=name=gcs-n51` lists nothing). Minors m1 to m5 done.
 - The builder ran no gcloud command; the new `instances list --filter=name=gcs-n51` and the quota check are still to be run read-only before READY (L-18).
+
+## Owner's go for a fallback region (2026-12-09)
+- Asked by the orchestrator in the question widget at about 19:30Z: may the same single session run in a fallback US region (us-east4, then us-east1, then us-west1), with the $2.90 cap and the one-session limit kept? The owner's answer, verbatim: "Yes, any of the 3 (Recommended)". The option text the owner chose: "One session only, $2.90 cap, in us-central1 or the first of us-east4, us-east1, us-west1 that has capacity. The us-central1 retry stops before any fallback launch."
+- So the go now covers ONE g2-standard-4 session in us-central1 or one D-27 fallback region, $2.90 cap. A second session still needs a new go.
+- 19:32Z, run read-only by the orchestrator (L-18): `gcloud compute instances list --filter=name=gcs-n51` gave `Listed 0 items.`; the regional quota check gave `NVIDIA_L4_GPUS,1.0,0.0` in us-east4, us-east1 and us-west1.

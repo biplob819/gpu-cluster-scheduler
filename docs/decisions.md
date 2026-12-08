@@ -380,7 +380,7 @@ Inference p95 latency is reported as not evaluable at N2.1. A latency model (ibe
 
 ## Owner-written decisions
 
-The owner writes these entries himself, in his own words, once the evidence exists. Build sessions leave them alone and never draft them.
+The owner writes these entries in the owner's own words, once the evidence exists. Build sessions leave them alone and never draft them.
 
 - [ ] why gang scheduling matters for multi-GPU training
 - [ ] packing vs spreading, and when each wins

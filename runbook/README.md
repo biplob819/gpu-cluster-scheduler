@@ -214,8 +214,8 @@ For that region:
    price and checks the zone, the region and the price agree. Nothing else changes: the cap, the image and the
    checks are the same in every region.
 
-Untested (L-18): the builder has not run the step 0 and step 2 commands; each is run read-only before the pre-run
-review says READY.
+Run read-only on 2026-12-09 (L-18): step 0 gave `Listed 0 items.` and step 2 gave `NVIDIA_L4_GPUS,1.0,0.0` in
+us-east4, us-east1 and us-west1.
 
 **The clock:** Google Cloud deletes the VM, and the results still on it, 4 h after it started. If 3 h 30 min have
 passed since launch, do step 6 now, whatever step you are on.

@@ -44,5 +44,5 @@
 - **Secrets.** API keys come from the environment (`.env`, gitignored). Never print or commit them.
 - **Public repo.** No employer, job application or interview context anywhere in this repo.
 - **Deliverables** (same as the owner's other projects): README with walkthrough GIF and dashboard link, PRD, Tech Spec, changelog.md, DATA_CARD.md, SECURITY.md, CONTRIBUTING.md, CODE_OF_CONDUCT.md, portfolio.yml (built / cut / later with sources), docs/prereg.md, docs/decisions.md, docs/lessons.md, docs/compute-log.md, docs/case-study.md, docs/how-i-built-it.md, docs/walkthrough.md + docs/assets/walkthrough.gif, docs/assets/architecture.svg and dataflow.svg, a Pages dashboard at https://biplob819.github.io/gpu-cluster-scheduler/.
-- **Owner-written decisions.** The items under "Owner-written decisions" in `docs/decisions.md` are written by the owner himself. Never draft them; provide the evidence (results, links) he needs.
+- **Owner-written decisions.** The items under "Owner-written decisions" in `docs/decisions.md` are written by the owner. Never draft them; provide the evidence (results, links) the owner needs.
 - Shared code (load generator, result schemas, dashboard components) comes from `ibench` in biplob819/inference-bench, pinned to a git tag. Never copy it in; bump the pin.
