@@ -35,7 +35,7 @@ ROOT = Path(__file__).resolve().parents[1]
 T0 = 1_800_000_000.0  # make_run's first phase starts here (epoch s); its last ends at T0 + 140
 S0 = T0 - 3600  # the first step-0 run
 D0 = S0 + 14400  # its absolute deadline
-RUN = "realvm-aws-g6.xlarge-20270115T074500Z"
+RUN = "realvm-gcp-g2-standard-4-20270115T074500Z"  # the instance name has hyphens (D-25)
 LOG_HEADER = ("# Compute log\n\n| Date | Provider | GPU | Hours | Cost (USD) | What ran | Run IDs |\n"
               "| --- | --- | --- | --- | --- | --- | --- |\n")
 P = pins()
@@ -46,7 +46,7 @@ def iso(t: float) -> str:
 
 
 START = iso(T0 - 4200)  # launch: 70 min before the first measured phase
-END = iso(T0 + 140 + 900)  # termination: 15 min after the last phase; 5240 s = 1.46 h = $1.20
+END = iso(T0 + 140 + 900)  # termination: 15 min after the last phase; 5240 s = 1.46 h = $1.06
 NOW = datetime.fromtimestamp(T0 + 140 + 1200, UTC)
 
 
@@ -74,15 +74,15 @@ TRAIN_LOG = ('{"event": "progress", "t_s": 5.0, "steps": 100, "steps_per_s": 20.
 
 
 def run_meta(**over) -> dict:
-    meta = {"run_id": RUN, "simulated": False, "synthetic_workload": True, "provider": "aws",
-            "instance_type": "g6.xlarge", "region": "us-east-1", "gpu_name": "NVIDIA L4", "hourly_usd": 0.8048,
+    meta = {"run_id": RUN, "simulated": False, "synthetic_workload": True, "provider": "gcp",
+            "instance_type": "g2-standard-4", "region": "us-central1", "gpu_name": "NVIDIA L4", "hourly_usd": 0.7068,
             "driver_version": P["GCS_DRIVER_VERSION"], "exporter_digest": P["GCS_DCGM_EXPORTER_DIGEST"],
             "container_toolkit_version": P["GCS_NCT_VERSION"].split("-")[0],
             "cuda_version": f"Cuda compilation tools, release {P['GCS_CUDA_RELEASE']}, V13.5.37",
             "exporter_image": P["GCS_DCGM_EXPORTER_IMAGE"],
             "exporter_repo_digest": "nvcr.io/nvidia/k8s/dcgm-exporter@" + P["GCS_DCGM_EXPORTER_DIGEST"],
             "code_sha": "0123456789abcdef0123456789abcdef01234567", "docker_version": "27.5.1",
-            "model": P["GCS_VLLM_MODEL"], "kernel": "6.8.0-1000-aws", "os": "Ubuntu 24.04.3 LTS"}
+            "model": P["GCS_VLLM_MODEL"], "kernel": "6.14.0-1000-gcp", "os": "Ubuntu 24.04.3 LTS"}
     return meta | over
 
 
@@ -120,7 +120,7 @@ def build_root(base: Path, log_rows: str = "") -> Path:
 
 
 def log_row(run_id: str, cost: float, hours: float = 2.0) -> str:
-    return f"| 2026-12-01 | AWS g6.xlarge us-east-1 | 1x NVIDIA L4 | {hours} | {cost} | earlier | {run_id} |\n"
+    return f"| 2026-12-01 | GCP g2-standard-4 us-central1 | 1x NVIDIA L4 | {hours} | {cost} | earlier | {run_id} |\n"
 
 
 @pytest.fixture
@@ -200,13 +200,13 @@ def test_the_drafted_row_and_its_cost(env):
     cells = [c.strip() for c in r.row.strip().strip("|").split("|")]
     assert len(cells) == 7
     date, prov, gpu, hours, cost, what, run_id = cells
-    assert (date, prov, gpu, hours, cost, run_id) == (iso(T0 - 4200)[:10], "AWS g6.xlarge us-east-1", "1x NVIDIA L4",
-                                                      "1.46", "1.20", RUN)
+    assert (date, prov, gpu, hours, cost, run_id) == (iso(T0 - 4200)[:10], "GCP g2-standard-4 us-central1",
+                                                      "1x NVIDIA L4", "1.46", "1.06", RUN)
     for need in (f"{START} to {END}", "SYNTHETIC", "REAL", "620.70.10", "13.5", "1.20.2", "4.10.0", "4.8.0",
-                 "0123456", "$0.8048"):
+                 "0123456", "$0.7068", "D-25"):
         assert need in what, need
     assert r.cost["hours"] == pytest.approx(5240 / 3600) and r.cost["row_hours"] == 1.46
-    assert r.cost["compute_usd"] == pytest.approx(1.46 * 0.8048, abs=0.005) and r.cost["usd"] == 1.20
+    assert r.cost["compute_usd"] == pytest.approx(1.46 * 0.7068, abs=0.005) and r.cost["usd"] == 1.06
     assert [x for x in compute_log_rows_of(r.row)] == [cells]
 
 
@@ -224,12 +224,12 @@ def test_the_row_always_satisfies_the_contracts_cost_check(env, seconds):
     t0 = datetime.fromisoformat(START).timestamp()
     r = land(env, end=iso(t0 + seconds))
     hours, cost = float(r.cost["row_hours"]), r.cost["usd"]
-    expected = hours * 0.8048
+    expected = hours * 0.7068
     assert abs(cost - expected) <= max(0.05, COST_TOLERANCE * expected)
 
 
 def test_a_hostile_run_json_cannot_break_the_row(env):
-    edit_json(env["run"] / "run.json", gpu_name="NVIDIA L4 | 9\nx|y", provider="aws|x")
+    edit_json(env["run"] / "run.json", gpu_name="NVIDIA L4 | 9\nx|y", provider="gcp|x")
     r = land(env)
     assert r.status == "NOT-PASSING" and r.row.count("\n") == 0
     assert len(compute_log_rows_of(r.row)) == 1 and r.row.count("|") == 8
@@ -591,9 +591,9 @@ def test_unexpected_layouts_are_refused(env):
     (inc / "notes.txt").write_text("hi")
     refused()
     (inc / "notes.txt").unlink()
-    shutil.copytree(run, inc / "realvm-aws-g6.xlarge-20270115T090000Z")
+    shutil.copytree(run, inc / "realvm-gcp-g2-standard-4-20270115T090000Z")
     refused("exactly one")
-    shutil.rmtree(inc / "realvm-aws-g6.xlarge-20270115T090000Z")
+    shutil.rmtree(inc / "realvm-gcp-g2-standard-4-20270115T090000Z")
     (run / "extra.sh").write_text("#!/bin/sh\n")
     refused()
     (run / "extra.sh").unlink()
@@ -702,8 +702,9 @@ RUN_JSON_KEYS = {  # key -> a wrong value
     "driver_version": "580.196.11", "cuda_version": "Cuda compilation tools, release 13.4, V13.4.1",
     "container_toolkit_version": "1.19.0", "exporter_image": "nvcr.io/nvidia/k8s/dcgm-exporter:4.7.0-4.9.0",
     "exporter_digest": "sha256:" + "0" * 64, "exporter_repo_digest": "nvcr.io/nvidia/k8s/dcgm-exporter@sha256:" + "1" * 64,
-    "instance_type": "g4dn.xlarge", "provider": "gcp", "region": "us-west-2", "gpu_name": "Tesla T4",
-    "hourly_usd": 0.526, "simulated": True, "synthetic_workload": False, "run_id": "realvm-aws-g6.xlarge-20270101T000000Z",
+    "instance_type": "g6.xlarge", "provider": "aws", "region": "us-east-1", "gpu_name": "Tesla T4",
+    "hourly_usd": 0.8048, "simulated": True, "synthetic_workload": False,
+    "run_id": "realvm-gcp-g2-standard-4-20270101T000000Z",
     "code_sha": "unknown",
 }
 
@@ -724,18 +725,36 @@ def test_a_missing_run_json_key_is_a_problem_naming_the_key(env, key):
     assert has(p, f"run.json {key}"), p
 
 
-@pytest.mark.parametrize("key,lookalike", [("simulated", 0), ("synthetic_workload", 1), ("hourly_usd", "0.8048"),
-                                           ("hourly_usd", True), ("provider", ["aws"])])
+@pytest.mark.parametrize("key,lookalike", [("simulated", 0), ("synthetic_workload", 1), ("hourly_usd", "0.7068"),
+                                           ("hourly_usd", True), ("provider", ["gcp"])])
 def test_a_value_that_only_looks_equal_is_still_wrong(env, key, lookalike):
     p = problems_after(env, lambda: edit_json(env["run"] / "run.json", **{key: lookalike}))
     assert has(p, f"run.json {key}"), p
 
 
-def test_instance_type_is_the_one_d16_chose(env):
-    assert landvm.INSTANCE_TYPE == "g6.xlarge" and landvm.PROVIDER == "aws" and landvm.REGION == "us-east-1"
-    d16 = (ROOT / "docs" / "decisions.md").read_text().split("## D-16")[1].split("## D-17")[0]
-    for text in ("g6.xlarge", "us-east-1", "AWS", "0.8048"):
-        assert text in d16
+def d25() -> str:
+    return (ROOT / "docs" / "decisions.md").read_text().split("## D-25")[1].split("\n## ")[0]
+
+
+def test_instance_type_is_the_one_d25_chose(env):
+    assert landvm.INSTANCE_TYPE == "g2-standard-4" and landvm.PROVIDER == "gcp" and landvm.REGION == "us-central1"
+    assert landvm.GPU_MODEL == "L4"  # the same GPU as the superseded AWS plan: the simulated-L4 comparison holds
+    for text in ("g2-standard-4", "us-central1", "Google Cloud", "0.7068", "Now - I want to use GCP instead of AWS"):
+        assert text in d25(), text
+
+
+def test_the_superseded_aws_session_is_not_the_plan(env):
+    """D-25: the owner moved the session to GCP; the AWS go is superseded, so an AWS session is not the plan. It still
+    lands (published pass or fail), labelled not passing, with each mismatch named."""
+    edit_json(env["run"] / "run.json", provider="aws", instance_type="g6.xlarge", region="us-east-1",
+              hourly_usd=0.8048)
+    r = land(env)
+    assert r.status == "NOT-PASSING" and r.exit_code == 1 and r.dest == failing_dest(env)
+    for key, want in (("provider", "'gcp'"), ("instance_type", "'g2-standard-4'"), ("region", "'us-central1'"),
+                      ("hourly_usd", "'0.7068 (D-25)'")):
+        assert has(r.problems, f"run.json {key}=", f"expected {want}"), (key, r.problems)
+    assert r.cost["usd"] == 1.06  # costed at the plan's rate; the row names what actually ran
+    assert "AWS g6.xlarge us-east-1" in r.row
 
 
 REQUIRED_FILES = ["comparison.json", "dcgm-first-scrape.prom", "dcgm-labels.json", "dcgm.jsonl", "ibench.log",
@@ -942,11 +961,11 @@ def test_a_now_without_a_time_zone_is_refused(env):
 
 def test_a_missing_compute_log_and_an_unreadable_cost_cell_do_not_break_the_total(env):
     log = env["root"] / "docs" / "compute-log.md"
-    log.write_text(LOG_HEADER + log_row("realvm-aws-g6.xlarge-20261201T000000Z", "n/a"))
+    log.write_text(LOG_HEADER + log_row("realvm-gcp-g2-standard-4-20261201T000000Z", "n/a"))
     assert land(env).cost["prior_usd"] == 0
     wipe(env)
     log.unlink()
-    assert land(env).cost["total_usd"] == pytest.approx(1.20)
+    assert land(env).cost["total_usd"] == pytest.approx(1.06)
 
 
 def test_the_gates_file_must_have_the_tests_command(env):
@@ -956,7 +975,7 @@ def test_the_gates_file_must_have_the_tests_command(env):
 
 
 def test_a_not_passing_earlier_session_counts_as_an_earlier_session(env):
-    other = env["root"] / "results" / "real-vm" / "not-passing" / "realvm-aws-g6.xlarge-20261201T000000Z"
+    other = env["root"] / "results" / "real-vm" / "not-passing" / "realvm-gcp-g2-standard-4-20261201T000000Z"
     other.mkdir(parents=True)
     (other / "run.json").write_text("{}")
     assert any("1 earlier session" in w for w in land(env).warnings)
@@ -1173,17 +1192,54 @@ def hours_end(h: float) -> str:
 
 
 def test_the_cost_constants_are_the_decisions():
-    assert (landvm.HOURLY_USD, landvm.PLAN_USD, landvm.SESSION_CAP_USD, landvm.REPO_CAP_USD) == (0.8048, 2.05, 3.28, 10.0)
-    assert landvm.REPO_CAP_USD == CAP_USD and landvm.DISK_USD_H == 0.011 and landvm.IPV4_USD_H == 0.005
-    d16 = (ROOT / "docs" / "decisions.md").read_text().split("## D-16")[1].split("## D-17")[0]
+    assert (landvm.HOURLY_USD, landvm.PLAN_USD, landvm.SESSION_CAP_USD, landvm.REPO_CAP_USD) == (0.7068, 1.81, 2.90, 10.0)
+    assert landvm.REPO_CAP_USD == CAP_USD and landvm.DISK_USD_H == 0.0137 and landvm.IPV4_USD_H == 0.005
     readme = (ROOT / "runbook" / "README.md").read_text()
-    for text in ("$0.8048/h", "$2.05", "$3.28", "gp3 about $0.011/h", "$0.005/h"):
-        assert text in d16, text
-    for text in ("0.8048", "$2.05", "$3.28", "$0.005/h", "$10"):
+    for text in ("$0.7068/h", "$0.706832276", "$1.81", "$2.90", "$0.0137/h", "$0.005/h", "$0.7255/h", "2026-12-08"):
+        assert text in d25(), text
+    for text in ("$0.706832276", "0.7068", "$1.81", "$2.90", "$0.0137/h", "$0.005/h", "$10", "fetched 2026-12-08"):
         assert text in readme, text
     assert round(4 * (landvm.HOURLY_USD + landvm.DISK_USD_H + landvm.IPV4_USD_H), 2) == landvm.SESSION_CAP_USD
     assert round(2.5 * (landvm.HOURLY_USD + landvm.DISK_USD_H + landvm.IPV4_USD_H), 2) == landvm.PLAN_USD
-    assert (landvm.HOURLY_USD, "GCS_HOURLY_USD=0.8048" in readme) == (0.8048, True)
+    assert round(100 * 0.000136986, 4) == landvm.DISK_USD_H  # pd-balanced, $/GiB-hour in us-central1, x 100 GiB
+
+
+def test_the_readme_session_is_the_one_the_tool_lands():
+    """What step 5 exports is exactly what the landing tool accepts, so a session run from the README can pass."""
+    step5 = readme_step(5)
+    exported = dict(re.findall(r"\b(GCS_[A-Z_]+)=(\S+)", step5.split("export ", 1)[1].splitlines()[0]))
+    assert exported == {"GCS_PROVIDER": landvm.PROVIDER, "GCS_INSTANCE_TYPE": landvm.INSTANCE_TYPE,
+                        "GCS_REGION": landvm.REGION, "GCS_HOURLY_USD": str(landvm.HOURLY_USD)}
+    assert landvm.RUN_DIR_RE.fullmatch(f"realvm-{landvm.PROVIDER}-{landvm.INSTANCE_TYPE}-20270115T074500Z")
+    assert f"realvm-{landvm.PROVIDER}-{landvm.INSTANCE_TYPE}-" in readme_step(6)
+
+
+def launch_command() -> str:
+    readme = (ROOT / "runbook" / "README.md").read_text()
+    launch = readme[readme.index("## Launch"):readme.index("\n## ", readme.index("## Launch") + 5)]
+    cmd = re.search(r"gcloud compute instances create .*?(?=\n\S|\n```)", launch, re.DOTALL).group(0)
+    return " ".join(cmd.replace("\\\n", " ").split())
+
+
+def test_the_readme_launch_command_carries_the_cloud_side_cap_and_the_plan():
+    cmd = launch_command()
+    for flag in ("--machine-type=g2-standard-4", "--zone=us-central1-", "--provisioning-model=STANDARD",
+                 "--maintenance-policy=TERMINATE", "--no-restart-on-failure", "--max-run-duration=4h",
+                 "--instance-termination-action=DELETE", "--image-family=ubuntu-2404-lts-amd64",
+                 "--image-project=ubuntu-os-cloud", "--boot-disk-size=100GB", "--boot-disk-type=pd-balanced",
+                 "--boot-disk-auto-delete", "--no-service-account", "--no-scopes", "--network=gcs-n51-net"):
+        assert flag in cmd, flag
+    assert "--shielded-secure-boot" not in cmd and "deeplearning" not in cmd.lower()  # unsigned DKMS module; plain image
+    assert landvm.SESSION_CAP_USD == round(4 * landvm.ALL_IN_USD_H, 2)  # the cap is the 4 h the cloud deletes at
+
+
+def test_the_readme_teardown_deletes_everything_the_launch_made():
+    s7 = readme_step(7)
+    for cmd in ("gcloud compute instances delete gcs-n51", "--delete-disks=all", "gcloud compute disks list",
+                "gcloud compute addresses list", "gcloud compute snapshots list",
+                "gcloud compute images list --no-standard-images", "gcloud compute firewall-rules delete gcs-n51-ssh",
+                "gcloud compute networks subnets delete gcs-n51-subnet", "gcloud compute networks delete gcs-n51-net"):
+        assert cmd in s7, cmd
 
 
 def loud(r) -> str:
@@ -1191,23 +1247,23 @@ def loud(r) -> str:
 
 
 @pytest.mark.parametrize("hours,usd,over_plan,over_cap", [
-    (2.5, 2.05, False, False), (2.52, 2.07, True, False), (4.0, 3.28, True, False), (4.02, 3.30, True, True)])
+    (2.5, 1.81, False, False), (2.52, 1.83, True, False), (4.0, 2.90, True, False), (4.02, 2.92, True, True)])
 def test_the_plan_and_the_session_cap_are_each_a_loud_warning_at_their_own_line(env, hours, usd, over_plan, over_cap):
     r = land(env, end=hours_end(hours))
     assert r.cost["row_hours"] == hours and r.cost["usd"] == usd, r.cost
     assert r.status == "PASS" and r.exit_code == 0  # the results are still valid, and still landed
     assert any("OVER THE PLAN" in w for w in r.warnings) is over_plan
     assert any("OVER THE SESSION CAP" in w for w in r.warnings) is over_cap
-    assert any("AWS console" in w for w in r.warnings) is over_plan or over_cap
+    assert any("Google Cloud console" in w for w in r.warnings) is over_plan or over_cap
     out = r.render()
     assert (">>> WARNING" in out) is (over_plan or over_cap)
-    assert f"{usd:.2f}" in out and "3.28" in out and "2.05" in out and "10.00" in out  # shown against both caps
+    assert f"{usd:.2f}" in out and "2.90" in out and "1.81" in out and "10.00" in out  # shown against both caps
 
 
 def test_a_cost_row_is_drafted_even_when_the_session_failed(env):
     edit_json(env["run"] / "run.json", driver_version="1.0")
     r = land(env, end=hours_end(3.0))
-    assert r.status == "NOT-PASSING" and r.cost["usd"] == 2.46 and "OVER THE PLAN" in loud(r)
+    assert r.status == "NOT-PASSING" and r.cost["usd"] == 2.18 and "OVER THE PLAN" in loud(r)
     assert has_row(r.row, RUN) and "NOT PASSING" in r.row
 
 
@@ -1217,19 +1273,19 @@ def has_row(row, run_id):
 
 def test_the_repo_cap_counts_every_session_logged_failed_ones_included(env):
     log = env["root"] / "docs" / "compute-log.md"
-    log.write_text(LOG_HEADER + log_row("realvm-aws-g6.xlarge-20261201T000000Z", 4.5)
-                   + log_row("realvm-aws-g6.xlarge-20261202T000000Z", 4.4)
+    log.write_text(LOG_HEADER + log_row("realvm-gcp-g2-standard-4-20261201T000000Z", 4.5)
+                   + log_row("realvm-gcp-g2-standard-4-20261202T000000Z", 4.5)
                    + "| 2026-12-02 | Local laptop | none | 1 | 5.00 | simulated | other-run-r0 |\n"  # not a VM session
-                   + "| n/a | AWS | 1x L4 | 1 | 5.00 | not a dated row | realvm-aws-g6.xlarge-20261203T000000Z |\n"
-                   + "| 2026-12-03 | AWS | 1x L4 | 1 | 5.00 | six cells only | realvm-aws-g6.xlarge-20261203T000000Z |\n"
+                   + "| n/a | GCP | 1x L4 | 1 | 5.00 | not a dated row | realvm-gcp-g2-standard-4-20261203T000000Z |\n"
+                   + "| 2026-12-03 | GCP | 1x L4 | 1 | 5.00 | six cells only | realvm-gcp-g2-standard-4-20261203T000000Z |\n"
                    .replace("| 1x L4 | 1 |", "| 1 |"))
-    r = land(env)  # 4.5 + 4.4 + 1.20 = 10.10
-    assert r.cost["total_usd"] == pytest.approx(10.10) and r.status == "PASS"
+    r = land(env)  # 4.5 + 4.5 + 1.06 = 10.06
+    assert r.cost["total_usd"] == pytest.approx(10.06) and r.status == "PASS"
     assert any("OVER THE $10 REPO CAP" in w and "contract" in w for w in r.warnings), r.warnings
-    assert r.cost["prior_usd"] == pytest.approx(8.9)
+    assert r.cost["prior_usd"] == pytest.approx(9.0)
     assert landvm.REPO_CAP_USD == 10.0
-    log.write_text(LOG_HEADER + log_row("realvm-aws-g6.xlarge-20261201T000000Z", 4.5)
-                   + log_row("realvm-aws-g6.xlarge-20261202T000000Z", 4.29))  # 9.99
+    log.write_text(LOG_HEADER + log_row("realvm-gcp-g2-standard-4-20261201T000000Z", 4.5)
+                   + log_row("realvm-gcp-g2-standard-4-20261202T000000Z", 4.43))  # 9.99
     shutil.rmtree(env["root"] / "results" / "real-vm")
     r = land(env)
     assert r.cost["total_usd"] == pytest.approx(9.99) and not any("REPO CAP" in w for w in r.warnings)
@@ -1237,11 +1293,11 @@ def test_the_repo_cap_counts_every_session_logged_failed_ones_included(env):
 
 def test_the_repo_cap_is_exclusive_ten_dollars_exactly_is_within_it(env):
     log = env["root"] / "docs" / "compute-log.md"
-    log.write_text(LOG_HEADER + log_row("realvm-aws-g6.xlarge-20261201T000000Z", 8.80))
+    log.write_text(LOG_HEADER + log_row("realvm-gcp-g2-standard-4-20261201T000000Z", 8.94))
     r = land(env)
     assert r.cost["total_usd"] == pytest.approx(10.0) and not any("REPO CAP" in w for w in r.warnings)
     wipe(env)
-    log.write_text(LOG_HEADER + log_row("realvm-aws-g6.xlarge-20261201T000000Z", 8.81))
+    log.write_text(LOG_HEADER + log_row("realvm-gcp-g2-standard-4-20261201T000000Z", 8.95))
     assert any("REPO CAP" in w for w in land(env).warnings)
 
 
@@ -1250,13 +1306,13 @@ def test_a_session_already_in_the_log_is_not_counted_twice(env):
     log = env["root"] / "docs" / "compute-log.md"
     log.write_text(log.read_text() + r.row + "\n")
     again = land(env)  # a re-run after the owner appended the row
-    assert again.cost["total_usd"] == pytest.approx(1.20) and again.cost["prior_usd"] == 0
+    assert again.cost["total_usd"] == pytest.approx(1.06) and again.cost["prior_usd"] == 0
     assert again.row is None and any("already has a row" in n for n in again.notes), again.notes
     assert "not drafting a second row" in again.render()
 
 
 def test_earlier_sessions_in_results_are_a_warning(env):
-    other = env["root"] / "results" / "real-vm" / "realvm-aws-g6.xlarge-20261201T000000Z"
+    other = env["root"] / "results" / "real-vm" / "realvm-gcp-g2-standard-4-20261201T000000Z"
     other.mkdir(parents=True)
     (other / "run.json").write_text("{}")
     assert any("earlier session" in w and "go" in w for w in land(env).warnings)
@@ -1266,8 +1322,8 @@ def test_earlier_sessions_in_results_are_a_warning(env):
 def test_no_end_time_is_a_loud_warning_with_a_provisional_cost_and_no_commit_commands(env):
     r = land(env, end=None)
     assert r.status == "PASS" and r.cost["provisional"] is True
-    assert any("MAY STILL BE RUNNING" in w and "AWS console" in w for w in r.warnings), r.warnings
-    assert r.cost["usd"] == pytest.approx(round(round((NOW.timestamp() - (T0 - 4200)) / 3600, 2) * 0.8208, 2))
+    assert any("MAY STILL BE RUNNING" in w and "Google Cloud console" in w for w in r.warnings), r.warnings
+    assert r.cost["usd"] == pytest.approx(round(round((NOW.timestamp() - (T0 - 4200)) / 3600, 2) * 0.7255, 2))
     assert "PROVISIONAL" in r.row
     out = r.render()
     assert "MAY STILL BE RUNNING" in out and "terminate" in out.lower()
@@ -1279,7 +1335,7 @@ def test_no_end_time_is_a_loud_warning_with_a_provisional_cost_and_no_commit_com
 
 def test_an_end_long_after_the_deadline_is_a_loud_warning(env):
     r = land(env, end=iso(D0 + 1800))
-    assert any("past the auto-shutdown deadline" in w and "AWS console" in w for w in r.warnings), r.warnings
+    assert any("past the auto-shutdown deadline" in w and "Google Cloud console" in w for w in r.warnings), r.warnings
     ok = land(env, end=iso(D0 + 300))
     assert not any("past the auto-shutdown deadline" in w for w in ok.warnings)
 
@@ -1357,7 +1413,7 @@ def test_a_folder_that_is_in_the_way_is_never_replaced_or_merged(env):
 
 def test_a_second_session_lands_beside_the_first(env):
     land(env)
-    second = "realvm-aws-g6.xlarge-20270116T074500Z"
+    second = "realvm-gcp-g2-standard-4-20270116T074500Z"
     inc2 = build_incoming(env["tmp"] / "two")
     (inc2 / RUN).rename(inc2 / second)
     edit_json(inc2 / second / "run.json", run_id=second)
@@ -1389,7 +1445,7 @@ def test_a_failed_copy_leaves_no_half_session(env, monkeypatch):
 def test_main_prints_pass_and_exits_zero(env, capsys):
     rc = landvm.main(["--input", str(env["inc"]), "--start", START, "--end", END, "--repo-root", str(env["root"])])
     out = capsys.readouterr().out
-    assert rc == 0 and re.search(r"^land-vm: PASS$", out, re.MULTILINE) and RUN in out and "| 1.46 | 1.20 |" in out
+    assert rc == 0 and re.search(r"^land-vm: PASS$", out, re.MULTILINE) and RUN in out and "| 1.46 | 1.06 |" in out
 
 
 def test_main_exit_codes(env, capsys):
@@ -1482,11 +1538,11 @@ def test_the_decision_and_spec_state_the_numbers_the_tool_uses():
     lim = landvm.LIMITS
     assert (lim.max_files, lim.max_depth, lim.max_file_bytes, lim.max_total_bytes, lim.max_archive_bytes) == (
         5000, 8, 128 * 2**20, 256 * 2**20, 256 * 2**20)
-    for text in ("5000 entries", "8 levels", "128 MiB a file", "256 MiB in all", "0644", "240 min", "$0.8208/h",
-                 "$2.05", "$3.28", "$10", "run git", "not-passing", "LANDING.json"):
+    for text in ("5000 entries", "8 levels", "128 MiB a file", "256 MiB in all", "0644", "240 min", "$10", "run git",
+                 "not-passing", "LANDING.json", "D-25"):
         assert text in d24, text
-    assert round(landvm.ALL_IN_USD_H, 4) == 0.8208
-    for text in ("$0.8208/h", "$2.05", "$3.28", "$10", "failed and partial", "never counts a session twice",
+    assert round(landvm.ALL_IN_USD_H, 4) == 0.7255
+    for text in ("$0.7255/h", "$1.81", "$2.90", "$10", "D-25", "failed and partial", "never counts a session twice",
                  "provisional", "not-passing", "LANDING.json", "never turns the contract test red"):
         assert text in spec, text
 
@@ -1641,13 +1697,13 @@ def test_times_must_be_text_that_is_a_real_time(env):
     assert land(env, end="").cost["provisional"] is True  # an empty END (make passes none) is "no end"
 
 
-def test_the_row_falls_back_to_the_d16_values_for_missing_fields(env):
+def test_the_row_falls_back_to_the_d25_values_for_missing_fields(env):
     for key in ("provider", "instance_type", "region", "gpu_name"):
         drop_json_key(env["run"] / "run.json", key)
     r = land(env)
     assert r.status == "NOT-PASSING"
     cells = [c.strip() for c in r.row.strip().strip("|").split("|")]
-    assert cells[1] == "AWS g6.xlarge us-east-1" and cells[2] == "1x unknown"
+    assert cells[1] == "GCP g2-standard-4 us-central1" and cells[2] == "1x unknown"
 
 
 def test_the_output_says_which_verdict_and_which_kind_of_cost(env):
@@ -1752,7 +1808,7 @@ def test_a_zip_may_list_the_root_folder_as_dot_slash(env):
 
 
 def test_the_row_names_what_actually_ran_even_when_it_is_not_the_plan(env):
-    edit_json(env["run"] / "run.json", provider="gcp", instance_type="g2-standard-4", region="us-central1",
+    edit_json(env["run"] / "run.json", provider="aws", instance_type="g6.xlarge", region="us-east-1",
               gpu_name="NVIDIA L4 x")
     cells = [c.strip() for c in land(env).row.strip().strip("|").split("|")]
-    assert cells[1] == "GCP g2-standard-4 us-central1" and cells[2] == "1x NVIDIA L4 x"
+    assert cells[1] == "AWS g6.xlarge us-east-1" and cells[2] == "1x NVIDIA L4 x"

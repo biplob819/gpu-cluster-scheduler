@@ -84,20 +84,51 @@
   fields, the commands offered for a provisional session, redundant guards) and are now each tested or removed.
   Final pass: 420 of 422 killed, 0 uncovered. The two survivors are equivalent: `if __name__ == "__main__"` and
   `abs(v - 0.8048) < 1e-9` against `<=`.
+- 2026-12-08: **provider change, D-25.** The owner wrote: "Now - I want to use GCP instead of AWS, guide step by
+  step". Research only (Google's public docs and pricing pages fetched with no account; nothing created, nothing
+  spent): g2-standard-4 $0.706832276/h with the L4, pd-balanced $0.000136986/GiB-h, ephemeral IPv4 $0.005/h, first
+  GiB of data out free; `--max-run-duration` with `--instance-termination-action=DELETE` works on standard VMs (the
+  flag "is required" for them), an in-guest reboot keeps the termination time, a stop clears it; GPU VMs cannot
+  live-migrate (`--maintenance-policy=TERMINATE`); a guest power-off stops the VM and its disk stays billed; Free Trial
+  accounts cannot add GPUs or request quota; G2 is in us-central1-a, -b, -c; Google asks for R580+ and CUDA 13.0+ on
+  L4 (the pins satisfy both, so `versions.env` is unchanged).
+  Tests first: tests/test_n51_land.py, test_n51_real_run.py, test_n51_realvm.py and test_n51_runbook.py moved to the
+  GCP session (215 failed against the AWS code), with new cases: the superseded AWS session lands as not passing,
+  the README's step-5 exports are exactly what the tool accepts, the launch command carries the cloud-side cap and the
+  plan, the teardown deletes everything the launch made, and step 0 says that a power-off only stops a GCP VM. Then
+  `gcs.landvm` (constants, the run-folder pattern now allows `g2-standard-4`, Google Cloud console warnings),
+  `00-safeguard.sh` (header and closing message only), `runbook/README.md` (plan, cost, before the session, console
+  and gcloud launch, the launch check, copy, steps 6-8), D-25, notes on D-16 and D-24, the spec.
+  Decided with care: the landing tool accepts the GCP session only, not AWS as a second plan (D-25, "strongest
+  argument against").
+  Also: `test_runbook_check_refuses_without_an_nvidia_gpu` failed on this Mac before any change, because its clean
+  environment for `make` had no `DEVELOPER_DIR` and the Xcode licence is not accepted here; the test now passes
+  `DEVELOPER_DIR` through when it is set (the assertion is unchanged).
 
 ## Open
-- **Owner's go** for the paid session (D-16: AWS g6.xlarge, about $2.05 planned, $3.28 worst case per session).
+- **Owner's go** for the paid session: **awaiting owner's go for the GCP session** (D-25: Google Cloud g2-standard-4,
+  us-central1, about $1.81 planned, $2.90 worst case per session). Before it: a paid billing account (Free Trial
+  accounts cannot use GPUs), the L4 quota, the $5 budget (README, "Before the session").
+- **Owner to confirm** (could not be verified from the docs on 2026-12-08): whether remaining Free Trial credit pays
+  for the GPU VM after the upgrade; the console's exact metric name for "GPUs (all regions)"; the console labels for
+  host maintenance and automatic restart; whether the cloud cap's automatic deletion appears in
+  `gcloud compute operations list`.
+- The landing tool checks the step-0 (in-VM) evidence but not the cloud-side cap; the README's launch check covers the
+  cap by hand. Whether the tool should also require the `gcloud compute instances describe` output is open for the
+  engineering manager.
 - **Pre-run review (L-9)** before any money is spent. Points a reviewer should check against the vendors' docs on
-  the day: `nvidia-driver-pinning-620.70.10` + `nvidia-open` on the AWS kernel; the cuda-samples v13.5 single-sample
+  the day: `nvidia-driver-pinning-620.70.10` + `nvidia-open` on the Google Cloud Ubuntu kernel; the cuda-samples v13.5 single-sample
   CMake build and where its binary lands (the script searches the build dir); the vLLM image's `hf` CLI for the
   model pre-download; `DCGM_EXPORTER_INTERVAL` honoured by the 4.10.0 image; the uv tarball layout.
 - No prereg threshold for the real run (the comparison is descriptive, D-17). If the owner wants one, it goes in
   docs/prereg.md before the run.
-- D-16 and D-17 are builder calls for engineering-manager review.
+- D-16 and D-17 are builder calls for engineering-manager review; D-25's provider is the owner's call, its plan
+  details are builder calls for engineering-manager review.
 
 **Now:** GC-05 stays `building` until the paid run's results and compute-log row are committed.
 
 ## Pre-run review and owner go (2026-12-06)
 - Pre-run review (L-9): NOT READY at 61bc337 (vectorAdd success string wrong; auto-shutdown lost on reboot) → fixes in de884e6 → READY, code PASS → three safeguard gaps closed in 90dfe94 (never exit unarmed, MODE=poweroff only, under-a-minute branch tested).
 - Owner go, 2026-12-06: ONE paid session on AWS g6.xlarge (1x L4, us-east-1, $0.8048/h), about 2 h, planned ~$2.05, auto-shutdown cap ~$3.28. Repo cap $10, workspace cap $30, $0 spent before this session. A second session needs a new go.
+- **Superseded, 2026-12-08:** the owner moved the session to Google Cloud (D-25: "Now - I want to use GCP instead of AWS, guide step by step"). The AWS go above does not carry over; no AWS session ran and $0 has been spent. **Awaiting owner's go for the GCP session** (one g2-standard-4 session in us-central1, about $1.81 planned, $2.90 cloud-side cap). The pre-run review (L-9) must be repeated for the GCP steps before money is spent.
 - GC-05 stays `building` until the real results and the compute-log row are committed and a verifier passes them.

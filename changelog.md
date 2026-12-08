@@ -52,6 +52,15 @@
 - 2026-12-06: pre-run review fixes: vectorAdd's real success line (from the v13.5 source, L-11); the auto-shutdown deadline kept on disk and re-armed after the step-1 reboot (L-12); keyring hash test; shellcheck 0.12.0 clean (here-strings instead of grep in pipefail pipelines); `hostname` label alias; tmux warning for step 5; `--no-install-recommends`; Secure Boot via efivars; compute-log cost checked against hours x price.
 - 2026-12-06: cost-safeguard fixes from the re-review: step 0 never exits unarmed (an unreadable or implausible deadline file arms now + 240 min, never later than a readable stored deadline, and is rewritten to what was armed); only a pending `MODE=poweroff` counts as armed; test for the under-a-minute power-off.
 - 2026-12-07: `gcs.landvm` and `make land-vm` (D-24): README step 8 as a tool. It takes the folder (or tar or zip) that step 6 copies back as untrusted data, checks it against the D-17 pins, the vendors' success output, the renamed DCGM units, the synthetic workloads, the instance type, the session times and the step-0 auto-shutdown evidence, prints PASS or every problem, lands it (passing in `results/real-vm/<run_id>/`, failed or partial labelled in `results/real-vm/not-passing/<run_id>/`, never overwriting), and drafts the compute-log row and the cost against the plan, the session cap and the repo cap without committing anything. README steps 0, 1, 6 and 8 changed to match (the step-0 evidence file, a fresh folder for step 6).
+- 2026-12-08: owner decision D-25 ("Now - I want to use GCP instead of AWS, guide step by step"): the real-VM session
+  moves to Google Cloud `g2-standard-4` (1x L4) in us-central1, about $1.81 planned, $2.90 worst case per session
+  (Google's prices of 2026-12-08). `runbook/README.md` rewritten for Google Cloud: plan and cost table, paid billing
+  account and L4 quota, a $5 budget, a dedicated network with SSH from the owner's IP only, console and gcloud launch
+  with a cloud-side cap (`--max-run-duration=4h --instance-termination-action=DELETE`,
+  `--maintenance-policy=TERMINATE`, `--no-restart-on-failure`), a launch check, gcloud copy, archive copy-back,
+  teardown of the VM, disks, firewall rule and network. `gcs.landvm` checks and costs the GCP session (the AWS one
+  now lands as not passing); run folders may have hyphens in the instance name. Step 0 says a guest power-off only
+  stops a GCP VM. Pins unchanged. D-16's AWS go is superseded; the GCP session waits for the owner's go.
 
 ## [N3.1] Scheduling policies
 

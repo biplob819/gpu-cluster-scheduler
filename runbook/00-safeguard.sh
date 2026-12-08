@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Step 0: the auto-shutdown safeguard (D-16). Run it first, right after logging in, and again after every reboot.
+# Step 0: the in-VM auto-shutdown safeguard (D-16, D-25). Run it first, right after logging in, and again after every
+# reboot. On Google Cloud an OS power-off STOPS the VM (the disk is still billed); the cloud-side cap set at launch
+# (--max-run-duration=4h --instance-termination-action=DELETE) is what deletes it. This is the backstop under that cap.
 # The first run writes an absolute deadline to disk (GCS_DEADLINE_FILE, default /var/lib/gcs-runbook/deadline):
 # now + GCS_AUTOSHUTDOWN_MIN minutes (default 240). Every run, including the first, arms an OS power-off at that
 # deadline. A reboot clears systemd's schedule (it lives in /run) but not the deadline, so re-running this after the
@@ -74,4 +76,5 @@ if [ "$minutes" -lt 1 ]; then
 fi
 run shutdown -h "+$minutes" "gcs runbook: auto-shutdown at the deadline, $minutes min from now (D-16)"
 say "auto-shutdown in $minutes min. Check: cat $GCS_SHUTDOWN_SCHEDULED_FILE ; deadline in $DEADLINE_FILE"
-say "Re-run this step after every reboot. The provider must turn the power-off into a terminate (README, step 0)."
+say "Re-run this step after every reboot. On Compute Engine this power-off only STOPS the VM (its disk is still billed);"
+say "  what deletes it and ends billing is the cloud-side cap set at launch: --max-run-duration=4h --instance-termination-action=DELETE (README, Launch; D-25)."

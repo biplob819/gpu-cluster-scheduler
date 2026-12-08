@@ -209,7 +209,7 @@ PHASES = [("idle-start", 0, 10), ("train", 10, 70), ("idle-gap", 70, 80), ("infe
 
 def make_run(tmp_path, util_for, used_mib_for, *, gpu_total=L4_MIB, fail_at=()) -> Path:
     """A hand-made capture: one scrape per second over PHASES, values chosen per phase by the test."""
-    run = tmp_path / "realvm-test-g6.xlarge-20261207T000000Z"
+    run = tmp_path / "realvm-test-g2-standard-4-20261207T000000Z"
     run.mkdir()
     t0 = 1_800_000_000.0
     with (run / "phases.jsonl").open("w") as f:
@@ -331,10 +331,10 @@ def test_compare_cli_writes_and_checks_comparison_json(tmp_path):
 
 
 def test_runinfo_writes_run_json_marked_real_with_synthetic_load(tmp_path):
-    assert realvm.main(["runinfo", "--out", str(tmp_path / "r"), "run_id=realvm-x", "hourly_usd=0.8048",
+    assert realvm.main(["runinfo", "--out", str(tmp_path / "r"), "run_id=realvm-x", "hourly_usd=0.7068",
                         "gpu_name=NVIDIA L4", "simulated=true"]) == 0
     meta = json.loads((tmp_path / "r" / "run.json").read_text())
-    assert meta == {"run_id": "realvm-x", "hourly_usd": 0.8048, "gpu_name": "NVIDIA L4", "simulated": False,
+    assert meta == {"run_id": "realvm-x", "hourly_usd": 0.7068, "gpu_name": "NVIDIA L4", "simulated": False,
                     "synthetic_workload": True}  # a pair can never make the run simulated
     with pytest.raises(ValueError):
         realvm.runinfo(tmp_path, ["no-equals-sign"])

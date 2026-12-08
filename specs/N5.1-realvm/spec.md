@@ -14,10 +14,14 @@ needs the owner's go each time; this repo's cap is $10).
 
 ## Scope
 Delivers, before the paid run:
-- `runbook/`: scripts and `runbook/README.md` for one Ubuntu 24.04 GPU VM. Each step installs one thing by hand,
+- `runbook/`: scripts and `runbook/README.md` for one Ubuntu 24.04 GPU VM: since D-25 (the owner, 2026-12-08) a
+  Google Cloud Compute Engine `g2-standard-4` (1x L4) in us-central1, created with a cloud-side cap
+  (`--max-run-duration=4h --instance-termination-action=DELETE`); the README gives the console and gcloud steps. Each step installs one thing by hand,
   is idempotent, runs under `set -euo pipefail`, has `--dry-run` (prints every command, runs none, needs no root,
   no GPU, no Ubuntu), and is followed in the README by a verification command and its expected output.
-  - `00-safeguard.sh`: schedules the auto-shutdown (default 240 min) once; never extends an existing schedule.
+  - `00-safeguard.sh`: schedules the auto-shutdown (default 240 min) once; never extends an existing schedule. On
+    Google Cloud a power-off from the guest only stops the VM (the disk is still billed), so it is the backstop under
+    the cloud-side cap, and it says so.
   - `01-driver.sh`: NVIDIA CUDA apt repo (cuda-keyring checked by sha256), driver pinned with
     `nvidia-driver-pinning-<version>`, open kernel modules (`nvidia-open`).
   - `02-cuda.sh`: CUDA toolkit pinned by package version; builds `deviceQuery` and `vectorAdd` from
@@ -33,7 +37,7 @@ Delivers, before the paid run:
   - `versions.env`: every pin in one place, with where it came from.
 - `gcs.realvm`: the Prometheus text parser, the DCGM capture loop (stdlib, 1 Hz scrape of the exporter), the metric
   map between the simulated exporter (`gcs.simgpu`) and the real one, and the comparison.
-- The provider choice and cost plan (D-16), the runbook design calls (D-17).
+- The provider choice and cost plan (D-16, AWS; superseded by D-25, Google Cloud), the runbook design calls (D-17).
 - Tests that run on the Mac (and CI): bash syntax, `set -euo pipefail` in every script, each `--dry-run`, the
   runbook-check refusal and its pass/fail paths against fakes, parsing of NVIDIA's public sample output, the metric
   map, the comparison on hand-made captures, and the skip-until-results contract proof.
@@ -101,8 +105,10 @@ README step 8 as a tool: the folder README step 6 copies back is untrusted data;
 nothing is committed. Per-session numbers, and what each does when a session is repeated, failed or not finished (L-16):
 - **Hours** are the launch to the termination time the owner gives, rounded to two decimals; with no termination time
   they run to now and the session is provisional (the VM may still be running: a loud warning, no commit commands).
-- **Cost** is hours x $0.8208/h (D-16: $0.8048 compute + $0.011 disk + $0.005 IPv4), held against the plan ($2.05)
-  and one session's cap ($3.28), each its own warning.
+- **Cost** is hours x $0.7255/h (D-25: $0.7068 g2-standard-4 with its L4 + $0.0137 pd-balanced disk + $0.005
+  IPv4), held against the plan ($1.81) and one session's cap ($2.90, the 4 h cloud-side cap), each its own warning.
+  The session checked is the D-25 one (`gcp`, `g2-standard-4`, `us-central1`, 0.7068); a session elsewhere, the
+  superseded AWS g6.xlarge plan included, lands as not passing.
 - **The repo cap** ($10, as the contract test) sums every `realvm-` row in `docs/compute-log.md`, failed and partial
   sessions included, plus this session unless the log already has a row naming it (landing the same results again never
   counts a session twice).

@@ -46,22 +46,24 @@ from gcs import realvm
 ROOT = Path(__file__).resolve().parents[2]
 NODE = "N5.1"
 
-# ---- what D-16 decided: the session, its price, and the three lines the cost is held against --------------------
-PROVIDER = "aws"
-INSTANCE_TYPE = "g6.xlarge"
-REGION = "us-east-1"
-GPU_MODEL = "L4"
-HOURLY_USD = 0.8048  # D-16: the g6.xlarge on-demand price, us-east-1
-DISK_USD_H = 0.011  # D-16: 100 GB gp3
-IPV4_USD_H = 0.005  # D-16: one public IPv4 address
+# ---- what D-25 decided (the owner moved D-16's AWS session to Google Cloud): the session, its price, and the three
+# lines the cost is held against. Prices from Google's own pricing pages, fetched 2026-12-08 (runbook/README.md).
+PROVIDER = "gcp"
+INSTANCE_TYPE = "g2-standard-4"
+REGION = "us-central1"
+GPU_MODEL = "L4"  # the same GPU as D-16's plan, so the simulated-L4 comparison stays like for like
+HOURLY_USD = 0.7068  # D-25: g2-standard-4 on demand in us-central1, the L4 included ($0.706832276/h listed)
+DISK_USD_H = 0.0137  # D-25: 100 GiB pd-balanced boot disk ($0.000136986 per GiB-hour)
+IPV4_USD_H = 0.005  # D-25: one ephemeral external IPv4 address in use on a standard VM
 ALL_IN_USD_H = HOURLY_USD + DISK_USD_H + IPV4_USD_H
-PLAN_USD = 2.05  # D-16: about 2.5 h
-SESSION_CAP_USD = 3.28  # D-16: the 4 h auto-shutdown
+PLAN_USD = 1.81  # D-25: about 2.5 h
+SESSION_CAP_USD = 2.90  # D-25: the 4 h --max-run-duration after which Compute Engine deletes the VM
 REPO_CAP_USD = 10.0  # the PRD's cap for this repo (the GC-05 contract test checks the same number)
 
 # ---- the shape of what step 6 copies back -------------------------------------------------------------------------
 STEP0_FILE = "step0-safeguard.txt"
-RUN_DIR_RE = re.compile(r"realvm-[a-z0-9]+-[a-z0-9.]+-\d{8}T\d{6}Z")
+# realvm-<provider>-<instance>-<UTC stamp>; GCP instance names have hyphens (g2-standard-4)
+RUN_DIR_RE = re.compile(r"realvm-[a-z0-9]+-[a-z0-9]+(?:[.-][a-z0-9]+)*-\d{8}T\d{6}Z")
 ALLOWED_RUN_FILES = frozenset({"comparison.json", "dcgm-first-scrape.prom", "dcgm-labels.json", "dcgm.jsonl",
                                "ibench.log", "phases.jsonl", "run.json", "runbook-check.txt", "train.log",
                                ".capture-stop"})  # .capture-stop is the stop flag 05-workloads.sh leaves behind
@@ -329,7 +331,7 @@ def _eq(key: str, want_fn):
 
 
 def _hourly(v, pins, run_name):
-    return None if _is_num(v) and abs(v - HOURLY_USD) < 1e-9 else _wrong("hourly_usd", v, f"{HOURLY_USD} (D-16)")
+    return None if _is_num(v) and abs(v - HOURLY_USD) < 1e-9 else _wrong("hourly_usd", v, f"{HOURLY_USD} (D-25)")
 
 
 def _repo_digest(v, pins, run_name):
@@ -678,7 +680,7 @@ def draft_row(meta: dict, pins: dict, run_name: str, start: datetime, end: datet
             f"{pins['GCS_VLLM_VERSION']} {pins['GCS_VLLM_MODEL']} via ibench, concurrency 16); {when}; "
             f"driver {pins['GCS_DRIVER_VERSION']}, CUDA {pins['GCS_CUDA_RELEASE']}, container toolkit "
             f"{pins['GCS_NCT_VERSION'].split('-')[0]}, DCGM exporter {exporter} (DCGM {dcgm}); cost = hours x "
-            f"(${HOURLY_USD} + disk + IPv4, D-16); code {sha}")
+            f"(${HOURLY_USD} + disk + IPv4, D-25); code {sha}")
     provider = f"{_cell(meta.get('provider') or PROVIDER, 20).upper()} {_cell(meta.get('instance_type') or INSTANCE_TYPE, 30)}" \
                f" {_cell(meta.get('region') or REGION, 30)}"
     gpu = f"1x {_cell(meta.get('gpu_name') or 'unknown', 60)}"
@@ -722,7 +724,7 @@ class Landing:
         kind = "so far, NOT final" if c["provisional"] else "final"
         out.append("")
         out.append(f"cost ({kind}): {c['row_hours']:.2f} h x ${ALL_IN_USD_H:.4f}/h = ${c['usd']:.2f}  "
-                    f"(${HOURLY_USD}/h compute + ${DISK_USD_H}/h disk + ${IPV4_USD_H}/h IPv4, D-16)")
+                    f"(${HOURLY_USD}/h compute + ${DISK_USD_H}/h disk + ${IPV4_USD_H}/h IPv4, D-25)")
         out.append(f"      planned ~${PLAN_USD:.2f} | one-session cap ${SESSION_CAP_USD:.2f} | this repo's cap "
                     f"${REPO_CAP_USD:.2f}: ${c['prior_usd']:.2f} logged earlier + ${c['usd']:.2f} = "
                     f"${c['total_usd']:.2f}")
@@ -847,7 +849,7 @@ def _land_staged(staged: Path, run_name: str, has_step0: bool, stats, source: st
                     "fail); it is kept out of results/real-vm/realvm-*, which the GC-05 contract test reads."}
         _copy_into(run, step0, here, label)
 
-    # cost: the hours are start to end (or to now, provisional), at the D-16 rate with its disk and IPv4
+    # cost: the hours are start to end (or to now, provisional), at the D-25 rate with its disk and IPv4
     provisional = end_dt is None
     cost = session_cost(start_dt, end_dt or now_dt) | {"provisional": provisional}
     rows = compute_log_rows(root)
@@ -866,16 +868,17 @@ def _land_staged(staged: Path, run_name: str, has_step0: bool, stats, source: st
                         "session needs the owner's go (RUN-STATE)")
     if provisional:
         warnings.append("THE VM MAY STILL BE RUNNING: no termination time was given, so nothing confirms that "
-                        "billing has stopped. Open the AWS console now (EC2 in us-east-1) and terminate the instance; "
-                        "the cost below is only what has accrued so far")
+                        "billing has stopped. Open the Google Cloud console now (Compute Engine, VM instances, "
+                        "us-central1) and delete the instance with its disk (README step 7); a VM that only stopped "
+                        "still bills its disk. The cost below is only what has accrued so far")
     if cost["usd"] > PLAN_USD:
-        warnings.append(f"OVER THE PLAN: ${cost['usd']:.2f} is above the planned ~${PLAN_USD:.2f} (D-16). Check the "
-                        "AWS console: the instance terminated, no volume, Elastic IP or snapshot left, and the "
-                        "day-after bill")
+        warnings.append(f"OVER THE PLAN: ${cost['usd']:.2f} is above the planned ~${PLAN_USD:.2f} (D-25). Check the "
+                        "Google Cloud console: the instance deleted, no disk, static IP, snapshot or image left, "
+                        "and the day-after bill")
     if cost["usd"] > SESSION_CAP_USD:
         warnings.append(f"OVER THE SESSION CAP: ${cost['usd']:.2f} is above ${SESSION_CAP_USD:.2f}, what the 4 h "
-                        "auto-shutdown should have allowed at most. Check the AWS console now: the safeguard did not "
-                        "do its job")
+                        "cloud-side cap (--max-run-duration=4h, then DELETE) should have allowed at most. Check "
+                        "the Google Cloud console now: the safeguard did not do its job")
     if cost["total_usd"] > REPO_CAP_USD:
         warnings.append(f"OVER THE ${REPO_CAP_USD:.0f} REPO CAP: ${cost['total_usd']:.2f} with the sessions already "
                         f"logged; the GC-05 contract test fails above ${REPO_CAP_USD:.2f}. Tell the owner before "
@@ -883,7 +886,7 @@ def _land_staged(staged: Path, run_name: str, has_step0: bool, stats, source: st
     if blocks and end_dt is not None and end_dt.timestamp() > blocks[0]["deadline"] + DEADLINE_SLACK_S:
         warnings.append(f"the termination time is {(end_dt.timestamp() - blocks[0]['deadline']) / 60:.0f} min past the "
                         "auto-shutdown deadline: billing may have run on after the safeguard should have ended the "
-                        "VM. Check the AWS console")
+                        "VM. Check the Google Cloud console")
     if logged:
         notes.append(f"docs/compute-log.md already has a row naming {run_name}: not drafting a second row, and it is "
                      "not counted twice in the total")
@@ -911,8 +914,8 @@ def _meta(run: Path) -> dict:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m gcs.landvm", description=__doc__.splitlines()[0])
     ap.add_argument("--input", required=True, help="the folder README step 6 copied the session into, or a tar/zip of it")
-    ap.add_argument("--start", required=True, help="launch time, UTC ISO 8601 (EC2 console)")
-    ap.add_argument("--end", default=None, help="termination time, UTC ISO 8601 (after README step 7)")
+    ap.add_argument("--start", required=True, help="launch time, ISO 8601 with a zone (the instance's creationTimestamp)")
+    ap.add_argument("--end", default=None, help="deletion time, ISO 8601 with a zone (after README step 7)")
     ap.add_argument("--repo-root", type=Path, default=ROOT)
     args = ap.parse_args(argv)
     try:

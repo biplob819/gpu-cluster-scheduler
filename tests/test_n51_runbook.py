@@ -272,6 +272,15 @@ def test_safeguard_arms_once_and_writes_the_deadline(sandbox):
     assert f"shutdown -h +{V['GCS_AUTOSHUTDOWN_MIN']}" in calls(sandbox)
 
 
+def test_safeguard_says_an_os_power_off_only_stops_a_gcp_vm(sandbox):
+    """D-25: on Compute Engine a power-off from the guest STOPS the VM (its disk is still billed); the cloud-side
+    --max-run-duration with DELETE set at launch is what ends billing. Step 0 says so every time it arms."""
+    r = run("00-safeguard.sh", env=_clock(sandbox, T0))
+    assert r.returncode == 0, r.stderr
+    assert "STOPS" in r.stdout and "disk is still billed" in r.stdout, r.stdout
+    assert "--max-run-duration=4h" in r.stdout and "--instance-termination-action=DELETE" in r.stdout, r.stdout
+
+
 def test_safeguard_rearms_to_the_same_deadline_after_a_reboot(sandbox):
     """/run is cleared on reboot, so the systemd schedule is gone; the deadline on disk is not. Re-arming uses the
     time left, rounded down, never a fresh window, whatever GCS_AUTOSHUTDOWN_MIN now says."""
@@ -465,8 +474,8 @@ def test_workloads_refuse_without_the_session_facts(sandbox):
 
 
 def test_workloads_refuse_without_a_scheduled_shutdown(sandbox):
-    env = dict(_fake_root(sandbox), GCS_PROVIDER="aws", GCS_INSTANCE_TYPE="g6.xlarge", GCS_REGION="us-east-1",
-               GCS_HOURLY_USD="0.8048")
+    env = dict(_fake_root(sandbox), GCS_PROVIDER="gcp", GCS_INSTANCE_TYPE="g2-standard-4", GCS_REGION="us-central1",
+               GCS_HOURLY_USD="0.7068")
     r = run("05-workloads.sh", env=env)
     assert r.returncode != 0
     assert "00-safeguard.sh" in r.stderr
@@ -498,7 +507,9 @@ def test_runbook_check_refuses_without_an_nvidia_gpu(sandbox):
     assert calls(sandbox) == ""
     # the real tree, no stubs: this machine (laptop or CI runner) has no NVIDIA GPU either
     real = subprocess.run(["make", "-s", "runbook-check"], cwd=ROOT, capture_output=True, text=True, timeout=60,
-                          check=False, env={"PATH": "/usr/bin:/bin", "HOME": str(sandbox["tmp"])})
+                          check=False, env={"PATH": "/usr/bin:/bin", "HOME": str(sandbox["tmp"]),
+                                            # macOS: /usr/bin/make is a shim that needs the developer tools' path
+                                            **{k: os.environ[k] for k in ("DEVELOPER_DIR",) if k in os.environ}})
     if shutil.which("nvidia-smi") is None:
         assert real.returncode != 0 and f"{msg} (nvidia-smi not found)" in real.stderr
 
