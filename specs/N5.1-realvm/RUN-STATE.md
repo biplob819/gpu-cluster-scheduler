@@ -145,4 +145,5 @@
 - Not verifiable from a laptop: which compiler the image's kernel on the day was built with (Ubuntu's noble GCP
   kernel is now 7.0; plain `gcc` is gcc-13); the dkms check stops the run before the reboot if the build fails, and
   README step 1 says where the log is.
-- **Awaiting owner's go for the GCP session**, after a fresh pre-run review of these fixes (L-9).
+- **Owner's go, 2026-12-08, for the GCP session, conditional on the review:** "Yes, run the session from here once review is ready". Earlier the same evening the owner wrote "I approve you do it from here" (about setting up `gcloud`). So the orchestrating session runs the runbook itself from the laptop over `gcloud compute ssh`, for ONE g2-standard-4 session in us-central1 (about $1.81 planned, $2.90 cloud-side cap), and only after a fresh pre-run review of these fixes (L-9) says READY. A second session needs a new go.
+- Owner setup done 2026-12-08: project `gpu-cluster-scheduler` on a paid billing account; Compute Engine API enabled; quota GPUS_ALL_REGIONS 0 -> 1 approved by Google the same evening, NVIDIA_L4_GPUS us-central1 already 1; a monthly budget of INR 450 (about $5) on the project with alerts at 50/80/100% actual (spend caps do not cover Compute Engine); `gcloud` 594.0.1 signed in on the laptop, 0 instances and 0 disks in the project.
