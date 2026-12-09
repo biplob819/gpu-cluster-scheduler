@@ -116,6 +116,15 @@
   `--quiet` on every ssh and scp. The firewall's /32 is checked against the laptop's IPv4 at start and at CREATED.
   README: never stop the retry, no test suite during a real retry, the VM's status on every poll after
   GUARD-RELEASED, cost "about $0.26 typical, at most about $0.35".
+- 2026-12-09: third pre-run review of 3212e13, fixed (L-22). The watchdog, the guard and the new session watch start
+  by a double fork (reparented to launchd at once), so a ppid-tree kill of the retry cannot reach them. A watchdog
+  started before the first create finishes a SIGKILLed retry's create (2-minute check: adopt or MAYBE gate) or runs
+  the hidden-VM check, and removes its lock. After GUARD-RELEASED the session watch keeps the laptop awake until step
+  7 or the VM is gone and deletes a stopped VM within one poll. `--new-go` and the gate's GO are the newest "Owner's
+  go" stamp only. Lists time out, a signal between creates or rounds runs the hidden-VM check, the inflight file is
+  read before the lock, the guard retries describes for 5 min and deletes 5 times over 10 min, test hooks are refused
+  in a real run, the key is pushed once at CREATED, step 0's laptop line has a single-quoted `--command`, one-line
+  start command, cost "about $0.26 typical, about $0.75 at worst", shellcheck-clean.
 
 ## [N3.1] Scheduling policies
 
