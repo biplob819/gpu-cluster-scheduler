@@ -174,3 +174,12 @@ It also found:
 **Control:**
 - Every new or changed gcloud line in the runbook is run read-only (a `describe`, `list` or `--help` against the real project) before the pre-run review is asked for READY, or it is marked untested in the README and the review is told so. A line that creates, changes or deletes anything is never run to test it; its flags are checked against `gcloud <command> --help` instead.
 - The quota check is now `gcloud compute regions describe $REGION --flatten=quotas --format="csv[no-heading](quotas.metric,quotas.limit,quotas.usage)" | grep '^NVIDIA_L4_GPUS,'`, and a test fails if any `gcloud ... describe` line in the README carries `--filter` (`tests/test_n51_land.py::test_the_readme_regional_quota_check_is_a_command_gcloud_accepts`).
+
+## L-19: An unattended create outlived the orchestrator's attention
+
+**What happened:** On 2026-12-08 the orchestrator started an unattended laptop loop that retried the create over all 11 D-27 zones every 15 min. At 21:54Z it created `gcs-n51` in us-central1-b. The orchestrating session was blocked on an open question to the owner (about another repo) and handled no events for about 7 h. Nobody copied the repo or ran step 0, and at 01:54Z Compute Engine deleted the VM at its 4 h cap. The cap worked: about $2.90 was spent, not more. But the one approved session was lost, with nothing measured.
+**Why:** The loop's job ended at the create. Nothing watched the paid VM after that except the 4 h cloud cap, which bounds the cost but cannot save the session. A blocking question stopped the orchestrator acting on what the loop did.
+**Control:**
+- The capacity retry is `runbook/retry-create.sh`, never a hand-made loop. After `CREATED` it hands over at once to an idle guard: if step 0's deadline file is not on the VM within 20 min (ssh never working counts as not found), the guard deletes the VM it created (checked by `creationTimestamp`) and prints `IDLE-DELETED <zone>`. An idle VM then costs about $0.25, not $2.90. The 4 h cap stays the outer bound.
+- The orchestrator asks the owner no question while a paid retry or guard runs (runbook/README.md, "Retry for capacity (laptop, unattended)").
+- Tests: `tests/test_n51_retry.py` (zone order and subnets, every stop and continue case, the session file and launch check, each guard outcome, the cap flags on every create, and the README rule).

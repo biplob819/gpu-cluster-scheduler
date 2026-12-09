@@ -186,3 +186,9 @@
 ## Owner's go for a second session (2026-12-09, about 05:00Z)
 - Asked in the question widget after the first session was lost unused. The owner's answer, verbatim: "Yes, with guard (Recommended)". The option text the owner chose: "One new session, $2.90 cap, in any of the 4 regions. The 20-minute idle guard is added and reviewed first, and I ask you no questions while a paid retry runs. Worst case if it is wasted again: about $0.25."
 - So the go covers ONE more g2-standard-4 session in us-central1, us-east4, us-east1 or us-west1, $2.90 cap, only after the idle guard is built and a fresh pre-run review says READY. A third session needs a new go. Spent so far: about $2.90 of the $10 repo cap.
+
+## Idle guard built (2026-12-09)
+- `runbook/retry-create.sh`: the capacity retry and the 20-minute idle guard the owner made a condition of the second session. README section "Retry for capacity (laptop, unattended)"; lesson L-19 added to `docs/lessons.md`; tests in `tests/test_n51_retry.py` against a fake gcloud.
+- Run read-only against the project (L-18): `gcloud compute instances list --filter=name=gcs-n51 --format='value(name,zone)'` and `gcloud compute operations list --filter='operationType=insert AND status!=DONE' --format='value(name,targetLink)'`, both accepted and empty. Not run (they create, change or delete): the create, the guard's ssh and the delete; flags checked with `--help` (gcloud 594.0.1).
+- The builder ran no gcloud command that creates, changes or deletes anything, and did not start the retry.
+- **Next:** a fresh pre-run review (L-9) of the script and README section must say READY before the retry starts. Then the second session runs under the owner's go of about 05:00Z, with no question to the owner while the retry or guard runs.

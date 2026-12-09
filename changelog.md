@@ -86,6 +86,14 @@
   exports from a `case "$REGION"` block. M2: fallback step 0 stops create retries elsewhere first. Minors: fallback
   subnet deletes marked "only if you made it", `~/gcs-n51-session.env`, `$REGION` in the quota and subnet commands,
   the console path's fallback region and subnet, `GCP g2-standard-4 <region>` in the compute-log row.
+- 2026-12-09: the idle guard, the owner's condition for a second session (L-19). `runbook/retry-create.sh` retries
+  the Launch create, unchanged, over the 11 D-27 zones in order with each region's subnet, stopping before any create
+  if a `gcs-n51` VM exists, an insert is pending or another create or copy runs, and on any error but a stockout. On
+  success it writes `~/gcs-n51-session.env` and `$IN/launch-check.yaml`, prints `CREATED <zone>`, and guards the VM:
+  no step-0 deadline file on it within 20 min (or no ssh) and it deletes the VM it created (same `creationTimestamp`
+  only) and prints `IDLE-DELETED <zone>`; marker seen, `GUARD-RELEASED`. README section "Retry for capacity (laptop,
+  unattended)" with the rule that the orchestrator asks the owner no question while a paid retry or guard runs.
+  Tests against a fake gcloud in `tests/test_n51_retry.py`.
 
 ## [N3.1] Scheduling policies
 

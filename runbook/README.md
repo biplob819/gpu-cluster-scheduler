@@ -310,6 +310,53 @@ step 8 lands only the checked fields (`launch-check.json`, names only) and never
 `creationTimestamp` is the launch time, START for step 8 (it is printed with a time-zone offset, which step 8 accepts
 as it is).
 
+## Retry for capacity (laptop, unattended)
+
+When no D-27 zone has capacity, the retry is this script, never a hand-made loop (L-19: the first session's VM was
+created by such a loop at 21:54Z on 2026-12-08, nobody acted on it, and the 4 h cap deleted it unused, about $2.90).
+Run it on the laptop, with bash, from the repo root, after Before the session is done (all four subnets made):
+```
+IN=~/gcs-n51-in-$(date -u +%Y%m%dT%H%M%SZ); mkdir "$IN"; echo "$IN"   # fresh, empty, durable; record it in RUN-STATE
+bash runbook/retry-create.sh --in "$IN" --every 15 --hours 8 --guard 20
+```
+Usage: `bash runbook/retry-create.sh --in DIR [--every MIN] [--hours H] [--guard MIN]` (defaults 15, 8, 20).
+
+- **The retry.** Each round tries the 11 D-27 zones in this order: us-central1-a, us-central1-b, us-central1-c,
+  us-east4-a, us-east4-c, us-east1-b, us-east1-c, us-east1-d, us-west1-a, us-west1-b, us-west1-c. Each try is the
+  Launch create command above, unchanged (every cost-guard flag: `--max-run-duration=4h
+  --instance-termination-action=DELETE`, `--maintenance-policy=TERMINATE --no-restart-on-failure`,
+  `--boot-disk-auto-delete`, `--no-service-account --no-scopes`), with the zone's subnet: `gcs-n51-subnet` in
+  us-central1, `gcs-n51-subnet-<region>` elsewhere. Rounds are `--every` minutes apart, for up to `--hours` hours.
+- **Before each create** it stops (exit 3) if a `gcs-n51` instance exists (`gcloud compute instances list
+  --filter=name=gcs-n51`), if an insert operation is not DONE (`gcloud compute operations list
+  --filter="operationType=insert AND status!=DONE"`), if another `compute instances create` is running, or if another
+  copy of the script holds its lock (`~/.gcs-n51-retry.lock`). A stockout or resource-exhausted error
+  (`ZONE_RESOURCE_POOL_EXHAUSTED`, `STOCKOUT`, `RESOURCE_EXHAUSTED`, "does not have enough resources available") moves
+  on to the next zone; any other error, a quota error included, stops it (exit 1). It never runs two creates at once,
+  and re-running it is safe: it stops before creating if a VM exists, and it refuses an `--in` folder that is not empty.
+- **On success** it writes `~/gcs-n51-session.env` (ZONE, VM, REGION, SUBNET), saves the launch check
+  (`gcloud compute instances describe` in the format of "Check the cap is set") as `$IN/launch-check.yaml`, and
+  prints `CREATED <zone>`. Read that file against the expected values above straight away.
+- **The idle guard** starts at once after `CREATED`. For `--guard` minutes (default 20) it checks every 30 s, over
+  `gcloud compute ssh --quiet`, whether step 0's deadline file `/var/lib/gcs-runbook/deadline` (written by
+  `00-safeguard.sh`) is on the VM. If it is: `GUARD-RELEASED`, exit 0, and the session goes on. If it is not there by
+  then, or ssh never worked in that time, the guard deletes the VM (`gcloud compute instances delete gcs-n51
+  --zone=<zone> --delete-disks=all --quiet`), writes why in `~/gcs-n51-retry.log`, prints `IDLE-DELETED <zone>` and
+  exits 4. It deletes only the VM this run created: if the VM's `creationTimestamp` is not the one it saved at
+  `CREATED`, or cannot be read, it deletes nothing, prints `GUARD-REFUSED <zone>` and exits 5. An idle VM so costs about
+  20 min at $0.7255/h, about $0.25, instead of $2.90. The VM's own 4 h cap stays the outer bound.
+- **So, after `CREATED`, within 20 min:** source `~/gcs-n51-session.env`, copy the repo to the VM and run step 0
+  (the next two sections). The guard sees the marker and lets go.
+- **No question while it runs:** the orchestrator asks the owner no question while a paid retry or guard runs (the
+  owner's condition for the second session, 2026-12-09). A blocking question stops the orchestrator handling events;
+  that is how the first session was lost. Ask before starting the script, or after it has exited.
+- Exit codes: 0 guard released; 1 unexpected error; 2 usage; 3 stopped before a create; 4 `IDLE-DELETED`; 5
+  `GUARD-REFUSED`; 6 no capacity within `--hours` (prints `NO-CAPACITY`).
+- Tested on the laptop against a fake gcloud (`tests/test_n51_retry.py`). Run read-only against the project on
+  2026-12-09 (L-18): the `instances list` and `operations list` checks above (both accepted, both empty). Not run (they
+  create, change or delete): the create, the guard's ssh and the delete; their flags were checked against
+  `gcloud compute ssh --help` and `gcloud compute instances delete --help` (gcloud 594.0.1) instead.
+
 ## Copy the repo to the VM (laptop)
 
 No push needed: copy the committed tree. The first `gcloud compute ssh` or `scp` makes an SSH key for you
