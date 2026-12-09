@@ -182,3 +182,7 @@
 - 04:53Z check: 0 instances, 0 disks, 0 snapshots, 0 resource policies, 0 reserved addresses. Still present and free: gcs-n51-net, its four subnets, firewall rule gcs-n51-ssh.
 - The go covered ONE session, and it is used. Another session needs a new go from the owner.
 - Lesson L-19 (to add): an unattended create must never outlive the orchestrator's attention. A retry that creates a paid VM must also arm a short idle guard (delete the VM if step 0 has not run within 20 min), and the orchestrator must not open a blocking question while such a retry runs.
+
+## Owner's go for a second session (2026-12-09, about 05:00Z)
+- Asked in the question widget after the first session was lost unused. The owner's answer, verbatim: "Yes, with guard (Recommended)". The option text the owner chose: "One new session, $2.90 cap, in any of the 4 regions. The 20-minute idle guard is added and reviewed first, and I ask you no questions while a paid retry runs. Worst case if it is wasted again: about $0.25."
+- So the go covers ONE more g2-standard-4 session in us-central1, us-east4, us-east1 or us-west1, $2.90 cap, only after the idle guard is built and a fresh pre-run review says READY. A third session needs a new go. Spent so far: about $2.90 of the $10 repo cap.
