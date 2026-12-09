@@ -1786,9 +1786,15 @@ def test_the_readme_small_fixes_are_in_place():
     readme = (ROOT / "runbook" / "README.md").read_text()
     flat = " ".join(readme.split())
     assert "MYIP=$(curl -4 -fsS https://ifconfig.me)" in readme  # an IPv4 for a /32 rule, not an IPv6
-    for line in readme.splitlines():  # every gcloud ssh and scp gives its key one fixed, short life (M5, d3f09df)
-        if re.match(r"\s*gcloud compute (ssh|scp) ", line):
-            assert '--ssh-key-expiration="$KEY_EXP"' in line and "--ssh-key-expire-after" not in line, line
+    sshs = 0
+    for block in readme.split("```")[1::2]:  # every gcloud ssh and scp in a command block, wherever it starts on the line
+        for line in block.splitlines():
+            for cmd in line.split("&&"):  # each command of a chained line on its own
+                if re.search(r"\bgcloud compute (ssh|scp) ", cmd):
+                    sshs += 1  # one fixed, short key life (M5, d3f09df); no prompt (m10, 756bd9a review)
+                    assert '--ssh-key-expiration="$KEY_EXP"' in cmd and "--ssh-key-expire-after" not in cmd, cmd
+                    assert "--quiet" in cmd.split(), cmd
+    assert sshs >= 6  # copy (scp, extract, login) and step 6 (list, run folder, step-0 evidence)
     launch = readme_section("Launch")
     assert 'KEY_EXP="$(date -u -v+8H +%Y-%m-%dT%H:%M:%SZ)"' in launch
     assert launch.index("KEY_EXP=") < launch.index("> ~/gcs-n51-session.env")

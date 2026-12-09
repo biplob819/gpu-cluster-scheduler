@@ -104,6 +104,18 @@
   minute timing test and a fake pgrep. Minors: the guard's delete zone in us-east4-c, the quota regex, pgrep exit
   codes, `[c]reate` patterns, the cost wording, step 0 before apt jobs and cloud-init, `LAUNCH-CHECK-OK` /
   `LAUNCH-CHECK-WRONG`, the stale session file.
+- 2026-12-09: second pre-run review of 756bd9a, fixed (L-21). The idle guard starts in its own session and process
+  group (perl setsid), so a process-group kill of the retry's task cannot reach it. Once a create is sent, every stop
+  that may have left a VM writes `~/.gcs-n51-created` as `CREATED=MAYBE` (`MAYBE-GATE`) and uses the go; the check
+  before each create adopts a VM made since the first create; TERM, HUP and INT mid-create stop and check the create
+  (`CREATE-INTERRUPTED`), each create has a 10-minute time-out, and `~/.gcs-n51-inflight` covers a copy killed
+  outright. The guard gets the launch record's creationTimestamp, or `--created-before` the create's return time, when
+  no read works; its describe, list and delete have time-outs and its ssh poll no longer holds its TERM trap. Go
+  headings carry UTC times (`--new-go YYYY-MM-DDTHH:MMZ`; the fallback-region go dated 2026-12-08T19:30Z). IN and the
+  guard's pid and log in the session file, every later laptop command sources it, step 6 refuses an empty IN or ZONE,
+  `--quiet` on every ssh and scp. The firewall's /32 is checked against the laptop's IPv4 at start and at CREATED.
+  README: never stop the retry, no test suite during a real retry, the VM's status on every poll after
+  GUARD-RELEASED, cost "about $0.26 typical, at most about $0.35".
 
 ## [N3.1] Scheduling policies
 

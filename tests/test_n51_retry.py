@@ -29,17 +29,21 @@ GUARD = RB / "idle-guard.sh"
 MARKER = "/var/lib/gcs-runbook/deadline"
 TS = "2026-12-09T05:10:00.000-08:00"
 OLD_TS = "2020-01-01T00:00:00.000-08:00"
-GO_DATE = "2026-12-09"
+GO_DATE = "2026-12-09T05:00Z"  # an "Owner's go" heading's UTC time (m4: a full stamp, not a date)
+MY_IP, OTHER_IP = "203.0.113.5", "198.51.100.9"  # documentation addresses (RFC 5737)
 D27_ZONES = ["us-central1-a", "us-central1-b", "us-central1-c", "us-east4-a", "us-east4-c", "us-east1-b",
              "us-east1-c", "us-east1-d", "us-west1-a", "us-west1-b", "us-west1-c"]
 CAP_FLAGS = ["--max-run-duration=4h", "--instance-termination-action=DELETE", "--no-restart-on-failure",
              "--maintenance-policy=TERMINATE", "--no-service-account", "--no-scopes", "--boot-disk-auto-delete"]
 TERMINAL = ("GUARD-RELEASED", "IDLE-DELETED", "GONE", "GUARD-REFUSED", "GUARD-DELETE-FAILED", "GUARD-ABORTED")
-B2_RULE = ("Any `CREATED` uses the owner's one-session go, whatever follows. `IDLE-DELETED` (about $0.25, at most "
-           "about $0.30) is that session, wasted. Log it with step 7's nolanding row, still run step 7's cleanup, and "
+COST = "about $0.26 typical, at most about $0.35"
+B2_RULE = ("Any `CREATED` uses the owner's one-session go, whatever follows. `IDLE-DELETED` (about $0.26 typical, at "
+           "most about $0.35) is that session, wasted. Log it with step 7's nolanding row, still run step 7's cleanup, and "
            "do not run the script again without a new go recorded in RUN-STATE. The same applies to any guard exit "
            "after CREATED.")
 CREATED_RE = re.compile(r"^CREATED (\S+) IN=(\S+) GUARD-PID=(\d+) GUARD-LOG=(\S+)$")
+GO_RULE = ("After the retry has sent a create, any `STOPPED` that says UNGUARDED or names a VM uses the go, and so "
+           "does any stop that prints `MAYBE-GATE`.")
 
 STOCKOUTS = {
     "pool": "ERROR: (gcloud.compute.instances.create) Could not fetch resource:\n"
@@ -75,7 +79,11 @@ done
 count() { local n; n="$(cat "$F/$1.n" 2> /dev/null || echo 0)"; n=$((n + 1)); echo "$n" > "$F/$1.n"; echo "$n"; }
 pick() { local o; o="$(sed -n "${2}p" "$F/$1_plan" 2> /dev/null)"; echo "${o:-$3}"; }
 nowts() { date +%Y-%m-%dT%H:%M:%S.000%z | sed -E 's/([0-9][0-9])([0-9][0-9])$/\1:\2/'; }
+hang() { echo "$$" >> "$F/hang.pids"; sleep "$(cat "$F/hang_s" 2> /dev/null || echo 30)"; }
 case "$*" in
+  "compute firewall-rules describe "*)
+    if [ -e "$F/fw_fail" ]; then echo "ERROR: (gcloud.compute.firewall-rules.describe) Internal error" >&2; exit 1; fi
+    cat "$F/fw"; exit 0 ;;
   "compute instances list "*)
     if [ -e "$F/appear_after" ]; then
       left=$(($(cat "$F/appear_after") - 1))
@@ -95,6 +103,7 @@ case "$*" in
       pending) printf 'operation-9\thttps://x/zones/%s/instances/gcs-n51\n' "$zone" > "$F/operations" ;;
     esac
     case "$msg" in
+      hang) hang; sed "s/@Z@/$zone/g" "$F/msg_network" >&2; exit 1 ;;
       ok)
         printf 'gcs-n51\t%s\t%s\n' "$zone" "$(cat "$F/ts")" > "$F/instances"
         echo "Created [https://www.googleapis.com/compute/v1/projects/p/zones/$zone/instances/gcs-n51]."
@@ -107,6 +116,7 @@ case "$*" in
         n="$(count tsread)"
         case "$(pick tsread "$n" default)" in
           ts) cat "$F/ts" ;;
+          hang) hang; cat "$F/ts" ;;
           now) cat "$F/ts_now" ;;
           empty) ;;
           fail) echo "ERROR: (gcloud.compute.instances.describe) Could not fetch resource: - Internal error" >&2; exit 1 ;;
@@ -115,6 +125,7 @@ case "$*" in
         esac
         exit 0 ;;
       *"--format=yaml("*)
+        if [ -e "$F/launch_fail" ]; then echo "ERROR: (gcloud.compute.instances.describe) Internal error" >&2; exit 1; fi
         action=DELETE secs=14400
         if [ -e "$F/launch_bad" ]; then action=STOP secs=86400; fi
         printf "creationTimestamp: '%s'\n" "$(cat "$F/ts")"
@@ -140,6 +151,7 @@ case "$*" in
     n="$(count delete)"
     case "$(pick delete "$n" ok)" in
       ok) rm -f "$F/instances"; echo "Deleted [gcs-n51]."; exit 0 ;;
+      hang) hang; rm -f "$F/instances"; echo "Deleted [gcs-n51]."; exit 0 ;;
       fail) echo "ERROR: (gcloud.compute.instances.delete) Internal error" >&2; exit 1 ;;
       fail-gone) rm -f "$F/instances"; echo "ERROR: (gcloud.compute.instances.delete) Internal error" >&2; exit 1 ;;
     esac ;;
@@ -153,6 +165,16 @@ printf '%s\n' "$*" >> "$GCS_FAKE_DIR/pgrep.log"
 exit "$(cat "$GCS_FAKE_DIR/pgrep_rc" 2> /dev/null || echo 1)"
 '''
 
+FAKE_CURL = r'''#!/bin/bash
+F="$GCS_FAKE_DIR"
+printf '%s\n' "$*" >> "$F/curl.log"
+n="$(cat "$F/curl.n" 2> /dev/null || echo 0)"; n=$((n + 1)); echo "$n" > "$F/curl.n"
+v="$(sed -n "${n}p" "$F/myip_plan" 2> /dev/null)"
+[ -n "$v" ] || v="$(cat "$F/myip")"
+[ "$v" != fail ] || { echo "curl: (6) Could not resolve host" >&2; exit 6; }
+printf '%s' "$v"
+'''
+
 FAKE_CAFFEINATE = r'''#!/bin/bash
 printf '%s\n' "$*" >> "$GCS_FAKE_DIR/caffeinate.log"
 if [ -e "$GCS_FAKE_DIR/caffeinate_broken" ]; then echo "caffeinate: broken" >&2; exit 127; fi
@@ -162,10 +184,10 @@ exec "$@"
 
 RUN_STATE = f"""# N5.1 run state
 
-## Owner's go for a fallback region (2026-12-08)
+## Owner's go for a fallback region (2026-12-08T19:30Z)
 - one session.
 
-## Owner's go for a second session ({GO_DATE}, about 05:00Z)
+## Owner's go for a second session ({GO_DATE})
 - one more session.
 """
 
@@ -183,20 +205,26 @@ def fake(tmp_path):
     _exe(bindir / "gcloud", FAKE_GCLOUD)
     _exe(bindir / "pgrep", FAKE_PGREP)
     _exe(bindir / "caffeinate", FAKE_CAFFEINATE)
+    _exe(bindir / "curl", FAKE_CURL)
     (state / "ts").write_text(TS + "\n")
+    (state / "fw").write_text(f"{MY_IP}/32\n")  # the firewall rule allows this laptop's IPv4 (m6)
+    (state / "myip").write_text(MY_IP)
     for name, msg in {**STOCKOUTS, **ERRORS}.items():
         (state / f"msg_{name}").write_text(msg + "\n")
     run_state = tmp_path / "RUN-STATE.md"
     run_state.write_text(RUN_STATE)
     env = {"PATH": f"{bindir}:/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(home), "GCS_FAKE_DIR": str(state),
            "TMPDIR": str(tmp_path), "GCS_MINUTE_S": "0", "GCS_GUARD_POLL_S": "0", "GCS_SSH_TIMEOUT_S": "10",
-           "GCS_RETRY_PAUSE_S": "0", "GCS_DELETE_PAUSE_S": "0", "GCS_RUN_STATE": str(run_state)}
+           "GCS_RETRY_PAUSE_S": "0", "GCS_DELETE_PAUSE_S": "0", "GCS_RUN_STATE": str(run_state),
+           "GCS_DESCRIBE_TIMEOUT_S": "10", "GCS_DELETE_TIMEOUT_S": "10"}
     f = {"state": state, "home": home, "in": inc, "env": env, "bin": bindir, "run_state": run_state, "pids": []}
     yield f
-    for pid in f["pids"]:  # never leave a guard behind a failed test
+    hang_pids = state / "hang.pids"
+    extra = [int(x) for x in hang_pids.read_text().split()] if hang_pids.exists() else []
+    for pid in f["pids"] + extra:  # never leave a guard or a hung fake behind a failed test
         try:
             os.kill(pid, signal.SIGKILL)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             pass
 
 
@@ -213,6 +241,37 @@ def run(fake, *args: str, env: dict | None = None, timeout: int = 60) -> subproc
         if m:
             fake["pids"].append(int(m.group(3)))
     return r
+
+
+def start(fake, *args: str, env: dict | None = None) -> subprocess.Popen:
+    """The retry as its own process group (as a background task is), so a test can signal it mid-create."""
+    argv = ["bash", str(SCRIPT), "--in", str(fake["in"]), *args]
+    return subprocess.Popen(argv, cwd=ROOT, env={**fake["env"], **(env or {})}, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True, start_new_session=True)
+
+
+def finish(fake, p: subprocess.Popen, timeout: float = 60) -> subprocess.CompletedProcess:
+    out, err = p.communicate(timeout=timeout)
+    r = subprocess.CompletedProcess(p.args, p.returncode, out, err)
+    for ln in out.splitlines():
+        m = CREATED_RE.match(ln)
+        if m:
+            fake["pids"].append(int(m.group(3)))
+    return r
+
+
+def wait_for(cond, timeout: float = 15) -> None:
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if cond():
+            return
+        time.sleep(0.05)
+    raise AssertionError("condition not met in time")
+
+
+def gate(fake) -> str:
+    g = fake["home"] / ".gcs-n51-created"
+    return g.read_text() if g.exists() else ""
 
 
 def created(r: subprocess.CompletedProcess) -> re.Match:
@@ -348,11 +407,12 @@ def test_usage_is_printed_and_bad_arguments_are_refused(fake):
     r = subprocess.run(["bash", str(SCRIPT), "--help"], env=fake["env"], capture_output=True, text=True, check=False)
     assert r.returncode == 2
     assert r.stderr.splitlines()[0] == ("usage: bash runbook/retry-create.sh --in DIR [--every MIN] [--hours H] "
-                                        "[--guard MIN] [--new-go YYYY-MM-DD]")
+                                        "[--guard MIN] [--new-go YYYY-MM-DDTHH:MMZ]")
     for args in ([], ["--in", str(fake["in"]), "--every", "0"], ["--in", str(fake["in"]), "--guard", "x"],
                  ["--in", str(fake["in"]), "--hours", "-1"], ["--in", str(fake["in"] / "missing")],
                  ["--in", str(fake["in"]), "--bogus"], ["--in", str(fake["in"]), "--new-go", "2026-12-9"],
-                 ["--in", str(fake["in"]), "--new-go", "tomorrow"]):
+                 ["--in", str(fake["in"]), "--new-go", "tomorrow"], ["--in", str(fake["in"]), "--new-go", "2026-12-10"],
+                 ["--in", str(fake["in"]), "--new-go", "2026-12-10T09:00"]):
         r = subprocess.run(["bash", str(SCRIPT), *args], env=fake["env"], capture_output=True, text=True, check=False)
         assert r.returncode == 2, args
     assert calls(fake) == []
@@ -366,7 +426,7 @@ def test_a_folder_that_is_not_empty_is_refused_so_a_launch_record_is_never_overw
 
 
 def test_the_suite_is_hermetic_every_tool_that_reaches_out_is_a_fake(fake):
-    for tool in ("gcloud", "pgrep", "caffeinate"):
+    for tool in ("gcloud", "pgrep", "caffeinate", "curl"):
         found = shutil.which(tool, path=fake["env"]["PATH"])
         assert found and Path(found).parent == fake["bin"], tool
     assert os.environ.get("GCS_FAKE_DIR") is None
@@ -456,6 +516,7 @@ def test_a_running_create_seen_by_pgrep_stops_the_retry_with_exit_3(fake):
     r = run(fake)
     assert r.returncode == 3, r.stdout + r.stderr
     assert "compute instances [c]reate" in r.stderr and creates(fake) == []
+    assert gate(fake) == ""  # nothing was sent: the go is not touched
 
 
 @pytest.mark.parametrize("rc", ["2", "3"])
@@ -476,6 +537,7 @@ def test_a_vm_that_appears_mid_round_stops_the_next_create(fake):
     r = run(fake)
     assert r.returncode == 3
     assert created_zones(fake) == ["us-central1-a"] and deletes(fake) == []
+    assert "CREATED=MAYBE\n" in gate(fake) and "MAYBE-GATE " in r.stdout  # a VM is named after a create was sent
 
 
 @pytest.mark.parametrize("kind", sorted(ERRORS))
@@ -486,6 +548,7 @@ def test_any_other_create_error_stops_the_retry(kind, fake):
     assert created_zones(fake) == ["us-central1-a"]
     assert "STOPPED" in r.stderr and deletes(fake) == []
     assert not any(CREATED_RE.match(ln) for ln in lines(r))
+    assert "CREATED=MAYBE\nGO=" in gate(fake) and any(ln.startswith("MAYBE-GATE us-central1-a") for ln in lines(r))
     after = calls(fake)[calls(fake).index(creates(fake)[0]) + 1:]
     assert any(c.startswith("compute instances list ") for c in after)  # it looked for a VM the error hid
 
@@ -506,6 +569,7 @@ def test_a_vm_in_another_zone_after_a_create_error_is_not_taken_and_the_retry_st
     assert r.returncode == 1, r.stdout + r.stderr
     assert "UNGUARDED" in r.stderr and not any(CREATED_RE.match(ln) for ln in lines(r))
     assert deletes(fake) == [] and not (fake["state"] / "caffeinate.log").exists()
+    assert "CREATED=MAYBE\n" in gate(fake)
 
 
 def test_an_old_vm_in_the_zone_after_a_create_error_is_not_taken(fake):
@@ -521,7 +585,7 @@ def test_after_a_create_error_it_polls_for_two_minutes_while_an_insert_is_pendin
     r = run(fake, env={"GCS_MINUTE_S": "2", "GCS_RETRY_PAUSE_S": "0.2"})
     took = time.monotonic() - t0
     assert r.returncode == 1, r.stdout + r.stderr
-    assert took >= 4  # 2 min, scaled
+    assert took >= 4  # 2 min, scaled: the window ends past its last whole second, never short of it (m1)
     assert "insert" in r.stderr and "UNGUARDED" in r.stderr
     after = calls(fake)[calls(fake).index(creates(fake)[0]) + 1:]
     assert len([c for c in after if c.startswith("compute instances list ")]) >= 2  # it kept polling
@@ -599,12 +663,13 @@ def test_on_success_the_session_file_and_the_launch_check_are_written(fake):
     assert created(r).group(1) == "us-central1-b"
     session = old.read_text()
     key_exp = re.search(r"^KEY_EXP=(\S+)$", session, re.MULTILINE).group(1)
+    m = created(r)
     assert session == ("ZONE=us-central1-b\nVM=gcs-n51\nREGION=us-central1\nSUBNET=gcs-n51-subnet\n"
-                       f"KEY_EXP={key_exp}\n")
-    out = subprocess.run(["bash", "-c", '. ~/gcs-n51-session.env; echo "$ZONE $VM $REGION $SUBNET $KEY_EXP"'],
+                       f"KEY_EXP={key_exp}\nIN={fake['in']}\nGUARD_PID={m.group(3)}\nGUARD_LOG={m.group(4)}\n")
+    out = subprocess.run(["bash", "-c", '. ~/gcs-n51-session.env; echo "$ZONE $VM $REGION $SUBNET $KEY_EXP $IN"'],
                          env={"PATH": "/usr/bin:/bin", "HOME": str(fake["home"])}, capture_output=True, text=True,
                          check=True).stdout
-    assert out == f"us-central1-b gcs-n51 us-central1 gcs-n51-subnet {key_exp}\n"
+    assert out == f"us-central1-b gcs-n51 us-central1 gcs-n51-subnet {key_exp} {fake['in']}\n"  # m5: IN too
     assert [p.name for p in fake["in"].iterdir()] == ["launch-check.yaml"]
     yaml = (fake["in"] / "launch-check.yaml").read_text()
     assert f"creationTimestamp: '{TS}'" in yaml and "instanceTerminationAction: DELETE" in yaml
@@ -648,15 +713,18 @@ def test_the_creation_timestamp_read_is_retried_up_to_5_times(fake):
     wait_guard(r)
 
 
-def test_an_unreadable_creation_timestamp_after_5_tries_still_starts_the_guard_which_will_not_delete(fake):
+def test_an_unreadable_creation_timestamp_after_5_tries_is_taken_from_the_launch_record(fake):
+    # m2: the guard must never get --created '' behind a normal CREATED (it would refuse and the VM run to the cap)
     plan(fake, "ok")
     plan(fake, *(["fail"] * 5), kind="tsread")
     (fake["state"] / "ssh_mode").write_text("fail")
     r = run(fake, env={"GCS_MINUTE_S": "1"})
     assert r.returncode == 0, r.stdout + r.stderr
-    assert "creationTimestamp" in r.stderr
-    assert tokens(wait_guard(r)) == ["GUARD-REFUSED us-central1-a"]
-    assert deletes(fake) == []
+    assert "creationTimestamp" in r.stderr and "launch-check.yaml" in r.stderr
+    assert f"--created {TS} " in (fake["state"] / "caffeinate.log").read_text()
+    assert f"CREATED={TS}\n" in gate(fake)
+    assert tokens(wait_guard(r)) == ["IDLE-DELETED us-central1-a"]
+    assert len(deletes(fake)) == 1
 
 
 def test_the_ssh_key_expiry_is_computed_once_and_passed_to_every_guard_ssh(fake):
@@ -696,14 +764,14 @@ def test_it_refuses_to_start_while_the_one_session_file_exists(fake):
     assert calls(fake) == []
 
 
-def test_new_go_needs_an_owners_go_heading_in_run_state_with_that_date(fake):
+def test_new_go_needs_an_owners_go_heading_in_run_state_with_that_stamp(fake):
     (fake["home"] / ".gcs-n51-created").write_text(f"ZONE=us-central1-b\nCREATED={TS}\nGO={GO_DATE}\n")
-    r = run(fake, "--new-go", "2026-12-10")
+    r = run(fake, "--new-go", "2026-12-10T09:00Z")
     assert r.returncode == 3, r.stdout + r.stderr
     assert "RUN-STATE" in r.stderr and calls(fake) == []
-    with fake["run_state"].open("a") as fh:  # a date in the text but not in an "Owner's go" heading
-        fh.write("\n## Notes (2026-12-10)\n- Owner's go 2026-12-10 is not a heading here.\n")
-    assert run(fake, "--new-go", "2026-12-10").returncode == 3 and calls(fake) == []
+    with fake["run_state"].open("a") as fh:  # a stamp in the text but not in an "Owner's go" heading
+        fh.write("\n## Notes (2026-12-10T09:00Z)\n- Owner's go 2026-12-10T09:00Z is not a heading here.\n")
+    assert run(fake, "--new-go", "2026-12-10T09:00Z").returncode == 3 and calls(fake) == []
 
 
 def test_new_go_must_be_newer_than_the_go_in_the_file(fake):
@@ -711,26 +779,26 @@ def test_new_go_must_be_newer_than_the_go_in_the_file(fake):
     r = run(fake, "--new-go", GO_DATE)  # the heading exists, but it is the go already used
     assert r.returncode == 3, r.stdout + r.stderr
     assert "newer" in r.stderr and calls(fake) == []
-    r = run(fake, "--new-go", "2026-12-08")
+    r = run(fake, "--new-go", "2026-12-08T19:30Z")
     assert r.returncode == 3 and calls(fake) == []
 
 
 def test_a_newer_recorded_go_lets_it_run_and_is_written_at_the_next_created(fake):
     (fake["home"] / ".gcs-n51-created").write_text(f"ZONE=us-central1-b\nCREATED={TS}\nGO={GO_DATE}\n")
     with fake["run_state"].open("a") as fh:
-        fh.write("\n## Owner's go for a third session (2026-12-10, about 09:00Z)\n- one more.\n")
-    r = run(fake, "--new-go", "2026-12-10")
+        fh.write("\n## Owner's go for a third session (2026-12-10T09:00Z)\n- one more.\n")
+    r = run(fake, "--new-go", "2026-12-10T09:00Z")
     assert r.returncode == 6, r.stdout + r.stderr  # it ran; every zone was out
     assert len(creates(fake)) == 11
     plan(fake, "ok")
     (fake["state"] / "create.n").unlink()
     (fake["state"] / "ssh_mode").write_text("marker-after-0")
-    r = run(fake, "--new-go", "2026-12-10")
+    r = run(fake, "--new-go", "2026-12-10T09:00Z")
     assert r.returncode == 0, r.stdout + r.stderr
-    assert "GO=2026-12-10\n" in (fake["home"] / ".gcs-n51-created").read_text()
+    assert "GO=2026-12-10T09:00Z\n" in (fake["home"] / ".gcs-n51-created").read_text()
     wait_guard(r)
     (fake["in"] / "launch-check.yaml").unlink()
-    r = run(fake, "--new-go", "2026-12-10")
+    r = run(fake, "--new-go", "2026-12-10T09:00Z")
     assert r.returncode == 3 and "not newer" in r.stderr  # that go is used now too
 
 
@@ -913,7 +981,9 @@ def test_no_gcloud_call_but_the_fakes_answers_was_made(fake):
     wait_guard(r)
     verbs = {" ".join(c.split()[:3]) for c in calls(fake)}
     assert verbs <= {"compute instances list", "compute operations list", "compute instances create",
-                     "compute instances describe", "compute ssh gcs-n51", "compute instances delete"}, verbs
+                     "compute instances describe", "compute ssh gcs-n51", "compute instances delete",
+                     "compute firewall-rules describe"}, verbs
+    assert "compute firewall-rules describe gcs-n51-ssh --format=value(sourceRanges)" in calls(fake)
 
 
 def test_the_retry_log_is_never_a_terminal_token_source_for_old_sessions(fake):
@@ -946,8 +1016,8 @@ def test_the_readme_has_the_unattended_retry_section_with_the_guard_and_the_no_q
                  "GUARD-RELEASED", "GONE <zone>", "GUARD-REFUSED <zone>", "GUARD-DELETE-FAILED <zone>",
                  "GUARD-ABORTED", "CREATED-AFTER-ERROR", "CREATED-UNGUARDED", MARKER, "--delete-disks=all --quiet",
                  "creationTimestamp", "~/gcs-n51-session.env", "launch-check.yaml", "4 h cap", "L-19", "L-20",
-                 "run_in_background", "nohup caffeinate -is", "LAUNCH-CHECK-OK", "LAUNCH-CHECK-WRONG",
-                 "~/.gcs-n51-created", "--new-go <YYYY-MM-DD>",
+                 "run_in_background", "nohup perl -MPOSIX", "-- caffeinate -is bash runbook/idle-guard.sh", "LAUNCH-CHECK-OK", "LAUNCH-CHECK-WRONG",
+                 "~/.gcs-n51-created", "--new-go <YYYY-MM-DDTHH:MMZ>",
                  "the orchestrator asks the owner no question while a paid retry or guard runs"):
         assert text in sec, text
     for zone in D27_ZONES:
@@ -966,7 +1036,7 @@ def test_the_readme_states_the_one_session_rule_and_run_state_repeats_it():
 def test_the_readme_minor_rules_are_in_place():
     sec = " ".join(readme_section(RETRY_SECTION).split())
     assert "the laptop stays open and on power until the guard ends" in sec
-    assert "about $0.25, at most about $0.30" in sec
+    assert COST in sec and "$0.30" not in sec and "$0.25" not in sec
     assert "No concurrent command line may contain the literal phrase" in sec and "[c]reate" in sec
     assert "before stopping first-boot apt jobs or waiting on cloud-init" in sec
     assert "right after extracting" in sec
@@ -975,11 +1045,23 @@ def test_the_readme_minor_rules_are_in_place():
     assert '--ssh-key-expiration="$KEY_EXP"' in sec and 'KEY_EXP="$(date -u -v+8H +%Y-%m-%dT%H:%M:%SZ)"' in sec
     assert "'QUOTA_EXCEEDED|[Qq]uota.*exceeded'" in SCRIPT.read_text()
     assert "about $0.25, not" not in sec
+    l19 = (ROOT / "docs" / "lessons.md").read_text().split("## L-19")[1].split("\n## ")[0]
+    assert COST in " ".join(l19.split()) and "$0.30" not in l19  # m3: the same wording everywhere
+
+
+SOURCE = "source ~/gcs-n51-session.env && "
 
 
 def watcher_command() -> str:
     sec = readme_section(RETRY_SECTION)
-    return next(ln.strip() for ln in sec.splitlines() if ln.strip().startswith("until "))
+    return next(ln.strip() for ln in sec.splitlines() if ln.strip().startswith(SOURCE + "until "))
+
+
+def session_home(tmp_path, log: Path, pid: int) -> dict:
+    home = tmp_path / f"home-{log.stem}"
+    home.mkdir()
+    (home / "gcs-n51-session.env").write_text(f"ZONE=us-central1-a\nVM=gcs-n51\nGUARD_PID={pid}\nGUARD_LOG={log}\n")
+    return {"PATH": "/usr/bin:/bin", "HOME": str(home)}
 
 
 def test_the_readme_watcher_exits_on_every_terminal_token(tmp_path):
@@ -990,8 +1072,7 @@ def test_the_readme_watcher_exits_on_every_terminal_token(tmp_path):
         for tok in TERMINAL:
             log = tmp_path / f"{tok}.log"
             log.write_text("==> idle guard: 20 min\n==> guard: marker absent\n")
-            p = subprocess.Popen(["bash", "-c", cmd], env={"PATH": "/usr/bin:/bin", "GUARD_LOG": str(log),
-                                                         "GUARD_PID": str(keeper.pid)},
+            p = subprocess.Popen(["bash", "-c", cmd], env=session_home(tmp_path, log, keeper.pid),
                                  stdout=subprocess.PIPE, text=True)
             time.sleep(0.5)
             assert p.poll() is None, tok  # no token yet, guard alive: it keeps waiting
@@ -1009,8 +1090,8 @@ def test_the_readme_watcher_exits_when_the_guard_process_is_gone(tmp_path):
     log = tmp_path / "guard.log"
     log.write_text("==> guard: marker absent\n")
     keeper = subprocess.Popen(["sleep", "60"])
-    p = subprocess.Popen(["bash", "-c", cmd], env={"PATH": "/usr/bin:/bin", "GUARD_LOG": str(log),
-                                                 "GUARD_PID": str(keeper.pid)}, stdout=subprocess.PIPE, text=True)
+    p = subprocess.Popen(["bash", "-c", cmd], env=session_home(tmp_path, log, keeper.pid), stdout=subprocess.PIPE,
+                         text=True)
     time.sleep(0.5)
     assert p.poll() is None
     keeper.kill()
@@ -1047,3 +1128,366 @@ def test_the_test_environment_reaches_no_real_gcloud(fake):
     found = shutil.which("gcloud", path=fake["env"]["PATH"])
     assert found and Path(found).parent == fake["bin"]
     assert os.environ.get("GCS_FAKE_DIR") is None
+
+
+# ---- second pre-run review (756bd9a): process groups, the go after a doubtful stop, signals, fresh shells -------
+
+def fresh_ts() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S.000+00:00", time.gmtime())
+
+
+def test_the_guard_runs_in_its_own_session_so_a_group_kill_of_the_retry_spares_it(fake):
+    # M1: a background task's shell can be stopped with a process-group kill; the guard must not be in that group
+    plan(fake, "ok")
+    (fake["state"] / "ssh_mode").write_text("vm")
+    p = start(fake, "--guard", "30", env={"GCS_MINUTE_S": "1", "GCS_GUARD_POLL_S": "1"})
+    r = finish(fake, p)
+    assert r.returncode == 0, r.stdout + r.stderr
+    pid = int(created(r).group(3))
+    assert os.getpgid(pid) != p.pid  # the retry led its own group (start_new_session): the guard is elsewhere
+    assert os.getpgid(pid) == pid and os.getsid(pid) == pid  # its own session and group
+    try:
+        os.killpg(p.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass  # nothing left in the retry's group: the point
+    time.sleep(0.5)
+    assert alive(pid)
+    os.kill(pid, signal.SIGTERM)
+    assert tokens(wait_guard(r))[0].startswith("GUARD-ABORTED")
+
+
+def test_the_readme_says_guard_pid_is_the_guards_own_bash():
+    sec = " ".join(readme_section(RETRY_SECTION).split())
+    assert "GUARD-PID is the guard's own `bash` process" in sec
+    assert "GUARD-PID is the `caffeinate` wrapper" not in sec
+    assert "its own session and process group" in sec
+
+
+def test_a_vm_seen_by_the_check_before_the_next_create_is_adopted_and_guarded(fake):
+    # M2: a stockout reply hid a VM that landed; the next precheck finds it, new since the first create: adopt it
+    plan(fake, "pool+here@1")
+    (fake["state"] / "ssh_mode").write_text("marker-after-0")
+    r = run(fake)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert created_zones(fake) == ["us-central1-a"]
+    assert "CREATED-AFTER-ERROR us-central1-a" in lines(r) and created(r).group(1) == "us-central1-a"
+    assert "CREATED=MAYBE" not in gate(fake) and "ZONE=us-central1-a\n" in gate(fake)
+    assert tokens(wait_guard(r)) == ["GUARD-RELEASED us-central1-a"]
+
+
+def test_a_fresh_vm_seen_before_any_create_is_not_adopted(fake):
+    (fake["state"] / "instances").write_text(f"gcs-n51\tus-central1-a\t{fresh_ts()}\n")
+    r = run(fake)
+    assert r.returncode == 3 and "exists" in r.stderr
+    assert creates(fake) == [] and not (fake["state"] / "caffeinate.log").exists()
+    assert gate(fake) == ""  # no create was sent: not this retry's VM, the go is not touched
+
+
+@pytest.mark.parametrize("outcome", ["permission", "network+elsewhere@1", "network+pending", "network+old@1"])
+def test_every_stop_after_a_doubtful_create_writes_the_maybe_gate_which_blocks_a_rerun(outcome, fake):
+    plan(fake, outcome)
+    r = run(fake)
+    assert r.returncode == 1, r.stdout + r.stderr
+    g = gate(fake)
+    assert "ZONE=us-central1-a\nCREATED=MAYBE\n" in g and f"GO={GO_DATE}\n" in g and "WHY=" in g
+    assert any(ln.startswith("MAYBE-GATE us-central1-a: ") for ln in lines(r))
+    assert not (fake["home"] / ".gcs-n51-inflight").exists()  # folded into the gate
+    n = len(creates(fake))
+    r = run(fake)  # without --new-go: refused, no create
+    assert r.returncode == 3 and ".gcs-n51-created" in r.stderr and "MAYBE" in r.stderr
+    assert len(creates(fake)) == n
+
+
+def test_the_readme_and_run_state_say_a_doubtful_stop_uses_the_go():
+    sec = " ".join(readme_section(RETRY_SECTION).split())
+    assert GO_RULE in sec and "CREATED=MAYBE" in sec
+    run_state = " ".join((ROOT / "specs" / "N5.1-realvm" / "RUN-STATE.md").read_text().split())
+    assert GO_RULE in run_state
+
+
+def test_a_term_while_a_create_is_in_flight_stops_it_checks_and_writes_the_maybe_gate(fake):
+    # M3: no trap meant a stopped retry left an unknown create behind, with no record
+    plan(fake, "hang")
+    p = start(fake, env={"GCS_MINUTE_S": "1"})
+    wait_for(lambda: (fake["state"] / "hang.pids").exists())
+    assert (fake["home"] / ".gcs-n51-inflight").exists()  # written before the create was sent
+    time.sleep(0.3)
+    os.kill(p.pid, signal.SIGTERM)
+    r = finish(fake, p, timeout=30)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "CREATE-INTERRUPTED us-central1-a" in lines(r)
+    assert "CREATED=MAYBE\n" in gate(fake) and any(ln.startswith("MAYBE-GATE ") for ln in lines(r))
+    hung = int((fake["state"] / "hang.pids").read_text().split()[0])
+    wait_for(lambda: not alive(hung), timeout=5)  # the create itself was stopped
+    after = calls(fake)[calls(fake).index(creates(fake)[0]) + 1:]
+    assert any(c.startswith("compute instances list ") for c in after)  # it looked for a VM before stopping
+    assert len(creates(fake)) == 1 and not (fake["home"] / ".gcs-n51-inflight").exists()
+
+
+def test_a_term_while_a_create_is_in_flight_adopts_a_vm_that_landed(fake):
+    plan(fake, "hang+here@1")
+    (fake["state"] / "ssh_mode").write_text("marker-after-0")
+    p = start(fake, env={"GCS_MINUTE_S": "1"})
+    wait_for(lambda: (fake["state"] / "hang.pids").exists())
+    time.sleep(0.3)
+    os.kill(p.pid, signal.SIGTERM)
+    r = finish(fake, p, timeout=30)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "CREATED-AFTER-ERROR us-central1-a" in lines(r) and created(r).group(1) == "us-central1-a"
+    assert "CREATED=MAYBE" not in gate(fake)
+    assert tokens(wait_guard(r)) == ["GUARD-RELEASED us-central1-a"]
+
+
+def test_a_create_that_does_not_return_in_time_is_stopped_and_checked(fake):
+    plan(fake, "hang")
+    t0 = time.monotonic()
+    r = run(fake, env={"GCS_CREATE_TIMEOUT_S": "1"})
+    assert time.monotonic() - t0 < 15  # not the 30 s the fake create hangs for
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "did not return" in r.stderr and "CREATED=MAYBE\n" in gate(fake)
+    assert "CREATE-INTERRUPTED" not in r.stdout
+
+
+def test_a_retry_killed_mid_create_leaves_a_record_that_the_next_start_turns_into_the_maybe_gate(fake, tmp_path):
+    plan(fake, "hang")
+    p = start(fake)
+    wait_for(lambda: (fake["state"] / "hang.pids").exists())
+    os.kill(p.pid, signal.SIGKILL)  # no trap can run
+    p.communicate(timeout=30)
+    inflight = fake["home"] / ".gcs-n51-inflight"
+    assert "ZONE=us-central1-a\n" in inflight.read_text() and f"GO={GO_DATE}\n" in inflight.read_text()
+    (fake["home"] / ".gcs-n51-retry.lock").rmdir()  # as the lock message says, once no copy runs
+    n = len(calls(fake))
+    r = run(fake)
+    assert r.returncode == 3, r.stdout + r.stderr
+    assert "UNGUARDED" in r.stderr and "in flight" in r.stderr and len(calls(fake)) == n  # no gcloud call at all
+    assert "ZONE=us-central1-a\nCREATED=MAYBE\n" in gate(fake) and not inflight.exists()
+    assert run(fake).returncode == 3 and len(calls(fake)) == n  # and now the gate holds
+
+
+def test_the_readme_says_never_stop_the_retry_and_what_to_do_if_it_was():
+    sec = " ".join(readme_section(RETRY_SECTION).split())
+    assert "Never stop the retry task" in sec and "run the three checks at once" in sec
+    assert "CREATE-INTERRUPTED <zone>" in sec and "~/.gcs-n51-inflight" in sec
+
+
+def test_no_timestamp_and_no_launch_record_gives_the_guard_the_create_return_time(fake):
+    # m2: the conservative bound: the VM existed when the create returned, so a later-made VM is not deleted
+    plan(fake, "ok")
+    plan(fake, *(["fail"] * 5), kind="tsread")
+    (fake["state"] / "launch_fail").write_text("")
+    (fake["state"] / "ssh_mode").write_text("fail")
+    (fake["state"] / "ts_now").write_text(OLD_TS + "\n")  # what the guard reads later: made long before the bound
+    before = time.time()
+    r = run(fake, env={"GCS_MINUTE_S": "1"})
+    after = time.time()
+    assert r.returncode == 0, r.stdout + r.stderr
+    caf = (fake["state"] / "caffeinate.log").read_text()
+    stamp = re.search(r"--created-before (\S+)", caf).group(1)
+    assert before - 1 <= stamp_epoch(stamp) <= after + 1 and "--created " not in caf
+    assert "LAUNCH-CHECK-WRONG" in lines(r)
+    assert tokens(wait_guard(r)) == ["IDLE-DELETED us-central1-a"]
+
+
+def test_with_only_the_create_return_time_a_later_made_vm_is_refused(fake):
+    plan(fake, "ok")
+    plan(fake, *(["fail"] * 5), kind="tsread")
+    (fake["state"] / "launch_fail").write_text("")
+    (fake["state"] / "ssh_mode").write_text("fail")
+    (fake["state"] / "ts_now").write_text("2099-01-01T00:00:00.000-08:00\n")  # a gcs-n51 made after ours
+    r = run(fake, env={"GCS_MINUTE_S": "1"})
+    assert tokens(wait_guard(r)) == ["GUARD-REFUSED us-central1-a"] and deletes(fake) == []
+
+
+def test_guard_refuses_a_bad_created_before_and_a_missing_or_double_created(fake):
+    base = ["--zone", "us-central1-a", "--vm", "gcs-n51", "--guard", "1", "--key-exp", "2026-12-09T20:00:00Z"]
+    for extra in (["--created-before", "yesterday"], [], ["--created", TS, "--created-before", "2026-12-09T20:00:00Z"]):
+        r = subprocess.run(["bash", str(GUARD), *base, *extra], cwd=ROOT, env=fake["env"], capture_output=True,
+                           text=True, check=False, timeout=30)
+        assert r.returncode == 2, extra
+        assert any(ln.startswith("GUARD-ABORTED zone=") for ln in r.stdout.splitlines()), extra
+    assert calls(fake) == []
+
+
+def test_guard_cuts_off_a_hung_describe(fake):
+    # m3: every gcloud call of the guard has a time-out, or a hang holds the VM past the window
+    plan(fake, "ok")
+    plan(fake, "ts", *(["hang"] * 5), kind="tsread")
+    (fake["state"] / "ssh_mode").write_text("fail")
+    t0 = time.monotonic()
+    r = run(fake, "--guard", "1", env={"GCS_MINUTE_S": "1", "GCS_DESCRIBE_TIMEOUT_S": "1"})
+    assert tokens(wait_guard(r, timeout=25)) == ["GUARD-REFUSED us-central1-a"]
+    assert time.monotonic() - t0 < 20 and deletes(fake) == []
+
+
+def test_guard_cuts_off_a_hung_delete_and_tries_again(fake):
+    plan(fake, "ok")
+    plan(fake, "hang", "ok", kind="delete")
+    (fake["state"] / "ssh_mode").write_text("fail")
+    t0 = time.monotonic()
+    r = run(fake, "--guard", "1", env={"GCS_MINUTE_S": "1", "GCS_DELETE_TIMEOUT_S": "1"})
+    assert tokens(wait_guard(r, timeout=25)) == ["IDLE-DELETED us-central1-a"]
+    assert time.monotonic() - t0 < 20 and len(deletes(fake)) == 2
+
+
+def test_a_hung_timestamp_read_at_created_is_cut_off(fake):
+    plan(fake, "ok")
+    plan(fake, "hang", "ts", kind="tsread")
+    (fake["state"] / "ssh_mode").write_text("marker-after-0")
+    t0 = time.monotonic()
+    r = run(fake, env={"GCS_DESCRIBE_TIMEOUT_S": "1", "GCS_RETRY_PAUSE_S": "0.1"})
+    assert time.monotonic() - t0 < 15
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert f"--created {TS} " in (fake["state"] / "caffeinate.log").read_text()
+    wait_guard(r)
+
+
+def test_guard_handles_a_term_during_a_hung_ssh_poll_at_once(fake):
+    # m8: the poll ran in a command substitution, so the TERM trap waited for the ssh (up to 90 s)
+    plan(fake, "ok")
+    fake_bin = fake["bin"] / "gcloud"
+    _exe(fake_bin, fake_bin.read_text().replace('n="$(count ssh)"', 'n="$(count ssh)"; hang'))
+    r = run(fake, "--guard", "30", env={"GCS_MINUTE_S": "1", "GCS_SSH_TIMEOUT_S": "60"})
+    pid = int(created(r).group(3))
+    wait_for(lambda: (fake["state"] / "hang.pids").exists())
+    t0 = time.monotonic()
+    os.kill(pid, signal.SIGTERM)
+    got = tokens(wait_guard(r, timeout=20))
+    assert time.monotonic() - t0 < 5
+    assert got == ["GUARD-ABORTED zone=us-central1-a: VM is UNGUARDED, delete it by hand (README Step 7)"]
+
+
+def test_a_later_go_on_the_same_day_passes(fake):
+    # m4: a go is a UTC time, so a second go given later the same day is newer
+    (fake["home"] / ".gcs-n51-created").write_text(f"ZONE=us-central1-b\nCREATED={TS}\nGO={GO_DATE}\n")
+    with fake["run_state"].open("a") as fh:
+        fh.write("\n## Owner's go for a third session (2026-12-09T18:00Z)\n- one more.\n")
+    r = run(fake, "--new-go", "2026-12-09T18:00Z")
+    assert r.returncode == 6, r.stdout + r.stderr
+    assert len(creates(fake)) == 11
+
+
+def test_an_owners_go_heading_without_a_utc_time_stops_the_retry(fake):
+    with fake["run_state"].open("a") as fh:
+        fh.write("\n## Owner's go for a third session (2026-12-10)\n- one more.\n")
+    r = run(fake)
+    assert r.returncode == 3 and "YYYY-MM-DDTHH:MMZ" in r.stderr and calls(fake) == []
+
+
+def test_a_date_only_go_in_an_older_file_needs_a_go_on_a_later_day(fake):
+    (fake["home"] / ".gcs-n51-created").write_text(f"ZONE=us-central1-b\nCREATED={TS}\nGO=2026-12-09\n")
+    with fake["run_state"].open("a") as fh:
+        fh.write("\n## Owner's go (2026-12-09T18:00Z)\n- x.\n\n## Owner's go (2026-12-10T09:00Z)\n- y.\n")
+    r = run(fake, "--new-go", "2026-12-09T18:00Z")
+    assert r.returncode == 3 and "not newer" in r.stderr and calls(fake) == []  # cannot tell: fail safe
+    assert run(fake, "--new-go", "2026-12-10T09:00Z").returncode == 6
+
+
+def test_the_real_run_state_go_headings_carry_utc_times():
+    text = (ROOT / "specs" / "N5.1-realvm" / "RUN-STATE.md").read_text()
+    heads = [ln for ln in text.splitlines() if re.match(r"^#{1,6} .*Owner's go", ln)]
+    assert len(heads) >= 2
+    stamps = []
+    for h in heads:
+        found = re.findall(r"\d{4}-\d\d-\d\dT\d\d:\d\dZ", h)
+        assert found, h
+        stamps += found
+    assert "## Owner's go for a fallback region (2026-12-08T19:30Z)" in heads
+    assert max(stamps) == "2026-12-09T05:00Z"  # the second session's go: the one this retry runs under
+
+
+def test_the_readme_commands_after_created_read_the_session_file_first():
+    # m5: each AI Bash call is a fresh shell; a command that uses a session value sources the file itself
+    sections = [readme_section(t) for t in (RETRY_SECTION, "Copy the repo to the VM (laptop)",
+                                            "Step 6: copy the results back (laptop, straight away)",
+                                            "Step 7: teardown (laptop)", "Step 8: record it (laptop)")]
+    checked = 0
+    for sec in sections:
+        for block in sec.split("```")[1::2]:
+            for ln in block.splitlines():
+                code = ln.strip()
+                if code in ("cd gcs",) or not re.search(r"\$(\{)?(VM|ZONE|IN|KEY_EXP|REGION|SUBNET|GUARD_LOG|GUARD_PID)\b", code):
+                    continue
+                if code.startswith(("IN=~/gcs-n51-in-", "caffeinate -is bash runbook/retry-create.sh")):
+                    continue  # before CREATED
+                assert code.startswith(SOURCE), code
+                checked += 1
+    assert checked >= 10
+
+
+def step6_copy_line() -> str:
+    s6 = readme_section("Step 6: copy the results back (laptop, straight away)")
+    return next(ln.strip() for ln in s6.split("```")[1].splitlines() if "scp --quiet --recurse" in ln)
+
+
+@pytest.mark.parametrize("empty", ["IN", "ZONE", None])
+def test_the_step6_copy_refuses_an_empty_in_or_zone(empty, fake, tmp_path):
+    vals = {"ZONE": "us-central1-a", "VM": "gcs-n51", "KEY_EXP": "2026-12-09T20:00:00Z", "IN": str(fake["in"])}
+    if empty:
+        vals[empty] = ""
+    (fake["home"] / "gcs-n51-session.env").write_text("".join(f"{k}={v}\n" for k, v in vals.items()))
+    line = step6_copy_line().replace("<time>", "20261209T120000Z")
+    subprocess.run(["bash", "-c", line], env=fake["env"], capture_output=True, text=True, check=False, timeout=30)
+    scps = [c for c in calls(fake) if c.startswith("compute scp ")]
+    if empty:
+        assert scps == [], scps  # nothing is copied to / or to a zone-less VM
+    else:
+        assert len(scps) == 1 and scps[0].endswith(f" {fake['in']}/") and "--quiet" in scps[0].split()
+
+
+def test_a_firewall_rule_that_does_not_allow_this_laptops_ip_stops_before_any_create(fake):
+    # m6: ssh to a new VM would fail and the guard would delete it 20 min later, a wasted session
+    (fake["state"] / "myip").write_text(OTHER_IP)
+    r = run(fake)
+    assert r.returncode == 3 and "firewall" in r.stderr and creates(fake) == []
+    for ip in (MY_IP, OTHER_IP):
+        assert ip not in r.stdout + r.stderr + retry_log(fake)  # neither address is printed
+
+
+@pytest.mark.parametrize("broken", ["fw_fail", "curl"])
+def test_a_firewall_check_that_cannot_be_read_stops_before_any_create(broken, fake):
+    if broken == "fw_fail":
+        (fake["state"] / "fw_fail").write_text("")
+    else:
+        (fake["state"] / "myip").write_text("fail")
+    r = run(fake)
+    assert r.returncode == 3 and "firewall" in r.stderr and creates(fake) == []
+
+
+def test_a_firewall_rule_with_several_ranges_including_this_ip_is_accepted(fake):
+    (fake["state"] / "fw").write_text(f"10.0.0.1/32;{MY_IP}/32\n")
+    assert run(fake).returncode == 6 and len(creates(fake)) == 11
+    assert "-4" in (fake["state"] / "curl.log").read_text().split()
+
+
+def test_an_ip_change_by_created_warns_and_still_hands_over(fake):
+    (fake["state"] / "myip_plan").write_text(f"{MY_IP}\n{OTHER_IP}\n")
+    plan(fake, "ok")
+    (fake["state"] / "ssh_mode").write_text("marker-after-0")
+    r = run(fake)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert any(ln.startswith("FIREWALL-WARNING: ") for ln in lines(r)) and CREATED_RE.match(lines(r)[-1])
+    for ip in (MY_IP, OTHER_IP):
+        assert ip not in r.stdout + r.stderr + retry_log(fake)
+    wait_guard(r)
+
+
+def test_the_readme_has_the_firewall_update_the_test_suite_warning_and_the_running_check():
+    sec = " ".join(readme_section(RETRY_SECTION).split())
+    # m6
+    assert 'gcloud compute firewall-rules update gcs-n51-ssh --source-ranges="$(curl -4 -fsS https://ifconfig.me)/32"' in sec
+    assert "only with the owner's prior go" in sec and "this session's go already covers it" in sec
+    # m7
+    assert "Do not run this repo's test suite while a real retry runs" in sec
+    # m9
+    assert ('source ~/gcs-n51-session.env && gcloud compute instances describe $VM --zone=$ZONE '
+            '--format="value(status)"') in sec
+    assert "TERMINATED" in sec and "GUARD-RELEASED" in sec and "every poll" in sec
+
+
+def test_the_unguarded_hand_off_is_lesson_l21():
+    lessons = (ROOT / "docs" / "lessons.md").read_text()
+    assert "## L-21" in lessons
+    l21 = " ".join(lessons.split("## L-21")[1].split("\n## ")[0].split())
+    for text in ("process group", "MAYBE", "signal", "fresh shell", "firewall", "tests/test_n51_retry.py"):
+        assert text in l21, text

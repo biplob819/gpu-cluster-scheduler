@@ -164,7 +164,8 @@ the landing tool accepts because a VM can only be created where the machine type
    gcloud compute networks subnets create gcs-n51-subnet-us-west1 --network=gcs-n51-net --region=us-west1 --range=10.10.3.0/24
    ```
    Nothing else is opened: the DCGM exporter and vLLM listen on 127.0.0.1 only. If your IP changes mid-session,
-   `gcloud compute firewall-rules update gcs-n51-ssh --source-ranges=<new-ip>/32`.
+   `gcloud compute firewall-rules update gcs-n51-ssh --source-ranges=<new-ip>/32` (the retry checks the rule at its
+   start and at `CREATED`: Retry for capacity, "The firewall rule").
    Leave the `default` network alone: this VM does not use it. Optional, the owner's choice: its `default-allow-ssh`
    rule is open to 0.0.0.0/0 for any other VM on that network, and if the project has no other use for it,
    `gcloud compute firewall-rules delete default-allow-ssh` removes it.
@@ -174,16 +175,16 @@ the landing tool accepts because a VM can only be created where the machine type
 **Keep one terminal.** Set these once, here, and run Launch and steps 6 to 8 in the **same shell**: every later
 command uses them. `ZONE`, `VM`, `REGION`, `SUBNET` and `KEY_EXP` (the session's one ssh key expiry, 8 h ahead, for
 every `gcloud compute ssh` and `scp`) are also written once to `~/gcs-n51-session.env` on the
-laptop (not in `$IN`: the landing tool refuses any extra file there); after every new shell, run `source
-~/gcs-n51-session.env` and point `IN` at the folder the launch check printed. Never make a new `IN`: it holds the
-launch record.
+laptop (not in `$IN`: the landing tool refuses any extra file there), with `IN` too; after every new shell, run
+`source ~/gcs-n51-session.env` (every laptop command from the copy on starts with it). Never make a new `IN`: it holds
+the launch record.
 
 ```
 gcloud components update      # the gcloud CLI current before the launch (if it came from a package manager, update it there)
 ZONE=us-central1-a VM=gcs-n51 REGION=us-central1 SUBNET=gcs-n51-subnet
 KEY_EXP="$(date -u -v+8H +%Y-%m-%dT%H:%M:%SZ)"   # once per session (macOS BSD date); every ssh and scp passes it
-printf 'ZONE=%s\nVM=%s\nREGION=%s\nSUBNET=%s\nKEY_EXP=%s\n' "$ZONE" "$VM" "$REGION" "$SUBNET" "$KEY_EXP" > ~/gcs-n51-session.env
 IN="$(mktemp -d)"; echo "$IN"   # a fresh, empty folder: the launch record now, the results in step 6 (if RUN-STATE records a durable IN for this session, use that instead)
+printf 'ZONE=%s\nVM=%s\nREGION=%s\nSUBNET=%s\nKEY_EXP=%s\nIN=%s\n' "$ZONE" "$VM" "$REGION" "$SUBNET" "$KEY_EXP" "$IN" > ~/gcs-n51-session.env
 ```
 
 G2 (L4) machines are offered in us-central1-a, us-central1-b and us-central1-c, not us-central1-f
@@ -208,7 +209,7 @@ For that region:
    ```
    VM=gcs-n51 REGION=us-east4 ZONE=us-east4-a RANGE=10.10.1.0/24
    SUBNET=gcs-n51-subnet-$REGION
-   printf 'ZONE=%s\nVM=%s\nREGION=%s\nSUBNET=%s\nRANGE=%s\nKEY_EXP=%s\n' "$ZONE" "$VM" "$REGION" "$SUBNET" "$RANGE" "$KEY_EXP" > ~/gcs-n51-session.env
+   printf 'ZONE=%s\nVM=%s\nREGION=%s\nSUBNET=%s\nRANGE=%s\nKEY_EXP=%s\nIN=%s\n' "$ZONE" "$VM" "$REGION" "$SUBNET" "$RANGE" "$KEY_EXP" "$IN" > ~/gcs-n51-session.env
    ```
 2. Check its L4 quota (quotas are per region; read-only):
    `gcloud compute regions describe $REGION --flatten=quotas --format="csv[no-heading](quotas.metric,quotas.limit,quotas.usage)" | grep '^NVIDIA_L4_GPUS,'`.
@@ -317,102 +318,158 @@ as it is).
 
 When no D-27 zone has capacity, the retry is this script, never a hand-made loop (L-19: the first session's VM was
 created by such a loop at 21:54Z on 2026-12-08, nobody acted on it, and the 4 h cap deleted it unused, about $2.90).
-It needs the owner's go for one session, recorded in RUN-STATE under an "Owner's go" heading. Run it on the laptop,
-with bash, from the repo root, after Before the session is done (all four subnets made), as a background task of the
-orchestrating session (`run_in_background`): the task's completion is the orchestrator's `CREATED` signal (L-20).
+It needs the owner's go for one session, recorded in RUN-STATE under an "Owner's go" heading that carries the go's
+UTC time as `YYYY-MM-DDTHH:MMZ`. Run it on the laptop, with bash, from the repo root, after Before the session is done
+(all four subnets made), as a background task of the orchestrating session (`run_in_background`): the task's
+completion is the orchestrator's `CREATED` signal (L-20).
 ```
 IN=~/gcs-n51-in-$(date -u +%Y%m%dT%H%M%SZ); mkdir "$IN"; echo "$IN"   # fresh, empty, durable; record it in RUN-STATE
 caffeinate -is bash runbook/retry-create.sh --in "$IN" --every 15 --hours 8 --guard 20
 ```
-Usage: `bash runbook/retry-create.sh --in DIR [--every MIN] [--hours H] [--guard MIN] [--new-go YYYY-MM-DD]`
+Usage: `bash runbook/retry-create.sh --in DIR [--every MIN] [--hours H] [--guard MIN] [--new-go YYYY-MM-DDTHH:MMZ]`
 (defaults 15, 8, 20). `caffeinate -is` keeps the laptop awake while the retry runs, and the guard runs under its own
 `caffeinate -is`. `-s` holds off sleep only on AC power and closing the lid sleeps a laptop anyway, so the laptop
 stays open and on power until the guard ends.
 
-- **One session per go.** Any `CREATED` uses the owner's one-session go, whatever follows. `IDLE-DELETED` (about
-  $0.25, at most about $0.30) is that session, wasted. Log it with step 7's nolanding row, still run step 7's
+- **Never stop the retry task** (no TaskStop, no kill, no closing the session) while it runs: a create may be in
+  flight, and killing gcloud does not cancel an insert the server already has. If it was stopped anyway, run the
+  three checks at once (Launch, Fallback region, step 0: `pgrep -fl "compute instances [c]reate"`, the pending
+  inserts, `instances list --filter=name=gcs-n51`) and delete any `gcs-n51` by hand (step 7). The script itself:
+  from the moment it sends a create it notes a TERM, HUP or INT instead of dying; it stops the create, runs the
+  2-minute check below, and then either adopts a VM that landed (`CREATED-AFTER-ERROR`, the guard, `CREATED`) or
+  prints `CREATE-INTERRUPTED <zone>` and the MAYBE gate and exits 1. Each create also has a 10-minute time-out
+  (then the same check). Before each create it writes `~/.gcs-n51-inflight`; a copy killed outright (SIGKILL, the
+  laptop off) leaves it behind, and the next start turns it into the MAYBE gate and stops (exit 3) before any gcloud
+  call.
+- **Do not run this repo's test suite while a real retry runs.** The suite starts fake `gcloud compute instances
+  create` processes, and the real retry's `pgrep -f 'compute instances [c]reate'` sees them and stops with exit 3.
+- **One session per go.** Any `CREATED` uses the owner's one-session go, whatever follows. `IDLE-DELETED` (about $0.26
+  typical, at most about $0.35) is that session, wasted. Log it with step 7's nolanding row, still run step 7's
   cleanup, and do not run the script again without a new go recorded in RUN-STATE. The same applies to any guard exit
-  after CREATED. The script enforces it: at `CREATED` it writes `~/.gcs-n51-created` (the zone, the
-  `creationTimestamp` and the go date: the newest "Owner's go" heading date in RUN-STATE, or `--new-go`), and it
-  refuses to start (exit 3) while that file exists. `--new-go <YYYY-MM-DD>` overrides only if RUN-STATE.md has an
-  "Owner's go" heading with that date and the date is newer than the go date in the file. Never delete the file to
-  get round it.
+  after CREATED. After the retry has sent a create, any `STOPPED` that says UNGUARDED or names a VM uses the go, and
+  so does any stop that prints `MAYBE-GATE`. The script enforces both: at `CREATED` it writes `~/.gcs-n51-created`
+  (the zone, the `creationTimestamp` and the go's time: the newest "Owner's go" heading time in RUN-STATE, or
+  `--new-go`), and on every stop after a create was sent that may have left a VM (a create error that is not a
+  stockout, a time-out, a signal, a VM or a pending insert seen afterwards, an instances check that fails afterwards)
+  it writes the same file with `CREATED=MAYBE` and a `WHY=` line and prints `MAYBE-GATE <zone>`. It refuses to start
+  (exit 3) while that file exists. `--new-go <YYYY-MM-DDTHH:MMZ>` overrides only if RUN-STATE.md has an "Owner's go"
+  heading with that time and the time is newer than the go in the file, so a second go later the same day can pass;
+  an "Owner's go" heading without such a time stops the script. Never delete the file to get round it. A clean
+  stockout in every zone (`NO-CAPACITY`) and a stop before any create was sent leave the go unused.
 - **The retry.** Each round tries the 11 D-27 zones in this order: us-central1-a, us-central1-b, us-central1-c,
   us-east4-a, us-east4-c, us-east1-b, us-east1-c, us-east1-d, us-west1-a, us-west1-b, us-west1-c. Each try is the
   Launch create command above, unchanged (every cost-guard flag: `--max-run-duration=4h
   --instance-termination-action=DELETE`, `--maintenance-policy=TERMINATE --no-restart-on-failure`,
   `--boot-disk-auto-delete`, `--no-service-account --no-scopes`), with the zone's subnet: `gcs-n51-subnet` in
   us-central1, `gcs-n51-subnet-<region>` elsewhere. Rounds are `--every` minutes apart, for up to `--hours` hours.
-- **Before each create** it stops (exit 3) if a `gcs-n51` instance exists (`gcloud compute instances list
-  --filter=name=gcs-n51`), if an insert operation is not DONE (`gcloud compute operations list
-  --filter="operationType=insert AND status!=DONE"`), if `pgrep -f 'compute instances [c]reate'` finds another create
-  running (pgrep exit 0 stops with 3, 1 goes on, anything else stops with 1), or if another copy of the script holds
-  its lock (`~/.gcs-n51-retry.lock`). No concurrent command line may contain the literal phrase `compute instances
-  create` (a watcher, a `bash -c`, a `grep`): `pgrep -f` would see that command line and stop the retry. Write such
-  patterns as `compute instances [c]reate`, which matches the phrase without containing it.
+- **The firewall rule.** `gcs-n51-ssh` lets in one /32: the laptop's public IPv4 when the rule was made. At the start
+  the script compares the rule's source ranges with `curl -4 https://ifconfig.me` and stops (exit 3) before any create
+  if they differ or cannot be read; it prints neither address. At `CREATED` it compares again and prints
+  `FIREWALL-WARNING: ...` (before the `CREATED` line) if they no longer fit: ssh would fail and the guard would delete
+  the VM at 20 min. Then update the rule straight away:
+  ```
+  gcloud compute firewall-rules update gcs-n51-ssh --source-ranges="$(curl -4 -fsS https://ifconfig.me)/32"
+  ```
+  This changes a cloud resource, so the orchestrator runs it only with the owner's prior go; this session's go
+  already covers it, since keeping the approved session usable is part of that go.
+- **Before each create** it stops (exit 3) if a `gcs-n51` instance exists before any create was sent (`gcloud compute
+  instances list --filter=name=gcs-n51`; after a create was sent, a `gcs-n51` created since the first create began is
+  adopted as `CREATED-AFTER-ERROR`, any other one stops it with the MAYBE gate), if an insert operation is not DONE
+  (`gcloud compute operations list --filter="operationType=insert AND status!=DONE"`), if `pgrep -f 'compute instances
+  [c]reate'` finds another create running (pgrep exit 0 stops with 3, 1 goes on, anything else stops with 1), or if
+  another copy of the script holds its lock (`~/.gcs-n51-retry.lock`). No concurrent command line may contain the
+  literal phrase `compute instances create` (a watcher, a `bash -c`, a `grep`): `pgrep -f` would see that command line
+  and stop the retry. Write such patterns as `compute instances [c]reate`, which matches the phrase without
+  containing it.
 - **Errors.** A stockout or resource-exhausted error (`ZONE_RESOURCE_POOL_EXHAUSTED`, `STOCKOUT`,
   `RESOURCE_EXHAUSTED`, "does not have enough resources available") moves on to the next zone, unless the message
   also matches `'QUOTA_EXCEEDED|[Qq]uota.*exceeded'`: a quota error stops it (exit 1) even when `RESOURCE_EXHAUSTED`
-  is in it too. After any other error it does not stop at once: an error can come back for an insert that still
-  lands. For up to 2 min it polls `instances list` and the pending insert operations; if `gcs-n51` appears in that
-  zone with a `creationTimestamp` after the try began (60 s allowed for clock skew), it logs `CREATED-AFTER-ERROR`
-  and goes on as on success. Otherwise it stops (exit 1), and says UNGUARDED if a VM or a pending insert is left.
-  Before `NO-CAPACITY` (exit 6) it runs the same instance check once more. It never runs two creates at once, and
-  re-running it is safe: it stops before creating if a VM exists, and it refuses an `--in` folder that is not empty.
+  is in it too. After any other error, a time-out or a signal it does not stop at once: an error can come back for an
+  insert that still lands. For up to 2 min (never less: it ends past the last whole second) it polls `instances list`
+  and the pending insert operations; if `gcs-n51` appears in that zone with a `creationTimestamp` after the try began
+  (60 s allowed for clock skew), it logs `CREATED-AFTER-ERROR` and goes on as on success. Otherwise it stops (exit 1)
+  with the MAYBE gate, and says UNGUARDED if a VM or a pending insert is left. Before `NO-CAPACITY` (exit 6) it runs
+  the same instance check once more. It never runs two creates at once, and re-running it is safe: it stops before
+  creating if a VM exists, and it refuses an `--in` folder that is not empty.
 - **On success (`CREATED`)**, in this order: `~/.gcs-n51-created`; `~/gcs-n51-session.env` with ZONE, VM, REGION,
-  SUBNET and the session's ssh key expiry, computed once as `KEY_EXP="$(date -u -v+8H +%Y-%m-%dT%H:%M:%SZ)"` (macOS
-  BSD `date`); the new VM's `creationTimestamp` (up to 5 reads, 10 s apart); the launch check (`gcloud compute
-  instances describe` in the format of "Check the cap is set") saved as `$IN/launch-check.yaml`, and one line:
-  `LAUNCH-CHECK-OK` (it shows `instanceTerminationAction: DELETE` and `seconds: '14400'`) or `LAUNCH-CHECK-WRONG`
-  (then delete the VM at once, step 7, and log the session with step 7's nolanding row). Then it starts the idle
-  guard, `runbook/idle-guard.sh`, as its own detached process (`nohup caffeinate -is bash runbook/idle-guard.sh ...
-  >>"$GUARD_LOG" 2>&1 &`, so it survives the script's exit and keeps the laptop awake) with the saved zone, VM and
-  `creationTimestamp`, and its output in a fresh `~/gcs-n51-guard-<UTC stamp>.log`. Once the guard has logged
-  `GUARD-START`, the script prints `CREATED <zone> IN=<dir> GUARD-PID=<pid> GUARD-LOG=<file>` and exits 0 straight
-  away. If the guard did not start, it prints `CREATED-UNGUARDED <zone>` and exits 1: delete the VM by hand (step 7).
+  SUBNET, the session's ssh key expiry, computed once as `KEY_EXP="$(date -u -v+8H +%Y-%m-%dT%H:%M:%SZ)"` (macOS BSD
+  `date`), and IN; the new VM's `creationTimestamp` (up to 5 reads, 10 s apart, each cut off after 60 s); the launch
+  check (`gcloud compute instances describe` in the format of "Check the cap is set") saved as
+  `$IN/launch-check.yaml`, and one line: `LAUNCH-CHECK-OK` (it shows `instanceTerminationAction: DELETE` and `seconds:
+  '14400'`) or `LAUNCH-CHECK-WRONG` (then delete the VM at once, step 7, and log the session with step 7's nolanding
+  row). If no read gave the `creationTimestamp`, the guard gets the one in `launch-check.yaml`; if that is missing too,
+  it gets `--created-before <the time the create returned or the VM was seen>` and deletes only a `gcs-n51` made by
+  then (60 s for skew). Only with neither does it print `CREATED-NODELETE <zone>` and exit 1: delete the VM by hand.
+  Then it starts the idle guard, `runbook/idle-guard.sh`, in its own session and process group (`nohup perl -MPOSIX
+  -e 'POSIX::setsid() ...' -- caffeinate -is bash runbook/idle-guard.sh ... >>"$GUARD_LOG" 2>&1 &`), so that neither
+  the script's exit nor a process-group kill of the background task's shell reaches it, and it keeps the laptop awake.
+  Its output goes to a fresh `~/gcs-n51-guard-<UTC stamp>.log`. Once the guard has logged `GUARD-START`, the script
+  appends GUARD_PID and GUARD_LOG to the session file, checks the firewall again, prints `CREATED <zone> IN=<dir>
+  GUARD-PID=<pid> GUARD-LOG=<file>` and exits 0 straight away. If the guard did not start, it prints
+  `CREATED-UNGUARDED <zone>` and exits 1: delete the VM by hand (step 7). A TERM while it records `CREATED` is noted
+  and the guard is started first.
 - **The stale session file.** A `~/gcs-n51-session.env` from an earlier session is still on the laptop until it is
   overwritten at `CREATED`, and it must not be sourced before then: its ZONE and KEY_EXP belong to the old VM.
+- **Every command after `CREATED` reads the session file first.** Each of the orchestrator's Bash calls is a fresh
+  shell with none of the session's values, so every command below (watcher, copy, the running check, steps 6 to 8)
+  that uses `$VM`, `$ZONE`, `$IN`, `$KEY_EXP` or the guard's values starts with `source ~/gcs-n51-session.env &&`.
 - **The orchestrator's watcher.** As soon as the retry's background task completes with a `CREATED` line, the
-  orchestrator arms this watcher as another `run_in_background` task, with GUARD_LOG and GUARD_PID taken from that
-  line:
+  orchestrator arms this watcher as another `run_in_background` task:
   ```
-  GUARD_LOG=<file> GUARD_PID=<pid>
-  until grep -Eq '^(GUARD-RELEASED|IDLE-DELETED|GONE|GUARD-REFUSED|GUARD-DELETE-FAILED|GUARD-ABORTED)( |$)' "$GUARD_LOG" || ! kill -0 "$GUARD_PID" 2> /dev/null; do sleep 10; done; tail -n 5 "$GUARD_LOG"
+  source ~/gcs-n51-session.env && until grep -Eq '^(GUARD-RELEASED|IDLE-DELETED|GONE|GUARD-REFUSED|GUARD-DELETE-FAILED|GUARD-ABORTED)( |$)' "$GUARD_LOG" || ! kill -0 "$GUARD_PID" 2> /dev/null; do sleep 10; done; tail -n 5 "$GUARD_LOG"
   ```
   It exits on any terminal token in the guard log, or when the guard process is gone (gone without a token: treat it
-  as `GUARD-ABORTED`). GUARD-PID is the `caffeinate` wrapper, which lives exactly as long as the guard. Its
-  completion is the next event: read the token and act on it at once.
+  as `GUARD-ABORTED`). GUARD-PID is the guard's own `bash` process: `caffeinate -is` runs the guard in its own pid and
+  holds the sleep assertion from a helper on the guard's behalf, and the guard is the leader of its own session and
+  process group. Its completion is the next event: read the token and act on it at once.
 - **The idle guard** checks every 30 s for `--guard` minutes (default 20), over `gcloud compute ssh --quiet
   --ssh-key-expiration="$KEY_EXP"`, whether step 0's deadline file `/var/lib/gcs-runbook/deadline` (written by
-  `00-safeguard.sh`) is on the VM. It ends with one terminal token in its log (and in `~/gcs-n51-retry.log`):
+  `00-safeguard.sh`) is on the VM. The ssh runs in the background of the guard's own shell, so a TERM is handled at
+  once, not after a hung ssh. It ends with one terminal token in its log (and in `~/gcs-n51-retry.log`):
   - `GUARD-RELEASED <zone>`: the marker is there; the session goes on (exit 0).
   - If it is not there by then, or ssh never worked in that time, it reads the VM's `creationTimestamp` again (up to
-    5 tries). "was not found": `GONE <zone>` (exit 4), nothing to delete. Not the one saved at `CREATED`, or
-    unreadable: it deletes nothing, `GUARD-REFUSED <zone>` (exit 5). The same: it deletes the VM (`gcloud compute
-    instances delete gcs-n51 --zone=<zone> --delete-disks=all --quiet`, up to 3 tries 30 s apart, each confirmed
-    with `instances list`), writes why in `~/gcs-n51-retry.log` and logs `IDLE-DELETED <zone>` (exit 4). If three
-    deletes leave it listed: `GUARD-DELETE-FAILED <zone>` (exit 1): delete it by hand now (step 7).
+    5 tries, each cut off after 60 s). "was not found": `GONE <zone>` (exit 4), nothing to delete. Not the one saved
+    at `CREATED` (or, with `--created-before`, made after that time), or unreadable: it deletes nothing,
+    `GUARD-REFUSED <zone>` (exit 5). The same: it deletes the VM (`gcloud compute instances delete gcs-n51
+    --zone=<zone> --delete-disks=all --quiet`, up to 3 tries 30 s apart, each cut off after 4 min and confirmed with
+    `instances list`), writes why in `~/gcs-n51-retry.log` and logs `IDLE-DELETED <zone>` (exit 4). If three deletes
+    leave it listed: `GUARD-DELETE-FAILED <zone>` (exit 1): delete it by hand now (step 7).
   - Any other exit while it is still guarding (TERM, HUP, INT, an error under `set -e`): its EXIT trap logs
     `GUARD-ABORTED zone=<zone>: VM is UNGUARDED, delete it by hand (README Step 7)`.
-  An idle VM so costs about 20 min at $0.7255/h: about $0.25, at most about $0.30 (ssh time-outs and delete retries
-  add a few minutes), instead of $2.90. The VM's own 4 h cap stays the outer bound.
-- **So, after `CREATED`, within 20 min:** `source ~/gcs-n51-session.env`, set `IN` to the `IN=` of the CREATED line,
-  copy the repo to the VM (next section) and run step 0 right after extracting, before stopping first-boot apt jobs
-  or waiting on cloud-init. The guard sees the marker and lets go. Every ssh and scp of the session passes
+  An idle VM so costs about 21.5 min at $0.7255/h (the 20 min window, the boot and the delete): about $0.26 typical, at
+  most about $0.35 (an ssh time-out at the end of the window and a delete retry add a few minutes; a gcloud call that
+  hangs is cut off by its time-out), instead of $2.90. The VM's own 4 h cap stays the outer bound.
+- **So, after `CREATED`, within 20 min:** copy the repo to the VM (next section; every line sources the session file,
+  which holds IN) and run step 0 right after extracting, before stopping first-boot apt jobs or waiting on cloud-init.
+  The guard sees the marker and lets go. Every ssh and scp of the session passes `--quiet` and
   `--ssh-key-expiration="$KEY_EXP"`, the guard's own value from the session file.
+- **After `GUARD-RELEASED`, the VM is checked on every poll.** Nothing watches the VM between the orchestrator's polls
+  of each step's log (steps 0 to 6), and a host maintenance event stops a GPU VM (`--maintenance-policy=TERMINATE`,
+  `--no-restart-on-failure`): a stopped VM has no 4 h cap any more (a stop clears the termination time) and its disk
+  bills until it is deleted. So every poll runs this first:
+  ```
+  source ~/gcs-n51-session.env && gcloud compute instances describe $VM --zone=$ZONE --format="value(status)"
+  ```
+  Expected: `RUNNING`. `TERMINATED` (or `STOPPING`, `STOPPED`, `SUSPENDED`): the session is over and nothing more can
+  be copied over ssh. Delete the VM now with step 7's delete line and run step 7's checks, then log the session (step
+  7's nolanding row if no run folder came back).
 - **No question while it runs:** the orchestrator asks the owner no question while a paid retry or guard runs (the
   owner's condition for the second session, 2026-12-09). A blocking question stops the orchestrator handling events;
   that is how the first session was lost. Ask before starting the script, or after the guard has ended.
 - Exit codes, `retry-create.sh`: 0 `CREATED` (the guard runs on); 1 unexpected error (`CREATED-UNGUARDED` if the
-  guard did not start); 2 usage; 3 stopped before a create (a VM exists, an insert is pending, another create or copy
-  runs, or the go is used); 6 no capacity within `--hours` (prints `NO-CAPACITY`). `idle-guard.sh`: 0
+  guard did not start; `CREATE-INTERRUPTED` after a signal mid-create); 2 usage; 3 stopped before a create (a VM
+  exists, an insert is pending, another create or copy runs, the firewall rule does not fit, an earlier create was
+  left in flight, or the go is used); 6 no capacity within `--hours` (prints `NO-CAPACITY`). `idle-guard.sh`: 0
   `GUARD-RELEASED`; 4 `IDLE-DELETED` or `GONE`; 5 `GUARD-REFUSED`; 1 `GUARD-DELETE-FAILED`; anything else with
   `GUARD-ABORTED`.
-- Tested on the laptop against a fake gcloud, pgrep and caffeinate (`tests/test_n51_retry.py`). Run read-only against
-  the project on 2026-12-09 (L-18): the `instances list` and `operations list` checks above (both accepted, both
-  empty). Not run (they create, change or delete): the create, the guard's ssh and the delete; their flags were
-  checked against `gcloud compute ssh --help` (`--ssh-key-expiration` is listed) and `gcloud compute instances delete
-  --help` (gcloud 594.0.1) instead.
+- Tested on the laptop against a fake gcloud, pgrep, curl and caffeinate (`tests/test_n51_retry.py`). Run read-only
+  against the project on 2026-12-09 (L-18): the `instances list` and `operations list` checks above (both accepted,
+  both empty), `gcloud compute firewall-rules describe gcs-n51-ssh --format='value(sourceRanges)'` (one /32; it
+  matched this laptop's IPv4; neither printed) and the running check's `instances describe ... --format="value(status)"`
+  (accepted; "was not found", as no VM exists). Not run (they create, change or delete): the create, the guard's ssh,
+  the delete and the firewall update; their flags were checked against `gcloud compute ssh --help`
+  (`--ssh-key-expiration` is listed), `gcloud compute instances delete --help` and `gcloud compute firewall-rules
+  update --help` (`--source-ranges`) (gcloud 594.0.1) instead.
 
 ## Copy the repo to the VM (laptop)
 
@@ -424,13 +481,14 @@ working by itself at that time, 8 h after it was set, and step 7 removes it from
 the session passes the same value.
 
 ```
-SRC="$(mktemp -d)/gcs-src.tgz"
-git archive --format=tar.gz -o "$SRC" HEAD
-gcloud compute scp --zone=$ZONE --ssh-key-expiration="$KEY_EXP" "$SRC" "${VM}:gcs-src.tgz"
-gcloud compute ssh $VM --zone=$ZONE --ssh-key-expiration="$KEY_EXP" --command="mkdir -p gcs && tar -xzf gcs-src.tgz -C gcs && echo $(git rev-parse HEAD) > gcs/CODE_SHA"
-gcloud compute ssh $VM --zone=$ZONE --ssh-key-expiration="$KEY_EXP"
+source ~/gcs-n51-session.env && SRC="$(mktemp -d)/gcs-src.tgz" && git archive --format=tar.gz -o "$SRC" HEAD && gcloud compute scp --quiet --zone=$ZONE --ssh-key-expiration="$KEY_EXP" "$SRC" "${VM}:gcs-src.tgz"
+source ~/gcs-n51-session.env && gcloud compute ssh $VM --zone=$ZONE --quiet --ssh-key-expiration="$KEY_EXP" --command="mkdir -p gcs && tar -xzf gcs-src.tgz -C gcs && echo $(git rev-parse HEAD) > gcs/CODE_SHA"
+source ~/gcs-n51-session.env && gcloud compute ssh $VM --zone=$ZONE --quiet --ssh-key-expiration="$KEY_EXP"
 cd gcs
 ```
+Each laptop line sources the session file itself (a fresh shell has none of the values; the orchestrator's Bash calls
+are fresh shells). The last line is the interactive login a person uses; driven from a tool, run each step with
+`--command` instead, detached on the VM with a log, and poll it (Retry for capacity, "After `GUARD-RELEASED`").
 gcloud logs you in as your laptop user name and prints it in the prompt (`<user>@gcs-n51`). Plain `ssh` works too,
 with the key gcloud made and the user name gcloud prints:
 `ssh -i ~/.ssh/google_compute_engine <user>@<external IP>` (the IP from `gcloud compute instances list`; the firewall
@@ -570,12 +628,11 @@ Copy the run folder and the step-0 evidence into `$IN`, the fresh folder made wi
 `launch-check.yaml` already there. Do not open or run anything in it: nothing from the VM is trusted until step 8 has
 checked it.
 ```
-gcloud compute ssh $VM --zone=$ZONE --ssh-key-expiration="$KEY_EXP" --command='ls -d gcs/results/real-vm/realvm-*'
-RUN=realvm-gcp-g2-standard-4-<time>      # the one folder listed above
-gcloud compute scp --recurse --zone=$ZONE --ssh-key-expiration="$KEY_EXP" "${VM}:gcs/results/real-vm/$RUN" "$IN/"
-gcloud compute scp --zone=$ZONE --ssh-key-expiration="$KEY_EXP" "${VM}:step0-safeguard.txt" "$IN/"
-ls -A "$IN"
+source ~/gcs-n51-session.env && gcloud compute ssh $VM --zone=$ZONE --quiet --ssh-key-expiration="$KEY_EXP" --command='ls -d gcs/results/real-vm/realvm-*'
+source ~/gcs-n51-session.env && test -n "$IN" && test -d "$IN" && test -n "$ZONE" && test -n "$VM" && RUN=realvm-gcp-g2-standard-4-<time> && gcloud compute scp --quiet --recurse --zone=$ZONE --ssh-key-expiration="$KEY_EXP" "${VM}:gcs/results/real-vm/$RUN" "$IN/" && gcloud compute scp --quiet --zone=$ZONE --ssh-key-expiration="$KEY_EXP" "${VM}:step0-safeguard.txt" "$IN/" && ls -A "$IN"
 ```
+In the second line put the one folder the first listed in place of `realvm-gcp-g2-standard-4-<time>`. It copies
+nothing if `IN`, `ZONE` or `VM` is empty or `IN` is not a folder (an empty `IN` would copy to `/`).
 Expected: the `ls -d` on the VM lists exactly one `realvm-gcp-g2-standard-4-<time>` folder (if a retried step 5 left
 two, copy the one to land), and `$IN` holds exactly `launch-check.yaml`, that run folder and `step0-safeguard.txt`.
 Step 8 takes the folder (a `.tgz` or `.zip` of it also works). The fresh comparison check
@@ -584,7 +641,7 @@ Step 8 takes the folder (a `.tgz` or `.zip` of it also works). The fresh compari
 ## Step 7: teardown (laptop)
 
 ```
-gcloud compute instances delete $VM --zone=$ZONE --delete-disks=all --quiet
+source ~/gcs-n51-session.env && gcloud compute instances delete $VM --zone=$ZONE --delete-disks=all --quiet
 date -u +%Y-%m-%dT%H:%M:%SZ     # the deletion time: END for step 8
 gcloud compute instances list
 gcloud compute disks list
@@ -633,8 +690,8 @@ gcloud compute project-info remove-metadata --keys=ssh-keys
 
 The launch time is the `creationTimestamp` in `$IN/launch-check.yaml`, the end the deletion time from step 7:
 ```
-grep creationTimestamp "$IN/launch-check.yaml"
-make land-vm DIR="$IN" START=2026-12-09T06:03:12.000-08:00 END=2026-12-09T16:20:00Z
+source ~/gcs-n51-session.env && grep creationTimestamp "$IN/launch-check.yaml"
+source ~/gcs-n51-session.env && make land-vm DIR="$IN" START=2026-12-09T06:03:12.000-08:00 END=2026-12-09T16:20:00Z
 ```
 The tool treats the folder (or an archive of it) as untrusted (it refuses symlinks, absolute paths, `..`, special
 files, oversize content and any other layout, and never runs anything in it), checks the session against everything
