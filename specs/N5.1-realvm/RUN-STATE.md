@@ -172,3 +172,13 @@
 - Asked by the orchestrator in the question widget at about 19:30Z: may the same single session run in a fallback US region (us-east4, then us-east1, then us-west1), with the $2.90 cap and the one-session limit kept? The owner's answer, verbatim: "Yes, any of the 3 (Recommended)". The option text the owner chose: "One session only, $2.90 cap, in us-central1 or the first of us-east4, us-east1, us-west1 that has capacity. The us-central1 retry stops before any fallback launch."
 - So the go now covers ONE g2-standard-4 session in us-central1 or one D-27 fallback region, $2.90 cap. A second session still needs a new go.
 - 19:32Z, run read-only by the orchestrator (L-18): `gcloud compute instances list --filter=name=gcs-n51` gave `Listed 0 items.`; the regional quota check gave `NVIDIA_L4_GPUS,1.0,0.0` in us-east4, us-east1 and us-west1.
+
+## The approved session was lost unused (2026-12-08 21:54Z to 2026-12-09 01:54Z)
+- 19:45-19:52Z: one create try in each of the 11 D-27 zones; every zone returned STOCKOUT or ZONE_RESOURCE_POOL_EXHAUSTED. Fallback subnets made in us-east4, us-east1 and us-west1 (free).
+- 19:53Z: the orchestrator started an unattended retry over all 11 zones every 15 min, stopping at the first success.
+- 21:54:34Z: it created `gcs-n51` in us-central1-b. The orchestrating session was then blocked on an open question to the owner (an inference-bench decision) and handled no events until 04:52Z.
+- 01:54:29Z: Compute Engine deleted the VM at the 4 h cap (`compute.instances.deferredDelete`, user `system`), as designed. The disk went with it. No launch check was saved, step 0 never ran, and nothing was measured.
+- Cost: about $2.90 (the cap worked; 4.00 h at $0.7255/h all in). Logged as `realvm-gcp-g2-standard-4-20261208T215434Z-nolanding` and counted against the $10 repo cap ($7.10 left).
+- 04:53Z check: 0 instances, 0 disks, 0 snapshots, 0 resource policies, 0 reserved addresses. Still present and free: gcs-n51-net, its four subnets, firewall rule gcs-n51-ssh.
+- The go covered ONE session, and it is used. Another session needs a new go from the owner.
+- Lesson L-19 (to add): an unattended create must never outlive the orchestrator's attention. A retry that creates a paid VM must also arm a short idle guard (delete the VM if step 0 has not run within 20 min), and the orchestrator must not open a blocking question while such a retry runs.
