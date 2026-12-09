@@ -349,18 +349,24 @@ sleep only on AC power and closing the lid sleeps a laptop anyway, so the laptop
   zones, between rounds) runs the hidden-VM check once (instances list and pending inserts): a `gcs-n51` made since
   the first create is adopted (`CREATED-AFTER-ERROR`), any other one or a pending insert writes the MAYBE gate, and
   with neither it stops (exit 3) with the go unused.
-- **The watchdog.** Before the first create the script starts a copy of itself as its watchdog
+- **The watchdog.** Before the lock, the firewall check and the first create, the script starts a copy of itself as
+  its watchdog
   (`--watchdog-for <the retry's pid>`, internal) by a double fork: perl forks, the child calls setsid and execs
   `caffeinate -is bash runbook/retry-create.sh --watchdog-for ...`, the parent exits at once. The watchdog is thus in
   its own session and reparented to launchd at once, so neither a process-group kill of the background task nor a
   walk of the retry's children by ppid reaches it; its output goes to `~/gcs-n51-watchdog-<UTC stamp>.log` and the
-  retry log names its pid (`WATCHDOG-LAUNCHED pid=<pid> log=<file>`). Before each create the retry writes
-  `~/.gcs-n51-inflight` (kept from `CREATED` until the guard has started too). If the retry's pid is gone without its
-  own exit (SIGKILL, a killed task), the watchdog takes over (`WATCHDOG-TAKEOVER <zone>`): with the in-flight record
+  retry log names its pid (`WATCHDOG-LAUNCHED pid=<pid> log=<file>`). A kill before the lock leaves none, and a kill
+  after it leaves a lock the watchdog removes. Before each create the retry writes `~/.gcs-n51-inflight` (kept from
+  `CREATED` until the `CREATED` line is printed too). The watchdog waits while the retry's pid still runs
+  `retry-create.sh` (never a reused pid of another program). If the retry's pid is gone without its own exit
+  (SIGKILL, a killed task), the watchdog takes over (`WATCHDOG-TAKEOVER <zone>`): with the in-flight record
   it runs the 2-minute check itself (also when the retry was killed inside its own check), with no create in flight
   but one sent it runs the hidden-VM check, and then it adopts a VM that landed (the guard, and the `CREATED` line in
-  its own log) or writes the MAYBE gate; it removes the dead retry's lock. So if the retry's task ends with none of
-  `CREATED`, `NO-CAPACITY` or `STOPPED`, read the watchdog log. A copy killed together with its watchdog (the laptop
+  its own log) or writes the MAYBE gate; it removes the dead retry's lock. Killed at `CREATED` after the guard was
+  launched (before `GUARD-START`, or during the firewall re-check), the guard already has the VM: the watchdog waits
+  for `GUARD-START`, checks that the session file names the guard, checks the firewall again (`FIREWALL-WARNING` if
+  it no longer fits or the check is cut off) and prints the `CREATED` line in its own log (`WATCHDOG-HANDOVER` in the
+  retry log). So if the retry's task ends with none of `CREATED`, `NO-CAPACITY` or `STOPPED`, read the watchdog log. A copy killed together with its watchdog (the laptop
   off) leaves `~/.gcs-n51-inflight` behind: the next start checks it before the lock, turns it into the MAYBE gate,
   says a VM may exist UNGUARDED and stops (exit 3) before any gcloud call; while the watchdog still checks it, the
   next start says so and touches nothing.
@@ -393,10 +399,14 @@ sleep only on AC power and closing the lid sleeps a laptop anyway, so the laptop
   `FIREWALL-WARNING: ...` (before the `CREATED` line) if they no longer fit: ssh would fail and the guard would delete
   the VM at 20 min. Then update the rule straight away:
   ```
-  gcloud compute firewall-rules update gcs-n51-ssh --source-ranges="$(curl -4 -fsS https://ifconfig.me)/32"
+  gcloud compute firewall-rules update gcs-n51-ssh --source-ranges="$(curl -4 -fsS --max-time 20 https://ifconfig.me)/32"
   ```
-  This changes a cloud resource, so the orchestrator runs it only with the owner's prior go; this session's go
-  already covers it, since keeping the approved session usable is part of that go.
+  This changes a cloud resource. The owner approved it in advance on 2026-12-09 (question "Firewall", answer
+  "Yes, that rule only (Recommended)", option text: "Only gcs-n51-ssh, only its source range, only during this
+  session. Recorded in the compute log and RUN-STATE."), so the orchestrator may run exactly this command on
+  `FIREWALL-WARNING` and nothing wider: only the rule `gcs-n51-ssh`, only its `--source-ranges` (one /32, this
+  laptop's IPv4), only during this session (from `CREATED` to step 7). Record each update, with its UTC time and
+  never the address, in `docs/compute-log.md` and RUN-STATE. Any other change needs a new go.
 - **Before each create** it stops (exit 3) if a `gcs-n51` instance exists before any create was sent (`gcloud compute
   instances list --filter=name=gcs-n51`; after a create was sent, a `gcs-n51` created since the first create began is
   adopted as `CREATED-AFTER-ERROR`, any other one stops it with the MAYBE gate), if an insert operation is not DONE
@@ -427,7 +437,9 @@ sleep only on AC power and closing the lid sleeps a laptop anyway, so the laptop
   row). If no read gave the `creationTimestamp`, the guard gets the one in `launch-check.yaml`; if that is missing
   too, it gets `--created-before <the time the create returned or the VM was seen>` and deletes only a `gcs-n51` made
   by then (60 s for skew). Only with neither does it print `CREATED-NODELETE <zone>` and exit 1: delete the VM by
-  hand. Then one `gcloud compute ssh $VM ... --command=true` under a 90 s time-out (`KEY-PUSH`, or `KEY-PUSH-FAILED`
+  hand. After a `CREATED-AFTER-ERROR` (the VM may still be booting) it waits up to 3 min for the VM to be `RUNNING`
+  with an external IP (`VM-RUNNING`, or `VM-NOT-RUNNING` and it goes on; neither value is printed). Then one
+  `gcloud compute ssh $VM ... --command=true` under a 90 s time-out (`KEY-PUSH`, or `KEY-PUSH-FAILED`
   if the VM is still booting, which is no stop): gcloud adds the session's key to the project metadata on the first
   ssh, so it is added once here, before the guard's first ssh and the orchestrator's first scp, and the two never push
   it at the same moment. Then it starts the idle guard, `runbook/idle-guard.sh`, by the same double fork as the
@@ -435,9 +447,12 @@ sleep only on AC power and closing the lid sleeps a laptop anyway, so the laptop
   runbook/idle-guard.sh ... >>"$GUARD_LOG" 2>&1`), in its own session and process group and reparented to launchd at
   once, so that neither the script's exit, a process-group kill of the background task's shell nor a kill of its
   process tree by ppid reaches it, and it keeps the laptop awake. Its output goes to a fresh `~/gcs-n51-guard-<UTC
-  stamp>.log`. Once the guard has logged `GUARD-START`, the script appends GUARD_PID and GUARD_LOG to the session
-  file, checks the firewall again, prints `CREATED <zone> IN=<dir> GUARD-PID=<pid> GUARD-LOG=<file>` and exits 0
-  straight away. If the guard did not start, it prints `CREATED-UNGUARDED <zone>` and exits 1: delete the VM by hand
+  stamp>.log`, named in the in-flight record before the fork. The fork's parent appends the guard's pid to the
+  in-flight record before the guard may run (the child waits for it), so a kill at any point never leaves a guard
+  the watchdog cannot see, and it never starts a second one. The guard appends its own GUARD_PID and GUARD_LOG to the
+  session file at `GUARD-START` (`--guard-log`), so the file names the guard even if the retry was killed before it.
+  Once the guard has logged `GUARD-START`, the script checks the firewall again, prints `CREATED <zone> IN=<dir>
+  GUARD-PID=<pid> GUARD-LOG=<file>` and exits 0 straight away. If the guard did not start, it prints `CREATED-UNGUARDED <zone>` and exits 1: delete the VM by hand
   (step 7). A TERM while it records `CREATED` is noted and the guard is started first.
 - **The stale session file.** A `~/gcs-n51-session.env` from an earlier session is still on the laptop until it is
   overwritten at `CREATED`, and it must not be sourced before then: its ZONE and KEY_EXP belong to the old VM.
@@ -450,7 +465,13 @@ sleep only on AC power and closing the lid sleeps a laptop anyway, so the laptop
   source ~/gcs-n51-session.env && until grep -Eq '^(GUARD-RELEASED|IDLE-DELETED|GONE|GUARD-REFUSED|GUARD-DELETE-FAILED|GUARD-ABORTED)( |$)' "$GUARD_LOG" || ! kill -0 "$GUARD_PID" 2> /dev/null; do sleep 10; done; tail -n 5 "$GUARD_LOG"
   ```
   It exits on any terminal token in the guard log, or when the guard process is gone (gone without a token: treat it
-  as `GUARD-ABORTED`). GUARD-PID is the guard's own `bash` process: `caffeinate -is` runs the guard in its own pid and
+  as `GUARD-ABORTED`). An empty `GUARD_LOG` or `GUARD_PID` is never `GUARD-ABORTED`: the watcher then ends at once
+  (`grep: : No such file or directory`) because the session file does not name the guard yet, not because a guard
+  ended. Before acting on it, read three things: `~/.gcs-n51-created` (a `CREATED=` stamp means a VM was made),
+  the `GUARD-START` line in `~/gcs-n51-retry.log` (its `pid=` is the guard) and `ls ~/gcs-n51-guard-*.log` (the
+  newest is its log); read the watchdog log for its `CREATED` line too. Since the review of 4a3bce3 the guard appends
+  its own GUARD_PID and GUARD_LOG to the session file at `GUARD-START`, and the watchdog writes them if they are still
+  missing, so once `GUARD-START` is logged the watcher, re-armed, works. GUARD-PID is the guard's own `bash` process: `caffeinate -is` runs the guard in its own pid and
   holds the sleep assertion from a helper on the guard's behalf, and the guard is the leader of its own session and
   process group. Its completion is the next event: read the token and act on it at once.
 - **The idle guard** checks every 30 s for `--guard` minutes (default 20), over `gcloud compute ssh --quiet
@@ -484,10 +505,27 @@ sleep only on AC power and closing the lid sleeps a laptop anyway, so the laptop
   `runbook/idle-guard.sh --session-watch` by the same double fork under `caffeinate -is` and adds WATCH_PID and
   WATCH_LOG (`~/gcs-n51-watch-<UTC stamp>.log`) to the session file. It logs `SESSION-WATCH-START <zone>`, keeps the
   laptop awake, and reads the VM's status every 60 s: a `TERMINATED`, `STOPPING`, `STOPPED`, `SUSPENDING` or
-  `SUSPENDED` VM is deleted within one poll (the same creationTimestamp check and up to 5 deletes), `VM-STOPPED-DELETED
-  <zone>` (else `SESSION-WATCH-REFUSED <zone>` or `SESSION-WATCH-DELETE-FAILED <zone>`: delete it by hand). It ends by
-  itself with `VM-GONE <zone>` once the VM is gone, with `SESSION-WATCH-END <zone>` after 4.5 h, and with
-  `SESSION-WATCH-STOPPED <zone>` when step 7 ends it (step 7's line after the delete).
+  `SUSPENDED` VM is deleted within one poll (the same creationTimestamp check and up to 5 deletes) with its boot disk
+  kept: `gcloud compute instances delete gcs-n51 --zone=<zone> --keep-disks=boot --quiet` (`--keep-disks=boot` is in
+  `gcloud compute instances delete --help`, gcloud 594.0.1). That is the owner's answer of 2026-12-09 (question
+  "Stopped VM", answer "Keep its disk (Recommended)": "Delete the VM but keep its disk, so the results can still be
+  copied off. Step 7 then deletes the disk. Extra cost: pennies."). Before the delete it appends the disk's name and
+  zone to the session file as KEPT_DISK and KEPT_DISK_ZONE, and it logs `VM-STOPPED-DISK-KEPT <zone>` (else
+  `SESSION-WATCH-REFUSED <zone>` or `SESSION-WATCH-DELETE-FAILED <zone>`: delete it by hand). The kept 100 GiB disk
+  costs about $0.0137/h until step 7 deletes it. The VM's own deletion shows `STOPPING` too, so it is never taken
+  for a stop once step 7 has begun (step 7's delete line first writes STEP7_AT to the session file) or the 4 h cap
+  has passed (the creationTimestamp plus 4 h, 60 s for skew): then it logs `VM-GONE-EXPECTED <zone>` once, deletes
+  nothing and watches on. It ends by itself with `VM-GONE <zone>` once the VM is gone, with `SESSION-WATCH-END
+  <zone>` after 4.5 h, and with `SESSION-WATCH-STOPPED <zone>` when step 7 ends it (step 7's line after the delete).
+- **After `VM-STOPPED-DISK-KEPT`:** the session is over (one go, one session), and the VM is gone. If step 6 has not
+  copied the results and they are needed, copy them off the kept disk, only if needed and within the go (one small
+  helper VM, the same cost guards, deleted straight after): either attach the kept disk to a cheap VM (`gcloud compute
+  instances create gcs-n51-copy --zone=$KEPT_DISK_ZONE --machine-type=e2-small --max-run-duration=1h
+  --instance-termination-action=DELETE --image-family=ubuntu-2404-lts-amd64 --image-project=ubuntu-os-cloud
+  --network=gcs-n51-net --subnet=$SUBNET --tags=gcs-n51 --no-service-account --no-scopes
+  --disk=name=$KEPT_DISK,mode=ro,auto-delete=no`, then mount it read-only and copy with `gcloud compute scp`), or create
+  one from it (`--disk=name=$KEPT_DISK,boot=yes,auto-delete=no` instead of the image flags) and copy with step 6's
+  lines. Delete the helper VM, then the disk in step 7. Or, with nothing to copy, just delete it in step 7.
 - **After `GUARD-RELEASED`, the VM is checked on every poll too.** Nothing else watches the VM between the
   orchestrator's polls of each step's log (steps 0 to 6), and a host maintenance event stops a GPU VM
   (`--maintenance-policy=TERMINATE`, `--no-restart-on-failure`): a stopped VM has no 4 h cap any more (a stop clears
@@ -496,8 +534,11 @@ sleep only on AC power and closing the lid sleeps a laptop anyway, so the laptop
   source ~/gcs-n51-session.env && gcloud compute instances describe $VM --zone=$ZONE --format="value(status)"
   ```
   Expected: `RUNNING`. `TERMINATED` (or `STOPPING`, `STOPPED`, `SUSPENDED`): the session is over and nothing more can
-  be copied over ssh. Delete the VM now with step 7's delete line and run step 7's checks, then log the session (step
-  7's nolanding row if no run folder came back).
+  be copied over ssh. The session watch deletes it within one poll and keeps its disk (`VM-STOPPED-DISK-KEPT`, above);
+  if no session watch runs, do the same by hand (`gcloud compute instances delete $VM --zone=$ZONE --keep-disks=boot
+  --quiet`, then append `KEPT_DISK=$VM` and `KEPT_DISK_ZONE=$ZONE` to the session file), run step 7's checks, and log
+  the session (step 7's nolanding row if no run folder came back). "was not found" here, after `VM-STOPPED-DISK-KEPT`
+  or the cap, means the VM is already deleted: go on with step 7.
 - **No question while it runs:** the orchestrator asks the owner no question while a paid retry or guard runs (the
   owner's condition for the second session, 2026-12-09). A blocking question stops the orchestrator handling events;
   that is how the first session was lost. Ask before starting the script, or after the guard has ended.
@@ -507,15 +548,18 @@ sleep only on AC power and closing the lid sleeps a laptop anyway, so the laptop
   or copy runs, the firewall rule does not fit, an earlier create was left in flight, the watchdog is still checking
   one, or the go is used); 6 no capacity within `--hours` (prints `NO-CAPACITY`). `idle-guard.sh`: 0
   `GUARD-RELEASED`; 4 `IDLE-DELETED` or `GONE`; 5 `GUARD-REFUSED`; 1 `GUARD-DELETE-FAILED`; anything else with
-  `GUARD-ABORTED`.
+  `GUARD-ABORTED`. The session watch: 0 `VM-GONE` or `SESSION-WATCH-END`; 4 `VM-STOPPED-DISK-KEPT`; 5
+  `SESSION-WATCH-REFUSED`; 1 `SESSION-WATCH-DELETE-FAILED`.
 - Tested on the laptop against a fake gcloud, pgrep, curl and caffeinate (`tests/test_n51_retry.py`). Run read-only
   against the project on 2026-12-09 (L-18): the `instances list` and `operations list` checks above (both accepted,
   both empty), `gcloud compute firewall-rules describe gcs-n51-ssh --format='value(sourceRanges)'` (one /32; it
   matched this laptop's IPv4; neither printed) and the running check's `instances describe ... --format="value(status)"`
   (accepted; "was not found", as no VM exists). Not run (they create, change or delete): the create, the guard's ssh,
   the delete and the firewall update; their flags were checked against `gcloud compute ssh --help`
-  (`--ssh-key-expiration` is listed), `gcloud compute instances delete --help` and `gcloud compute firewall-rules
-  update --help` (`--source-ranges`) (gcloud 594.0.1) instead.
+  (`--ssh-key-expiration` is listed), `gcloud compute instances delete --help` (`--delete-disks`, and
+  `--keep-disks=boot` for the session watch), `gcloud compute instances create --help`
+  (`--disk=name=...,boot=...,mode=...,auto-delete=...` for the helper VM) and `gcloud compute firewall-rules update
+  --help` (`--source-ranges`) (gcloud 594.0.1) instead.
 
 ## Copy the repo to the VM (laptop)
 
@@ -693,10 +737,12 @@ Step 8 takes the folder (a `.tgz` or `.zip` of it also works). The fresh compari
 ## Step 7: teardown (laptop)
 
 ```
-source ~/gcs-n51-session.env && gcloud compute instances delete $VM --zone=$ZONE --delete-disks=all --quiet
+source ~/gcs-n51-session.env && echo "STEP7_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> ~/gcs-n51-session.env && gcloud compute instances delete $VM --zone=$ZONE --delete-disks=all --quiet
 date -u +%Y-%m-%dT%H:%M:%SZ     # the deletion time: END for step 8
 source ~/gcs-n51-session.env && if [ -n "${WATCH_PID:-}" ] && ps -p "$WATCH_PID" -o command= | grep -q 'idle-guard[.]sh --session-watch'; then kill "$WATCH_PID"; fi   # ends the session watch and its caffeinate
+source ~/gcs-n51-session.env && if [ -n "${KEPT_DISK:-}" ]; then gcloud compute disks delete "$KEPT_DISK" --zone="$KEPT_DISK_ZONE" --quiet; fi
 gcloud compute instances list
+gcloud compute disks list --filter="name~^gcs-n51"
 gcloud compute disks list
 gcloud compute addresses list
 gcloud compute snapshots list
@@ -718,6 +764,12 @@ gcloud compute project-info remove-metadata --keys=ssh-keys
 - [ ] Results are on the laptop (step 6 done).
 - [ ] The instance is deleted, not just stopped: `instances list` no longer shows `gcs-n51` (a stopped VM shows as
       `TERMINATED` and still bills its disk). `--delete-disks=all` deletes the disk whatever its auto-delete flag says.
+      The first line writes STEP7_AT to the session file before the delete, so the session watch takes the VM's
+      `STOPPING` for its expected deletion (`VM-GONE-EXPECTED`), not for a stop.
+- [ ] A disk the session watch kept (`VM-STOPPED-DISK-KEPT`, KEPT_DISK in the session file; about $0.0137/h until
+      now) is deleted by the kept-disk line, and `disks list --filter="name~^gcs-n51"` lists no `gcs-n51` disk
+      (`Listed 0 items.`). Delete any other one it lists by hand (`gcloud compute disks delete <name> --zone=<zone>
+      --quiet`), then list again.
 - [ ] `disks list`, `addresses list` (static IPs: this runbook reserves none), `snapshots list` and
       `images list --no-standard-images` show nothing from this session. A console launch with the default backup
       setting left on makes daily snapshots and a `default-schedule-1` snapshot schedule (a resource policy): delete
@@ -729,7 +781,11 @@ gcloud compute project-info remove-metadata --keys=ssh-keys
 - [ ] The SSH key: `project-info describe` shows the `ssh-keys` entry gcloud added. This project is for this run only
       (Before the session, item 4), so `remove-metadata --keys=ssh-keys` removes only your key; in a shared project,
       remove just your line in the console (Compute Engine, Metadata, SSH keys) instead.
-- [ ] Note the deletion time. If the cloud cap deleted the VM first, `instances delete` says it was not found; read
+- [ ] Note the deletion time. If the session watch (`VM-STOPPED-DISK-KEPT`: the VM is gone, its disk kept until the
+      kept-disk line) or the cloud cap deleted the VM first, `instances delete` says it `was not found`: that is
+      expected, not an error, and the rest of step 7 still runs. After the session watch, the deletion time is its
+      `VM-STOPPED-DISK-KEPT` line in `~/gcs-n51-retry.log` (the kept disk's hours go in the same row at
+      $0.0137/h). After the cap, read
       the deletion time from
       `gcloud compute operations list --filter="targetLink~instances/gcs-n51" --format="table(operationType,status,insertTime,endTime)"`
       (that the automatic deletion is listed there is **owner to confirm**; the project's activity log shows it too).

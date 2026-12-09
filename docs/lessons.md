@@ -216,3 +216,13 @@ It also found:
 - `--new-go`, and the GO in the gate, is the newest "Owner's go" stamp in RUN-STATE and nothing else.
 - Every gcloud call of the retry has a time-out, a noted signal at any point after a create runs the hidden-VM check, test hooks are refused unless `GCS_TEST_HOOKS=1`, and the key is pushed once at `CREATED`.
 - Tests: `tests/test_n51_retry.py` (the third-review block).
+
+## L-23: A kill was tested for whether the guard survived, not for whether the next reader could still find it
+
+**What happened:** the fourth pre-run review of 4a3bce3 (READY) killed the retry's ppid tree and process group at every stage. The guard survived each kill, but a kill before `GUARD-START` or during the firewall re-check left a session file with no GUARD_PID or GUARD_LOG and no `CREATED` line anywhere, so the README's watcher ended at once and the runbook would have read a healthy guarded VM as `GUARD-ABORTED`. A kill between the guard's fork and its pid record let the watchdog start a second guard and push a second key. A kill during the first firewall check left a stale lock, because the watchdog started after it. The session watch deleted a stopped VM with its disk, where the owner wanted the disk kept to copy results off, and it would have taken the VM's own step-7 or cap deletion (which shows `STOPPING`) for a stop.
+**Why:** L-22's tests asserted that a helper process lives on after the kill. They did not assert what the orchestrator needs next: the files it reads (the session file, the `CREATED` line) and the one guard it watches. A survivor nobody can find is no better than a dead guard.
+**Control:**
+- Each helper records itself where it will be looked for: the guard appends its own GUARD_PID and GUARD_LOG to the session file at `GUARD-START`; the fork's parent records the guard's pid in the inflight file before the guard may exec; the inflight file stays until the `CREATED` line is printed, and the watchdog prints that line itself after a kill.
+- Every helper that cleans up starts before the state it cleans up (the watchdog before the lock).
+- A delete that the owner did not ask for in full (the disk) follows the owner's answer, and a state the VM's own deletion also shows is never treated as a fault.
+- Tests: `tests/test_n51_retry.py` (the fourth-review block): each kill point ends with one guard, the watchdog's `CREATED` line and a README watcher that waits on that guard.

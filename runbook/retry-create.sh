@@ -18,16 +18,20 @@
 #
 # Before any create: no test-hook variable (GCS_*) is set unless GCS_TEST_HOOKS=1; no create of an earlier copy was
 # left in flight (~/.gcs-n51-inflight, checked before the lock: it becomes the MAYBE gate and it stops, or, while
-# that copy's watchdog still checks it, it stops and touches nothing); one copy at a time (the lock dir
-# ~/.gcs-n51-retry.lock, with an owner file); perl is there; the firewall rule gcs-n51-ssh allows this laptop's public
-# IPv4 (curl -4 ifconfig.me; neither address is printed); and the watchdog runs. The watchdog is this script with
-# --watchdog-for <the retry's pid>, started by a double fork (perl forks, the child calls setsid and execs, the parent
-# exits at once) under caffeinate -is, so it is reparented to launchd at once and neither a process-group kill nor a
-# walk of the retry's children by ppid reaches it. Its output goes to ~/gcs-n51-watchdog-<UTC stamp>.log. When the
-# retry's pid is gone without its own exit (SIGKILL, the task killed), it takes over (WATCHDOG-TAKEOVER): with
-# ~/.gcs-n51-inflight there it runs the 2-minute check below itself; after a create was sent and with none in flight
-# it runs the hidden-VM check once; then it adopts a VM that landed (the guard, CREATED in its log) or writes the
-# MAYBE gate, and removes the dead retry's lock.
+# that copy's watchdog still checks it, it stops and touches nothing); perl is there; the watchdog runs (started
+# before the lock and the firewall check, so a kill at any later point leaves no stale lock); one copy at a time (the
+# lock dir ~/.gcs-n51-retry.lock, with an owner file); and the firewall rule gcs-n51-ssh allows this laptop's public
+# IPv4 (curl -4 ifconfig.me; neither address is printed). The watchdog is this script with --watchdog-for <the
+# retry's pid>, started by a double fork (perl forks, the child calls setsid and execs, the parent exits at once)
+# under caffeinate -is, so it is reparented to launchd at once and neither a process-group kill nor a walk of the
+# retry's children by ppid reaches it. Its output goes to ~/gcs-n51-watchdog-<UTC stamp>.log. It waits while the
+# retry's pid still runs retry-create.sh. When that pid is gone without its own exit (SIGKILL, the task killed), it
+# takes over (WATCHDOG-TAKEOVER): with ~/.gcs-n51-inflight there it runs the 2-minute check below itself; after a
+# create was sent and with none in flight it runs the hidden-VM check once; then it adopts a VM that landed (the
+# guard, CREATED in its log) or writes the MAYBE gate, and removes the dead retry's lock. Killed at CREATED after the
+# guard was launched (before GUARD-START, or during the firewall re-check), the guard has the VM: the watchdog waits
+# for GUARD-START, checks the session file names the guard, checks the firewall again and prints the CREATED line in
+# its own log (WATCHDOG-HANDOVER).
 #
 # Each round tries the D-27 zones in order with the README's create command unchanged (every cost-guard flag) and
 # that region's subnet, each under a time-out (GCS_CREATE_TIMEOUT_S, 600). Before EVERY create it checks instances
@@ -46,15 +50,18 @@
 # At CREATED: ~/.gcs-n51-created, ~/gcs-n51-session.env (ZONE, VM, REGION, SUBNET, KEY_EXP, IN; then GUARD_PID and
 # GUARD_LOG, and after GUARD-RELEASED the guard adds WATCH_PID and WATCH_LOG; any older file is overwritten), the
 # creationTimestamp (up to 5 reads; else the one in launch-check.yaml; else the guard gets --created-before the time
-# the create returned or the VM was seen), DIR/launch-check.yaml and LAUNCH-CHECK-OK or LAUNCH-CHECK-WRONG, and one
-# `gcloud compute ssh ... --command=true` (KEY-PUSH or KEY-PUSH-FAILED): the session's key goes into the project
-# metadata once, before the guard's first ssh and the orchestrator's first scp, so the two never push it at once.
-# Then runbook/idle-guard.sh starts by the same double fork (nohup, perl, setsid, caffeinate -is; output in a fresh
-# ~/gcs-n51-guard-<UTC stamp>.log) and, once it has logged GUARD-START, this checks the firewall again
-# (FIREWALL-WARNING if it no longer fits), prints
+# the create returned or the VM was seen), DIR/launch-check.yaml and LAUNCH-CHECK-OK or LAUNCH-CHECK-WRONG; after a
+# CREATED-AFTER-ERROR, up to 3 min for the VM to be RUNNING with an external IP (VM-RUNNING or VM-NOT-RUNNING, no
+# stop); and one `gcloud compute ssh ... --command=true` (KEY-PUSH or KEY-PUSH-FAILED): the session's key goes into
+# the project metadata once, before the guard's first ssh and the orchestrator's first scp, so the two never push it
+# at once. Then runbook/idle-guard.sh starts by the same double fork (nohup, perl, setsid, caffeinate -is; output in a
+# fresh ~/gcs-n51-guard-<UTC stamp>.log, its name in the inflight file before the fork); the fork's parent appends
+# GUARD_PID to the inflight file before the guard may exec, and the guard appends its own GUARD_PID and GUARD_LOG to
+# the session file at GUARD-START. Once it has logged GUARD-START, this checks the firewall again (FIREWALL-WARNING if
+# it no longer fits), prints
 #   CREATED <zone> IN=<dir> GUARD-PID=<pid> GUARD-LOG=<file>
 # and exits 0 at once: the background task's completion is the orchestrator's CREATED signal. ~/.gcs-n51-inflight
-# is kept from CREATED until the guard has started, so a kill in that time is the watchdog's to finish.
+# is kept from CREATED until the CREATED line is printed, so a kill in that time is the watchdog's to finish.
 #
 # Exit: 0 CREATED (the guard runs on); 1 unexpected error (retry stopped; CREATED-UNGUARDED if the guard did not
 # start); 2 usage (or a test hook in a real run); 3 stopped before a create, or by a signal with no create in flight
@@ -62,7 +69,7 @@
 # left in flight, or no go is left); 6 no capacity within --hours.
 # Test hooks (seconds), refused unless GCS_TEST_HOOKS=1 and then named on stderr: GCS_MINUTE_S (one minute, 60),
 # GCS_RETRY_PAUSE_S (10), GCS_GUARD_START_S (10), GCS_CREATE_TIMEOUT_S (600), GCS_DESCRIBE_TIMEOUT_S (60, each
-# describe and list), GCS_SSH_TIMEOUT_S (90, the key push), GCS_WATCHDOG_POLL_S (1); the guard's own in
+# describe and list), GCS_SSH_TIMEOUT_S (90, the key push), GCS_WATCHDOG_POLL_S (1); the guard's own (GCS_CAP_S) in
 # runbook/idle-guard.sh. GCS_RETRY_LOG (default ~/gcs-n51-retry.log), GCS_RUN_STATE (default
 # specs/N5.1-realvm/RUN-STATE.md).
 set -euo pipefail
@@ -157,7 +164,7 @@ runs() {
 }
 
 LOCK_OURS=0 CREATED_ZONE="" GUARD_STARTED=0 GATE_DONE=0 INFLIGHT_OURS=0 MAYBE_WHY="" MAYBE_ZONE="" FIRST_TRY="" SEEN_AT=""
-SIG="" STOP_ON_SIG=0 CHILD_PID="" LIMIT_HIT="" GO="" WD_PID=""
+SIG="" STOP_ON_SIG=0 CHILD_PID="" LIMIT_HIT="" GO="" WD_PID="" AFTER_ERROR=0
 # shellcheck disable=SC2329  # run by the EXIT trap
 on_exit() {
   local rc=$?
@@ -218,26 +225,41 @@ nap() {
   kill "$p" 2> /dev/null || true
 }
 
-# detach PIDFILE CMD...: run CMD in its own session, reparented to launchd at once (a double fork: perl forks, the
-# child calls setsid and execs CMD, the parent writes the child's pid to PIDFILE and exits at once), so neither a kill
-# of this script's process group nor a walk of its children by ppid reaches it (L-21, L-22). nohup for a hangup.
-# Output and input: the caller's redirections.
+# detach PIDFILE RECFILE RECKEY CMD...: run CMD in its own session, reparented to launchd at once (a double fork:
+# perl forks, the child calls setsid and execs CMD, the parent writes the child's pid to PIDFILE and exits at once),
+# so neither a kill of this script's process group nor a walk of its children by ppid reaches it (L-21, L-22). nohup
+# for a hangup. With RECFILE (not ''), the parent also appends RECKEY=<pid> to it, and the child waits on a pipe for
+# the parent's go before it execs: CMD runs only once its pid is recorded, so a kill at any point never leaves a CMD
+# whose pid is not in RECFILE (the review of 4a3bce3, minor 1). Output and input: the caller's redirections.
 detach() {
-  local pf="$1"
-  shift
+  local pf="$1" rec="$2" key="$3"
+  shift 3
   # shellcheck disable=SC2016  # perl code in single quotes, not shell
   nohup perl -MPOSIX -e '
-    my $pf = shift @ARGV;
+    my ($pf, $rec, $key) = splice(@ARGV, 0, 3);
+    pipe(my $r, my $w) or die "pipe: $!\n";
     my $pid = fork();
     defined $pid or die "fork: $!\n";
     if ($pid) {
+      close($r);
       open(my $fh, ">", $pf) or die "pid file: $!\n";
       print $fh "$pid\n";
       close($fh) or die "pid file: $!\n";
+      if ($rec ne "") {
+        open(my $rh, ">>", $rec) or die "record: $!\n";
+        print $rh "$key=$pid\n";
+        close($rh) or die "record: $!\n";
+      }
+      print $w "go\n";
+      close($w) or die "go: $!\n";
       exit 0;
     }
+    close($w);
     defined(POSIX::setsid()) or die "setsid: $!\n";
-    exec { $ARGV[0] } @ARGV or die "exec: $!\n";' -- "$pf" "$@"
+    my $go = <$r>;
+    exit 1 unless defined($go) && $go eq "go\n";
+    close($r);
+    exec { $ARGV[0] } @ARGV or die "exec: $!\n";' -- "$pf" "$rec" "$key" "$@"
 }
 
 # fw_fits: 0 the firewall rule allows this laptop's public IPv4 as a /32, 1 it does not, 2 cannot tell. Neither the
@@ -337,6 +359,7 @@ hidden_check() {
     new)
       log_line "CREATED-AFTER-ERROR zone=$FOUND_ZONE vm=$VM: found by the check after: $why"
       echo "CREATED-AFTER-ERROR $FOUND_ZONE"
+      AFTER_ERROR=1
       on_created "$FOUND_ZONE"
       ;;
     other)
@@ -373,6 +396,7 @@ precheck() {
       new)
         log_line "CREATED-AFTER-ERROR zone=$FOUND_ZONE vm=$VM: found by the check before the next create"
         echo "CREATED-AFTER-ERROR $FOUND_ZONE"
+        AFTER_ERROR=1
         on_created "$FOUND_ZONE"
         ;;
       other)
@@ -429,6 +453,7 @@ after_error() {
       new)
         log_line "CREATED-AFTER-ERROR zone=$zone vm=$VM: $what, but the VM landed"
         echo "CREATED-AFTER-ERROR $zone"
+        AFTER_ERROR=1
         return 0
         ;;
       other)
@@ -510,7 +535,7 @@ GARG="" GVAL=""
 # on_created ZONE: record the session, push the ssh key once, start the guard in its own session, print the CREATED
 # line and exit 0.
 on_created() {
-  local zone="$1" region subnet stamp created_ts="" tries=0 guard_log pid waited=0 limit check f fw=0 pf
+  local zone="$1" region subnet stamp created_ts="" tries=0 guard_log pid check f pf
   record_signals  # a TERM now must not leave the VM without its guard: it is noted, the guard starts first
   STOP_ON_SIG=0
   CREATED_ZONE="$zone"
@@ -560,6 +585,7 @@ on_created() {
   if [ "$GARG" = --created ]; then created_ts="$GVAL"; fi
   printf 'ZONE=%s\nCREATED=%s\nGO=%s\nAT=%s\n' "$zone" "${created_ts:-unreadable (made by $GVAL)}" "$GO" "$stamp" > "$CREATED_FILE"
   log_line "CREATED zone=$zone vm=$VM created=${created_ts:-unreadable} guard=$GARG:$GVAL go=$GO in=$IN"
+  [ "$AFTER_ERROR" = 0 ] || wait_running "$zone"
   # One key push before both the guard's first ssh and the orchestrator's first scp: gcloud adds the key to the
   # project metadata on the first ssh, and two first pushes at once can make one fail. A failed ssh here is no stop
   # (the VM may still be booting; the key is pushed before the connection is tried).
@@ -570,41 +596,107 @@ on_created() {
     log_line "KEY-PUSH-FAILED zone=$zone: the first ssh failed or timed out (the VM may still be booting); the guard polls on"
   fi
   guard_log="$HOME/gcs-n51-guard-$(date -u +%Y%m%dT%H%M%SZ).log"
+  printf 'GUARD_LOG=%s\n' "$guard_log" >> "$INFLIGHT_FILE"  # before the fork: a kill from here on is the watchdog's
   pf="$(mktemp "${TMPDIR:-/tmp}/gcs-retry-pid.XXXXXX")"
   # A double fork into its own session (detach), under caffeinate -is, which execs the guard (its pid stays the
-  # guard's bash) and keeps the laptop awake.
-  detach "$pf" caffeinate -is bash "$HERE/idle-guard.sh" --zone "$zone" --vm "$VM" "$GARG" "$GVAL" \
-    --guard "$GUARD" --key-exp "$KEY_EXP" >> "$guard_log" 2>&1 < /dev/null || exit 1  # on_exit: CREATED-UNGUARDED
+  # guard's bash) and keeps the laptop awake. The helper appends GUARD_PID to the inflight file before the guard can
+  # run, so the watchdog never starts a second guard (the review of 4a3bce3, minor 1). The guard gets its own log's
+  # name as an argument (it never reads the file).
+  # shellcheck disable=SC2094
+  detach "$pf" "$INFLIGHT_FILE" GUARD_PID caffeinate -is bash "$HERE/idle-guard.sh" --zone "$zone" --vm "$VM" \
+    "$GARG" "$GVAL" --guard "$GUARD" --key-exp "$KEY_EXP" --guard-log "$guard_log" \
+    >> "$guard_log" 2>&1 < /dev/null || exit 1  # on_exit: CREATED-UNGUARDED
   pid="$(head -n 1 "$pf" 2> /dev/null || true)"
   rm -f "$pf"
   [ -n "$pid" ] || exit 1
-  printf 'GUARD_PID=%s\n' "$pid" >> "$INFLIGHT_FILE"
-  limit="$(awk -v s="$GUARD_START_S" 'BEGIN { printf "%d", s * 10 }')"
-  until grep -q '^GUARD-START ' "$guard_log" 2> /dev/null; do
-    [ "$waited" -lt "$limit" ] || exit 1  # on_exit prints CREATED-UNGUARDED
-    sleep 0.1
-    waited=$((waited + 1))
-  done
+  wait_guard_start "$guard_log" "$pid" || exit 1  # on_exit prints CREATED-UNGUARDED
   GUARD_STARTED=1
-  rm -f "$INFLIGHT_FILE"
-  INFLIGHT_OURS=0
-  printf 'GUARD_PID=%s\nGUARD_LOG=%s\n' "$pid" "$guard_log" >> "$SESSION_FILE"
+  guard_to_session "$pid" "$guard_log"
   log_line "GUARD-LAUNCHED zone=$zone pid=$pid log=$guard_log${SIG:+ (SIG$SIG noted during CREATED: the guard was started first)}"
-  fw_fits || fw=$?
-  if [ "$fw" != 0 ]; then
-    echo "FIREWALL-WARNING: the rule $FW_RULE does not allow this laptop's public IPv4 now (or it cannot be read): ssh will fail and the guard will delete the VM. Update the rule now (README, Retry for capacity, \"The firewall rule\")"
-    log_line "FIREWALL-WARNING zone=$zone: the rule does not fit this laptop's public IPv4 (or cannot be read)"
-  fi
-  echo "CREATED $zone IN=$IN GUARD-PID=$pid GUARD-LOG=$guard_log"
+  created_line "$zone" "$pid" "$guard_log"
   exit 0
 }
 
+# wait_running ZONE: on the CREATED-AFTER-ERROR path the VM may still be booting: up to 3 min for RUNNING with an
+# external IP before the key push (the review of 4a3bce3, minor 5). Never a stop; neither value is printed.
+wait_running() {
+  local zone="$1" until_t f st ip n=0
+  until_t=$(($(date +%s) + 3 * MIN_S))
+  f="$(mktemp "${TMPDIR:-/tmp}/gcs-retry-boot.XXXXXX")"
+  while :; do
+    n=$((n + 1))
+    : > "$f"
+    with_timeout "$DESCRIBE_TIMEOUT_S" gcloud compute instances describe "$VM" --zone="$zone" \
+      --format='value(status,networkInterfaces[0].accessConfigs[0].natIP)' > "$f" 2> /dev/null || true
+    st="" ip=""
+    IFS="$(printf '\t')" read -r st ip < "$f" || true
+    if [ "$st" = RUNNING ] && [ -n "$ip" ]; then
+      rm -f "$f"
+      log_line "VM-RUNNING zone=$zone: RUNNING with an external IP (read $n), before the key push"
+      return 0
+    fi
+    [ "$(date +%s)" -le "$until_t" ] || break
+    sleep "$PAUSE_S"
+  done
+  rm -f "$f"
+  log_line "VM-NOT-RUNNING zone=$zone: not RUNNING with an external IP after 3 min ($n reads, last status ${st:-unreadable}); the key push goes on"
+  echo "the new VM is not RUNNING with an external IP after 3 min (status ${st:-unreadable}): the key push goes on" >&2
+}
+
+# wait_guard_start LOG PID: 0 once the guard has logged GUARD-START (within GCS_GUARD_START_S), 1 if not.
+wait_guard_start() {
+  local waited=0 limit
+  limit="$(awk -v s="$GUARD_START_S" 'BEGIN { printf "%d", s * 10 }')"
+  until grep -q '^GUARD-START ' "$1" 2> /dev/null; do
+    [ "$waited" -lt "$limit" ] || return 1
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+}
+
+# guard_to_session PID LOG: the guard appends its own GUARD_PID and GUARD_LOG at GUARD-START; written here only if not.
+guard_to_session() {
+  grep -q '^GUARD_PID=' "$SESSION_FILE" 2> /dev/null || printf 'GUARD_PID=%s\nGUARD_LOG=%s\n' "$1" "$2" >> "$SESSION_FILE"
+}
+
+# created_line ZONE PID LOG: the firewall check again (FIREWALL-WARNING if it no longer fits or cannot be read), then
+# the CREATED line, then the inflight file goes: until then a kill is the watchdog's to finish (MAJOR-1 of 4a3bce3).
+created_line() {
+  local fw=0
+  fw_fits || fw=$?
+  if [ "$fw" != 0 ]; then
+    echo "FIREWALL-WARNING: the rule $FW_RULE does not allow this laptop's public IPv4 now (or it cannot be read): ssh will fail and the guard will delete the VM. Update the rule now (README, Retry for capacity, \"The firewall rule\")"
+    log_line "FIREWALL-WARNING zone=$1: the rule does not fit this laptop's public IPv4 (or cannot be read)"
+  fi
+  echo "CREATED $1 IN=$IN GUARD-PID=$2 GUARD-LOG=$3"
+  rm -f "$INFLIGHT_FILE"
+  INFLIGHT_OURS=0
+}
+
 # ---- the watchdog (--watchdog-for PID): finishes what a retry killed outright left behind -----------------------
+# watchdog_handover ZONE PID LOG: the retry was killed at CREATED after its guard was launched (before GUARD-START, or
+# during the firewall re-check): the guard has the VM. Wait for its GUARD-START, make sure the session file names it,
+# check the firewall again and print the CREATED line the retry could not (MAJOR-1 of the review of 4a3bce3).
+watchdog_handover() {
+  local z="$1" gp="$2" gl="$3"
+  GATE_DONE=1 INFLIGHT_OURS=1  # the gate holds the CREATED already written; the inflight file goes on exit
+  if [ -z "$gl" ] || ! wait_guard_start "$gl" "$gp"; then
+    echo "CREATED-UNGUARDED $z: the guard (pid $gp) runs but did not log GUARD-START${gl:+ in $gl}; delete the VM by hand (README Step 7)"
+    log_line "CREATED-UNGUARDED zone=$z vm=$VM: the watchdog found the guard (pid $gp) without GUARD-START${gl:+ in $gl}"
+    exit 1
+  fi
+  guard_to_session "$gp" "$gl"
+  log_line "WATCHDOG-HANDOVER zone=$z guard-pid=$gp log=$gl: the retry (pid $WATCH_PID) was killed at CREATED after its guard started; the CREATED line is in this watchdog's log"
+  created_line "$z" "$gp" "$gl"
+  log_line "WATCHDOG-END: the guard (pid $gp) has the VM; CREATED printed in the watchdog log"
+  exit 0
+}
+
 watchdog_main() {
-  local p z began gp owner
+  local p z began gp gl owner waited=0 limit
   log_line "WATCHDOG-START retry-pid=$WATCH_PID pid=$$"
   echo "WATCHDOG-START pid=$$ retry-pid=$WATCH_PID"
-  while kill -0 "$WATCH_PID" 2> /dev/null; do nap "$WD_POLL_S"; done
+  while runs "$WATCH_PID" retry-create.sh; do nap "$WD_POLL_S"; done  # never a reused pid of another program
   owner="$(field PID "$LOCK/owner")"
   if [ -e "$INFLIGHT_FILE" ]; then
     p="$(field PID "$INFLIGHT_FILE")"
@@ -614,11 +706,17 @@ watchdog_main() {
     fi
     [ "$owner" != "$WATCH_PID" ] || LOCK_OURS=1  # the dead retry's lock: removed on exit
     gp="$(field GUARD_PID "$INFLIGHT_FILE")"
+    gl="$(field GUARD_LOG "$INFLIGHT_FILE")"
+    if [ -z "$gp" ] && [ -n "$gl" ]; then  # killed while the guard was being started: its helper may still record it
+      limit="$(awk -v s="$GUARD_START_S" 'BEGIN { printf "%d", s * 10 }')"
+      while [ -z "$gp" ] && [ "$waited" -lt "$limit" ]; do
+        sleep 0.1
+        waited=$((waited + 1))
+        gp="$(field GUARD_PID "$INFLIGHT_FILE")"
+      done
+    fi
     if runs "$gp" idle-guard.sh; then
-      rm -f "$INFLIGHT_FILE"
-      log_line "WATCHDOG-END: the retry (pid $WATCH_PID) ended at CREATED after its guard (pid $gp) started: the guard has the VM"
-      echo "WATCHDOG-END the guard (pid $gp) has the VM"
-      exit 0
+      watchdog_handover "$(field ZONE "$INFLIGHT_FILE")" "$gp" "$gl"  # it always exits
     fi
     z="$(field ZONE "$INFLIGHT_FILE")"
     began="$(field BEGAN "$INFLIGHT_FILE")"
@@ -632,7 +730,7 @@ watchdog_main() {
     on_created "$z"
   fi
   if [ "$owner" != "$WATCH_PID" ]; then
-    log_line "WATCHDOG-END: the retry (pid $WATCH_PID) ended by its own exit"
+    log_line "WATCHDOG-END: the retry (pid $WATCH_PID) ended by its own exit, or before it held the lock"
     echo "WATCHDOG-END"
     exit 0
   fi
@@ -703,25 +801,13 @@ if [ -e "$CREATED_FILE" ]; then
   log_line "NEW-GO $GO (the go of $used was used, $CREATED_FILE)"
 fi
 
-if ! mkdir "$LOCK" 2> /dev/null; then
-  holder="$(field PID "$LOCK/owner")"
-  stop 3 "another retry-create.sh holds the lock $LOCK${holder:+ (pid $holder)}; if none runs (pgrep -fl retry-[c]reate.sh), remove it with rm -r"
-fi
-LOCK_OURS=1
-printf 'PID=%s\nGO=%s\n' "$$" "$GO" > "$LOCK/owner"
 command -v perl > /dev/null 2>&1 || stop 3 "perl not found: it starts the watchdog and the idle guard in their own sessions (setsid); no create without it"
 
-fw=0
-fw_fits || fw=$?
-case "$fw" in
-  1) stop 3 "the firewall rule $FW_RULE does not allow this laptop's current public IPv4 (neither is printed): ssh to a new VM would fail and the guard would delete it. Update the rule first (README, Retry for capacity, \"The firewall rule\"), then run again" ;;
-  2) stop 3 "cannot compare the firewall rule $FW_RULE with this laptop's public IPv4 (the describe or curl -4 https://ifconfig.me failed): check both by hand, then run again" ;;
-esac
-
-# ---- the watchdog: before the first create ------------------------------------------------------------------------
+# ---- the watchdog: before the lock, the firewall check and the first create (a kill from here on leaves no stale
+# lock: the watchdog removes the lock its dead retry owned; the review of 4a3bce3, minor 2) -------------------------
 wlog="$HOME/gcs-n51-watchdog-$(date -u +%Y%m%dT%H%M%SZ).log"
 pf="$(mktemp "${TMPDIR:-/tmp}/gcs-retry-pid.XXXXXX")"
-detach "$pf" caffeinate -is bash "$HERE/retry-create.sh" --watchdog-for "$$" --in "$IN" --guard "$GUARD" \
+detach "$pf" "" "" caffeinate -is bash "$HERE/retry-create.sh" --watchdog-for "$$" --in "$IN" --guard "$GUARD" \
   >> "$wlog" 2>&1 < /dev/null || stop 3 "the watchdog could not be started (perl): no create without it"
 WD_PID="$(head -n 1 "$pf" 2> /dev/null || true)"
 rm -f "$pf"
@@ -734,6 +820,20 @@ until grep -q '^WATCHDOG-START ' "$wlog" 2> /dev/null; do
 done
 log_line "WATCHDOG-LAUNCHED pid=$WD_PID log=$wlog retry-pid=$$"
 say "watchdog pid $WD_PID (its log: $wlog)"
+
+if ! mkdir "$LOCK" 2> /dev/null; then
+  holder="$(field PID "$LOCK/owner")"
+  stop 3 "another retry-create.sh holds the lock $LOCK${holder:+ (pid $holder)}; if none runs (pgrep -fl retry-[c]reate.sh), remove it with rm -r"
+fi
+LOCK_OURS=1
+printf 'PID=%s\nGO=%s\n' "$$" "$GO" > "$LOCK/owner"
+
+fw=0
+fw_fits || fw=$?
+case "$fw" in
+  1) stop 3 "the firewall rule $FW_RULE does not allow this laptop's current public IPv4 (neither is printed): ssh to a new VM would fail and the guard would delete it. Update the rule first (README, Retry for capacity, \"The firewall rule\"), then run again" ;;
+  2) stop 3 "cannot compare the firewall rule $FW_RULE with this laptop's public IPv4 (the describe or curl -4 https://ifconfig.me failed): check both by hand, then run again" ;;
+esac
 
 retry_began="$(date +%s)"
 end=$((retry_began + HOURS * 60 * MIN_S))
@@ -758,6 +858,7 @@ while :; do
       new)
         log_line "CREATED-AFTER-ERROR zone=$FOUND_ZONE vm=$VM: found by the last check before NO-CAPACITY"
         echo "CREATED-AFTER-ERROR $FOUND_ZONE"
+        AFTER_ERROR=1
         on_created "$FOUND_ZONE"
         ;;
       other)

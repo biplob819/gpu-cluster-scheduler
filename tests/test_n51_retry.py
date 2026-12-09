@@ -117,6 +117,16 @@ case "$*" in
     esac ;;
   "compute instances describe "*)
     case "$*" in
+      *"natIP)"*)  # the wait for RUNNING with an external IP on the CREATED-AFTER-ERROR path (4th review, minor 5)
+        n="$(count boot)"
+        pick boot "$n" "$(cat "$F/boot_default" 2> /dev/null || echo RUNNING,203.0.113.7)" | tr ',' '\t'
+        exit 0 ;;
+      *"disks[0].source.basename()"*)  # the session watch reads the boot disk's name before it keeps it
+        if [ ! -e "$F/instances" ]; then
+          printf "ERROR: (gcloud.compute.instances.describe) Could not fetch resource:\n - The resource 'projects/p/zones/%s/instances/gcs-n51' was not found\n" "$zone" >&2; exit 1
+        fi
+        cat "$F/disk_name" 2> /dev/null || echo gcs-n51
+        exit 0 ;;
       *"value(status,creationTimestamp)"*)  # the session watch after GUARD-RELEASED
         if [ ! -e "$F/instances" ]; then
           printf "ERROR: (gcloud.compute.instances.describe) Could not fetch resource:\n - The resource 'projects/p/zones/%s/instances/gcs-n51' was not found\n" "$zone" >&2; exit 1
@@ -237,7 +247,8 @@ def fake(tmp_path):
            "TMPDIR": str(tmp_path), "GCS_MINUTE_S": "0", "GCS_GUARD_POLL_S": "0", "GCS_SSH_TIMEOUT_S": "10",
            "GCS_RETRY_PAUSE_S": "0", "GCS_DELETE_PAUSE_S": "0", "GCS_RUN_STATE": str(run_state),
            "GCS_DESCRIBE_TIMEOUT_S": "10", "GCS_DELETE_TIMEOUT_S": "10", "GCS_TEST_HOOKS": "1",
-           "GCS_WATCHDOG_POLL_S": "0.2", "GCS_WATCH_POLL_S": "1", "GCS_DESCRIBE_FOR_S": "2"}
+           "GCS_WATCHDOG_POLL_S": "0.2", "GCS_WATCH_POLL_S": "1", "GCS_DESCRIBE_FOR_S": "2",
+           "GCS_CAP_S": "100000000"}  # the session watch's 4 h cap, far off unless a test sets it (4th review)
     f = {"state": state, "home": home, "in": inc, "env": env, "bin": bindir, "run_state": run_state, "pids": []}
     yield f
     hang_pids = state / "hang.pids"
@@ -1548,9 +1559,13 @@ def test_an_ip_change_by_created_warns_and_still_hands_over(fake):
 
 def test_the_readme_has_the_firewall_update_the_test_suite_warning_and_the_running_check():
     sec = " ".join(readme_section(RETRY_SECTION).split())
-    # m6
-    assert 'gcloud compute firewall-rules update gcs-n51-ssh --source-ranges="$(curl -4 -fsS https://ifconfig.me)/32"' in sec
-    assert "only with the owner's prior go" in sec and "this session's go already covers it" in sec
+    # m6; the fourth review's minor 3: the owner's own approval and its limits, and a time-out on the curl
+    assert ('gcloud compute firewall-rules update gcs-n51-ssh --source-ranges="$(curl -4 -fsS --max-time 20 '
+            'https://ifconfig.me)/32"') in sec
+    assert "this session's go already covers it" not in sec
+    for text in ('"Yes, that rule only (Recommended)"', ("Only gcs-n51-ssh, only its source range, only during this "
+                 "session. Recorded in the compute log and RUN-STATE."), "`docs/compute-log.md`"):
+        assert text in sec, text
     # m7
     assert "Do not run this repo's test suite while a real retry runs" in sec
     # m9
@@ -1673,21 +1688,28 @@ def test_step7_ends_the_session_watch_and_with_it_the_caffeinate(fake):
                    timeout=30)
 
 
-def test_the_session_watch_deletes_a_stopped_vm_within_one_poll(fake):
-    # minor: after GUARD-RELEASED a stopped VM has lost its 4 h cap and its disk bills: delete it within one poll
+@pytest.mark.parametrize("status", ["TERMINATED", "STOPPING", "STOPPED", "SUSPENDING", "SUSPENDED"])
+def test_the_session_watch_deletes_a_stopped_vm_within_one_poll_and_keeps_its_disk(status, fake):
+    # minor of 3212e13: a stopped VM has lost its 4 h cap: delete it within one poll. MAJOR-2 of 4a3bce3, the owner's
+    # answer "Keep its disk (Recommended)": the VM goes, its boot disk stays (results can still be copied off) and is
+    # recorded in the session file for step 7
     plan(fake, "ok")
     (fake["state"] / "ssh_mode").write_text("marker-after-0")
+    (fake["state"] / "disk_name").write_text("gcs-n51-boot\n")  # read from the VM, not assumed
     pid, log = released(fake, run(fake, env={"GCS_WATCH_POLL_S": "1"}))
     time.sleep(1.5)
     assert deletes(fake) == []  # RUNNING: nothing
-    (fake["state"] / "status").write_text("TERMINATED\n")
+    (fake["state"] / "status").write_text(f"{status}\n")
     t0 = time.monotonic()
     wait_for(lambda: deletes(fake), timeout=10)
     assert time.monotonic() - t0 < 1 + 2  # one poll, plus the call itself
-    wait_for(lambda: "VM-STOPPED-DELETED us-central1-a" in log.read_text())
+    wait_for(lambda: "VM-STOPPED-DISK-KEPT us-central1-a" in log.read_text())
     wait_for(lambda: not alive(pid), timeout=10)
-    assert deletes(fake) == ["compute instances delete gcs-n51 --zone=us-central1-a --delete-disks=all --quiet"]
-    assert "VM-STOPPED-DELETED zone=us-central1-a" in retry_log(fake)
+    assert deletes(fake) == ["compute instances delete gcs-n51 --zone=us-central1-a --keep-disks=boot --quiet"]
+    assert "VM-STOPPED-DISK-KEPT zone=us-central1-a" in retry_log(fake)
+    s = session_vals(fake)
+    assert s["KEPT_DISK"] == "gcs-n51-boot" and s["KEPT_DISK_ZONE"] == "us-central1-a"
+    assert "VM-GONE-EXPECTED" not in log.read_text()
 
 
 def test_the_session_watch_ends_by_itself_when_the_vm_is_gone(fake):
@@ -2043,7 +2065,7 @@ def test_the_readme_start_is_one_line_for_one_bash_call():
 def test_the_readme_documents_the_third_review_fixes():
     sec = " ".join(readme_section(RETRY_SECTION).split())
     for text in ("WATCHDOG-TAKEOVER", "~/gcs-n51-watchdog-", "reparented to launchd at once", "SESSION-WATCH-START",
-                 "VM-STOPPED-DELETED <zone>", "VM-GONE <zone>", "WATCH_PID", "~/gcs-n51-watch-", "KEY-PUSH",
+                 "VM-STOPPED-DISK-KEPT <zone>", "VM-GONE <zone>", "WATCH_PID", "~/gcs-n51-watch-", "KEY-PUSH",
                  "GCS_TEST_HOOKS=1", "up to 5 min", "up to 5 deletes over 10 min", "within one poll",
                  "the newest \"Owner's go\" heading", "between rounds", "about 62 min"):
         assert text in sec, text
@@ -2060,7 +2082,9 @@ def test_run_state_records_the_third_review_its_open_questions_and_the_rounded_h
     assert "## Pre-run review of 3212e13 (2026-12-09)" in text
     sec = " ".join(text.split("## Pre-run review of 3212e13 (2026-12-09)")[1].split("\n## ")[0].split())
     assert "04:52" in sec and "04:55Z" in sec and "rounded" in sec
-    assert sec.count("asked 2026-12-09, awaiting answer") >= 2 and "worst" in sec and "firewall" in sec
+    assert "worst" in sec and "firewall" in sec
+    # the two open questions are answered now (fourth review): no item is left awaiting an answer
+    assert "awaiting answer" not in text
     flat = " ".join(text.split())
     # the owner's own words stay as given
     assert '"Yes, with guard (Recommended)"' in flat and "Worst case if it is wasted again: about $0.25." in flat
@@ -2073,3 +2097,293 @@ def test_the_laptop_session_is_lesson_l22():
     for text in ("sleep", "process tree", "caffeinate", "watchdog", "newest", "double fork",
                  "tests/test_n51_retry.py"):
         assert text in l22, text
+
+
+# ---- fourth pre-run review (4a3bce3): every kill point ends with one guard and a working watcher -------------------
+# The reviewer's kill probes (SIGKILL the retry's ppid tree AND its process group at each stage), ported; fakes only.
+
+KILL_ENV = {"GCS_MINUTE_S": "1", "GCS_GUARD_POLL_S": "1"}
+STEP7_DISK = ('source ~/gcs-n51-session.env && if [ -n "${KEPT_DISK:-}" ]; then gcloud compute disks delete '
+              '"$KEPT_DISK" --zone="$KEPT_DISK_ZONE" --quiet; fi')
+STEP7_DISKS_LEFT = 'gcloud compute disks list --filter="name~^gcs-n51"'
+
+
+def kill_tree_and_group(p: subprocess.Popen) -> None:
+    """Stop the retry, walk its ppid tree, SIGKILL its whole process group, then every tree member."""
+    os.kill(p.pid, signal.SIGSTOP)
+    tree, todo = [p.pid], [p.pid]
+    while todo:
+        kids = subprocess.run(["pgrep", "-P", str(todo.pop())], capture_output=True, text=True,
+                              check=False).stdout.split()
+        tree += [int(k) for k in kids]
+        todo += [int(k) for k in kids]
+    os.killpg(p.pid, signal.SIGKILL)
+    for q in tree:
+        try:
+            os.kill(q, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    p.communicate(timeout=20)
+
+
+def guard_procs(fake) -> list[int]:
+    """This test's idle guards that run (the guard's own bash; not a session watch)."""
+    out = subprocess.run(["ps", "-A", "-o", "pid=,command="], capture_output=True, text=True, check=False).stdout
+    ours = set(our_script_pids(fake))
+    found = []
+    for ln in out.splitlines():
+        pid, _, cmd = ln.strip().partition(" ")
+        if cmd.startswith(f"bash {GUARD} --zone ") and int(pid) in ours:
+            found.append(int(pid))
+    return found
+
+
+def key_pushes(fake) -> list[str]:
+    return [c for c in ssh_calls(fake) if c.endswith("--command=true")]
+
+
+def watchdog_hands_over(fake, firewall_warning: bool) -> None:
+    """After a kill at CREATED: the watchdog prints the CREATED line with the one guard, the session file names it, and
+    the README's watcher, as written, waits on that guard and ends on its token."""
+    wlog = watchdog_log(fake)
+    wait_for(lambda: any(CREATED_RE.match(ln) for ln in wlog.read_text().splitlines()), timeout=30)
+    m = next(CREATED_RE.match(ln) for ln in wlog.read_text().splitlines() if CREATED_RE.match(ln))
+    pid, log = int(m.group(3)), Path(m.group(4))
+    fake["pids"].append(pid)
+    s = session_vals(fake)
+    assert s.get("GUARD_PID") == str(pid) and s.get("GUARD_LOG") == str(log), s
+    text = (fake["home"] / "gcs-n51-session.env").read_text()
+    assert text.count("GUARD_PID=") == 1 and text.count("GUARD_LOG=") == 1, text
+    assert len(guard_starts(fake)) == 1 and retry_log(fake).count("GUARD-START zone=") == 1, retry_log(fake)
+    assert guard_procs(fake) == [pid]
+    assert "GUARD-START us-central1-a" in log.read_text()
+    assert ("FIREWALL-WARNING" in wlog.read_text()) is firewall_warning, wlog.read_text()
+    assert len(creates(fake)) == 1 and len(key_pushes(fake)) == 1
+    w = subprocess.Popen(["bash", "-c", watcher_command()], env={"PATH": "/usr/bin:/bin", "HOME": str(fake["home"])},
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        time.sleep(1.5)
+        assert w.poll() is None, w.communicate()  # the guard runs and has no token: the watcher waits on it
+        os.kill(pid, signal.SIGTERM)
+        out, err = w.communicate(timeout=30)
+    finally:
+        if w.poll() is None:
+            w.kill()
+    assert w.returncode == 0 and "GUARD-ABORTED zone=us-central1-a" in out, out + err
+    assert not (fake["home"] / ".gcs-n51-inflight").exists()
+
+
+# MAJOR-1: a kill before GUARD-START or during the firewall re-check left no GUARD_PID or GUARD_LOG and no CREATED line
+
+def test_a_kill_before_guard_start_ends_with_the_watchdogs_created_line_and_a_working_watcher(fake):
+    plan(fake, "ok")
+    (fake["state"] / "ssh_mode").write_text("vm")
+    (fake["state"] / "caffeinate_delay").write_text("2")  # the guard is launched but has not logged GUARD-START
+    p = start(fake, "--guard", "30", env=KILL_ENV)
+    wait_for(lambda: guard_starts(fake), timeout=20)
+    time.sleep(0.5)
+    assert "GUARD-START" not in retry_log(fake)
+    kill_tree_and_group(p)
+    watchdog_hands_over(fake, firewall_warning=False)
+
+
+def test_a_kill_during_the_firewall_recheck_ends_with_the_watchdogs_created_line_and_its_warning(fake):
+    plan(fake, "ok")
+    (fake["state"] / "ssh_mode").write_text("vm")
+    (fake["state"] / "fw_hang").write_text("2")  # the start check answers; the check at CREATED hangs, and later ones
+    p = start(fake, "--guard", "30", env={**KILL_ENV, "GCS_DESCRIBE_TIMEOUT_S": "3"})
+    wait_for(lambda: "GUARD-LAUNCHED" in retry_log(fake), timeout=20)
+    time.sleep(0.5)
+    kill_tree_and_group(p)
+    watchdog_hands_over(fake, firewall_warning=True)  # the cut-off check is not lost: it warns
+
+
+def test_the_guard_writes_its_own_pid_and_log_to_the_session_file_at_guard_start(fake):
+    plan(fake, "ok")
+    (fake["state"] / "ssh_mode").write_text("vm")
+    r = run(fake, "--guard", "30", env=KILL_ENV)
+    assert r.returncode == 0, r.stdout + r.stderr
+    m = created(r)
+    text = (fake["home"] / "gcs-n51-session.env").read_text()
+    assert text.count(f"GUARD_PID={m.group(3)}\n") == 1 and text.count(f"GUARD_LOG={m.group(4)}\n") == 1, text
+    assert f"--guard-log {m.group(4)}" in guard_starts(fake)[0]
+    assert "GUARD-SESSION zone=us-central1-a" in retry_log(fake)  # the guard's own line
+    os.kill(int(m.group(3)), signal.SIGTERM)
+    wait_guard(r)
+
+
+def test_the_readme_never_reads_an_empty_guard_log_as_guard_aborted():
+    sec = " ".join(readme_section(RETRY_SECTION).split())
+    for text in ("An empty `GUARD_LOG` or `GUARD_PID` is never `GUARD-ABORTED`", "~/.gcs-n51-created",
+                 "the `GUARD-START` line in `~/gcs-n51-retry.log`", "ls ~/gcs-n51-guard-*.log",
+                 "the guard appends its own GUARD_PID and GUARD_LOG to the session file at `GUARD-START`"):
+        assert text in sec, text
+
+
+# minor 1: the double-guard window (the guard forked, its pid not yet recorded)
+
+def test_a_kill_between_the_guard_fork_and_its_pid_record_never_starts_a_second_guard(fake):
+    plan(fake, "ok")
+    (fake["state"] / "ssh_mode").write_text("vm")
+    w = fake["bin"].parent / "wrap"
+    w.mkdir()
+    # the 2nd read of a gcs-retry-pid file (the guard's; the 1st is the watchdog's) is slowed: the kill lands there
+    _exe(w / "head", '#!/bin/bash\ncase "$*" in *gcs-retry-pid*) n=$(cat "$GCS_FAKE_DIR/pidread.n" 2>/dev/null '
+         '|| echo 0); n=$((n+1)); echo $n > "$GCS_FAKE_DIR/pidread.n"; if [ $n -eq 2 ]; then touch '
+         '"$GCS_FAKE_DIR/pidread.slow"; sleep 4; fi ;; esac\nexec /usr/bin/head "$@"\n')
+    p = start(fake, "--guard", "30", env={**KILL_ENV, "PATH": f"{w}:{fake['env']['PATH']}"})
+    wait_for(lambda: (fake["state"] / "pidread.slow").exists(), timeout=20)
+    kill_tree_and_group(p)
+    watchdog_hands_over(fake, firewall_warning=False)
+    assert "WATCHDOG-TAKEOVER" not in retry_log(fake)
+    keys = set(re.findall(r"--ssh-key-expiration=(\S+)", "\n".join(ssh_calls(fake))))
+    assert len(keys) == 1
+
+
+# minor 2: a kill before the watchdog exists left a stale lock
+
+def test_a_kill_during_the_first_firewall_check_leaves_no_stale_lock(fake):
+    (fake["state"] / "fw_hang").write_text("1")
+    p = start(fake, env=KILL_ENV)
+    wait_for(lambda: (fake["state"] / "hang.pids").exists(), timeout=20)
+    wpid = watchdog_pid(fake, timeout=5)  # it runs before the firewall check and the lock
+    kill_tree_and_group(p)
+    wait_for(lambda: not alive(wpid), timeout=20)
+    assert not (fake["home"] / ".gcs-n51-retry.lock").exists()
+    assert gate(fake) == "" and creates(fake) == []
+    (fake["state"] / "fw_hang").unlink()
+    r = run(fake)
+    assert r.returncode == 6 and "lock" not in r.stderr, r.stdout + r.stderr  # the go unused, a rerun is allowed
+
+
+# minor 5: on the CREATED-AFTER-ERROR path the VM may still be booting at the key push
+
+@pytest.mark.parametrize("boot", ["late", "never", "plain-create"])
+def test_created_after_error_waits_for_running_with_an_external_ip_before_the_key_push(boot, fake):
+    plan(fake, "ok" if boot == "plain-create" else "network+here@1")
+    if boot == "late":
+        plan(fake, "PROVISIONING,", "STAGING,", "RUNNING,", "RUNNING,203.0.113.7", kind="boot")
+    elif boot == "never":
+        (fake["state"] / "boot_default").write_text("PROVISIONING,\n")
+    (fake["state"] / "ssh_mode").write_text("marker-after-0")
+    t0 = time.monotonic()
+    r = run(fake, env={"GCS_MINUTE_S": "1", "GCS_RETRY_PAUSE_S": "0.1"})
+    assert r.returncode == 0, r.stdout + r.stderr
+    c = calls(fake)
+    reads = [i for i, x in enumerate(c) if x.startswith("compute instances describe ") and "natIP)" in x]
+    push = c.index(key_pushes(fake)[0])
+    if boot == "plain-create":
+        assert reads == []  # only the CREATED-AFTER-ERROR path waits
+    elif boot == "late":
+        assert len(reads) == 4 and reads[-1] < push, c
+        assert "VM-RUNNING zone=us-central1-a" in retry_log(fake)
+    else:
+        assert reads and reads[-1] < push and time.monotonic() - t0 >= 3  # 3 min, scaled
+        assert "VM-NOT-RUNNING zone=us-central1-a" in retry_log(fake)
+    assert "203.0.113.7" not in r.stdout + r.stderr + retry_log(fake)
+    wait_guard(r)
+
+
+# minor 6: the watchdog's wait checks that the pid still runs retry-create.sh
+
+def test_the_watchdog_waits_only_while_its_pid_runs_retry_create(fake):
+    other = subprocess.Popen(["sleep", "30"])
+    try:
+        t0 = time.monotonic()
+        r = subprocess.run(["bash", str(SCRIPT), "--watchdog-for", str(other.pid), "--in", str(fake["in"])], cwd=ROOT,
+                           env=fake["env"], capture_output=True, text=True, check=False, timeout=20)
+        assert time.monotonic() - t0 < 10 and other.poll() is None
+        assert r.returncode == 0 and "WATCHDOG-END" in r.stdout, r.stdout + r.stderr
+        assert calls(fake) == []
+    finally:
+        other.kill()
+        other.wait()
+
+
+# MAJOR-2: the VM's own deletion (step 7, or the cap) shows STOPPING first: never taken for a stop
+
+def stub_gcloud(tmp: Path, body: str) -> dict:
+    stub = tmp / "stub"
+    stub.mkdir(exist_ok=True)
+    _exe(stub / "gcloud", "#!/bin/bash\nprintf '%s\\n' \"$*\" >> \"$GCS_FAKE_DIR/stub.log\"\n" + body)
+    return stub
+
+
+@pytest.mark.parametrize("why", ["step7", "cap"])
+def test_the_session_watch_takes_a_stopping_vm_after_step7_or_the_cap_for_its_expected_deletion(why, fake, tmp_path):
+    plan(fake, "ok")
+    (fake["state"] / "ssh_mode").write_text("marker-after-0")
+    env = {"GCS_WATCH_POLL_S": "1"}
+    if why == "cap":
+        (fake["state"] / "ts").write_text(OLD_TS + "\n")  # made in 2020: its 4 h cap has passed
+        env["GCS_CAP_S"] = "14400"
+    pid, log = released(fake, run(fake, env=env))
+    if why == "step7":  # step 7's delete line, as written: its delete begins and the VM shows STOPPING
+        s7 = readme_section("Step 7: teardown (laptop)").split("```")[1].splitlines()
+        line = next(ln.strip() for ln in s7 if "instances delete $VM" in ln)
+        stub = stub_gcloud(tmp_path, 'echo STOPPING > "$GCS_FAKE_DIR/status"\n')
+        subprocess.run(["bash", "-c", line], env={"PATH": f"{stub}:/usr/bin:/bin", "HOME": str(fake["home"]),
+                                                  "GCS_FAKE_DIR": str(fake["state"])}, check=True, timeout=30)
+        assert "STEP7_AT" in session_vals(fake)
+        assert (fake["state"] / "stub.log").read_text().startswith("compute instances delete gcs-n51 ")
+    else:
+        (fake["state"] / "status").write_text("STOPPING\n")
+    wait_for(lambda: "VM-GONE-EXPECTED us-central1-a" in log.read_text(), timeout=10)
+    time.sleep(2.5)  # two more polls: still no delete of its own, logged once
+    assert deletes(fake) == [] and log.read_text().count("VM-GONE-EXPECTED") == 1 and alive(pid)
+    (fake["state"] / "instances").unlink()  # the deletion completes
+    wait_for(lambda: "VM-GONE us-central1-a" in log.read_text(), timeout=10)
+    wait_for(lambda: not alive(pid), timeout=10)
+    assert deletes(fake) == [] and "KEPT_DISK" not in session_vals(fake)
+
+
+def test_step7_deletes_a_kept_disk_and_checks_no_gcs_n51_disk_is_left(fake, tmp_path):
+    s7 = readme_section("Step 7: teardown (laptop)")
+    block = [ln.strip() for ln in s7.split("```")[1].splitlines()]
+    assert STEP7_DISK in block and STEP7_DISKS_LEFT in block
+    assert block.index(STEP7_DISK) < block.index(STEP7_DISKS_LEFT)
+    assert block.index(next(ln for ln in block if "instances delete $VM" in ln)) < block.index(STEP7_DISK)
+    stub = stub_gcloud(tmp_path, "")
+    env = {"PATH": f"{stub}:/usr/bin:/bin", "HOME": str(fake["home"]), "GCS_FAKE_DIR": str(fake["state"])}
+    sess = fake["home"] / "gcs-n51-session.env"
+    sess.write_text("ZONE=us-east4-c\nVM=gcs-n51\n")  # no disk kept: nothing to delete
+    subprocess.run(["bash", "-c", STEP7_DISK], env=env, check=True, timeout=30)
+    assert not (fake["state"] / "stub.log").exists()
+    sess.write_text("ZONE=us-east4-c\nVM=gcs-n51\nKEPT_DISK=gcs-n51\nKEPT_DISK_ZONE=us-east4-c\n")
+    subprocess.run(["bash", "-c", STEP7_DISK], env=env, check=True, timeout=30)
+    assert (fake["state"] / "stub.log").read_text() == "compute disks delete gcs-n51 --zone=us-east4-c --quiet\n"
+    flat = " ".join(s7.split())
+    # minor 7: what "was not found" means once the session watch or the cap deleted the VM
+    assert "was not found" in flat and "VM-STOPPED-DISK-KEPT" in flat and "the cloud cap" in flat
+
+
+def test_the_readme_documents_the_kept_disk_and_its_cost():
+    sec = " ".join(readme_section(RETRY_SECTION).split())
+    for text in ("VM-STOPPED-DISK-KEPT <zone>", "--keep-disks=boot", "KEPT_DISK", "KEPT_DISK_ZONE",
+                 "VM-GONE-EXPECTED <zone>", "STEP7_AT", "about $0.0137/h until step 7",
+                 '"Keep its disk (Recommended)"', "only if needed and within the go"):
+        assert text in sec, text
+    assert "VM-STOPPED-DELETED" not in sec
+
+
+def test_run_state_records_the_owners_answers_and_the_fourth_review():
+    text = (ROOT / "specs" / "N5.1-realvm" / "RUN-STATE.md").read_text()
+    flat = " ".join(text.split())
+    for answer, option in (
+            ("Yes, go stands (Recommended)", ("Same single session at the $2.90 cap, with the corrected worst case "
+                                              "recorded. It starts only after the fixes get a READY review.")),
+            ("Yes, that rule only (Recommended)", ("Only gcs-n51-ssh, only its source range, only during this "
+                                                   "session. Recorded in the compute log and RUN-STATE.")),
+            ("Keep its disk (Recommended)", ("Delete the VM but keep its disk, so the results can still be copied "
+                                             "off. Step 7 then deletes the disk. Extra cost: pennies.")),
+            ("Fix it first (Recommended)", None)):
+        assert f'"{answer}"' in flat, answer
+        if option:
+            assert f'"{option}"' in flat, option
+    assert "`gcloud compute firewall-rules update gcs-n51-ssh --source-ranges=<new IP>/32`" in flat
+    heads = [ln for ln in text.splitlines() if ln.startswith("#") and "answer" in ln.lower()]
+    assert heads and not any("Owner's go" in h for h in heads)  # never a go's identity (the script reads those)
+    assert "## Pre-run review of 4a3bce3 (2026-12-09)" in text
+    sec = " ".join(text.split("## Pre-run review of 4a3bce3 (2026-12-09)")[1].split("\n## ")[0].split())
+    for text_ in ("MAJOR-1", "MAJOR-2", "--keep-disks=boot", "VM-GONE-EXPECTED", "Tests first", "$0.0137/h"):
+        assert text_ in sec, text_

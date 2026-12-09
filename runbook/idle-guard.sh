@@ -3,12 +3,15 @@
 # go, the session watch. retry-create.sh starts the guard at CREATED by a double fork (perl forks, the child calls
 # setsid and execs `caffeinate -is bash runbook/idle-guard.sh ...`, the parent exits at once), so the guard is in its
 # own session and reparented to launchd at once, with its output in a fresh guard log:
-#   bash runbook/idle-guard.sh --zone ZONE --vm gcs-n51 (--created TS | --created-before STAMP) --guard MIN --key-exp KEY_EXP
+#   bash runbook/idle-guard.sh --zone ZONE --vm gcs-n51 (--created TS | --created-before STAMP) --guard MIN --key-exp KEY_EXP [--guard-log FILE]
 #   --created         the VM's creationTimestamp read at CREATED ('' if it could not be read: then it never deletes)
 #   --created-before  used only when no creationTimestamp could be read at all: the UTC time (YYYY-MM-DDTHH:MM:SSZ)
 #                     by which the VM existed (the create returned, or the retry saw it); it deletes only a VM whose
 #                     creationTimestamp is at or before that, plus 60 s of clock skew
 #   --key-exp         the session's ssh key expiry (UTC, YYYY-MM-DDTHH:MM:SSZ), passed to every ssh as --ssh-key-expiration
+#   --guard-log       this guard's own log (its stdout): at GUARD-START it appends GUARD_PID (its own pid) and GUARD_LOG
+#                     to ~/gcs-n51-session.env itself, so a retry killed before it could write them leaves a session
+#                     file the orchestrator's watcher can use (the review of 4a3bce3, MAJOR-1)
 #
 # For --guard minutes it checks over ssh, every GCS_GUARD_POLL_S seconds, for step 0's deadline file on the VM.
 # Found: it starts the session watch, then GUARD-RELEASED. Not found by then (ssh never working counts as not found):
@@ -30,10 +33,15 @@
 # the guard at GUARD-RELEASED by the same double fork under caffeinate -is, with its output in a fresh
 # ~/gcs-n51-watch-<UTC stamp>.log; the guard adds WATCH_PID and WATCH_LOG to ~/gcs-n51-session.env. It keeps the
 # laptop awake (pmset sleeps after 30 min idle on AC) and reads the VM's status every GCS_WATCH_POLL_S seconds: a
-# TERMINATED, STOPPING, STOPPED, SUSPENDING or SUSPENDED VM (a stop clears the 4 h cap, and the disk bills) is deleted
-# within one poll, under the same creationTimestamp check and delete tries. It ends with one token in its log:
+# TERMINATED, STOPPING, STOPPED, SUSPENDING or SUSPENDED VM (a stop clears the 4 h cap) is deleted within one poll,
+# under the same creationTimestamp check and delete tries, with its boot disk KEPT (`--keep-disks=boot`, the owner's
+# answer of 2026-12-09, "Keep its disk": the results can still be copied off; about $0.0137/h until step 7 deletes
+# it): the disk's name and zone go into the session file as KEPT_DISK and KEPT_DISK_ZONE before the delete. The VM's
+# own deletion shows STOPPING too: once step 7 has begun (its delete line writes STEP7_AT to the session file) or the
+# 4 h cap has passed (creationTimestamp + GCS_CAP_S, 60 s of skew), it is no stop: VM-GONE-EXPECTED <zone> (logged
+# once, nothing deleted) and the watch goes on until the VM is gone. It ends with one token in its log:
 #   VM-GONE <zone>                     exit 0  the VM is gone (step 7, or the cap): the laptop may sleep again
-#   VM-STOPPED-DELETED <zone>          exit 4  the VM had stopped: deleted
+#   VM-STOPPED-DISK-KEPT <zone>        exit 4  the VM had stopped: deleted, its boot disk kept (step 7 deletes it)
 #   SESSION-WATCH-REFUSED <zone>       exit 5  stopped, but not the VM saved at CREATED: nothing deleted
 #   SESSION-WATCH-DELETE-FAILED <zone> exit 1  stopped, and five deletes failed: delete it by hand now
 #   SESSION-WATCH-END <zone>           exit 0  GCS_WATCH_FOR_S (16200 s, 4.5 h) passed
@@ -43,7 +51,7 @@
 # (90), GCS_RETRY_PAUSE_S (10, between describe tries), GCS_DESCRIBE_FOR_S (300, how long describes are retried),
 # GCS_DELETE_PAUSE_S (120, between delete tries), GCS_DELETE_FOR_S (600, no new delete try after it),
 # GCS_DESCRIBE_TIMEOUT_S (60, each describe and list), GCS_DELETE_TIMEOUT_S (240, each delete), GCS_WATCH_POLL_S
-# (60), GCS_WATCH_FOR_S (16200). GCS_RETRY_LOG (default ~/gcs-n51-retry.log).
+# (60), GCS_WATCH_FOR_S (16200), GCS_CAP_S (14400, the VM's 4 h cap). GCS_RETRY_LOG (default ~/gcs-n51-retry.log).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -85,13 +93,13 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 
 usage() {
-  echo "usage: bash runbook/idle-guard.sh --zone ZONE --vm gcs-n51 (--created CREATION_TS | --created-before YYYY-MM-DDTHH:MM:SSZ) --guard MIN --key-exp KEY_EXP" >&2
+  echo "usage: bash runbook/idle-guard.sh --zone ZONE --vm gcs-n51 (--created CREATION_TS | --created-before YYYY-MM-DDTHH:MM:SSZ) --guard MIN --key-exp KEY_EXP [--guard-log FILE]" >&2
   echo "       bash runbook/idle-guard.sh --session-watch --zone ZONE --vm gcs-n51 (--created CREATION_TS | --created-before YYYY-MM-DDTHH:MM:SSZ)" >&2
   exit 2
 }
 bad() { echo "idle-guard.sh: $*" >&2; usage; }
 
-VM="" CREATED="-" CREATED_BEFORE="" GUARD="" KEY_EXP=""
+VM="" CREATED="-" CREATED_BEFORE="" GUARD="" KEY_EXP="" GUARD_LOG=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --zone) [ $# -ge 2 ] || bad "--zone needs a zone"; ZONE="$2"; shift ;;
@@ -100,6 +108,7 @@ while [ $# -gt 0 ]; do
     --created-before) [ $# -ge 2 ] || bad "--created-before needs a UTC time"; CREATED_BEFORE="$2"; shift ;;
     --guard) [ $# -ge 2 ] || bad "--guard needs minutes"; GUARD="$2"; shift ;;
     --key-exp) [ $# -ge 2 ] || bad "--key-exp needs a time"; KEY_EXP="$2"; shift ;;
+    --guard-log) [ $# -ge 2 ] || bad "--guard-log needs a file"; GUARD_LOG="$2"; shift ;;
     -h | --help) usage ;;
     *) bad "unknown argument: $1" ;;
   esac
@@ -142,7 +151,8 @@ DESCRIBE_TIMEOUT_S="${GCS_DESCRIBE_TIMEOUT_S:-60}"
 DELETE_TIMEOUT_S="${GCS_DELETE_TIMEOUT_S:-240}"
 WATCH_POLL_S="${GCS_WATCH_POLL_S:-60}"
 WATCH_FOR_S="${GCS_WATCH_FOR_S:-16200}"
-for v in "$MIN_S" "$SSH_TIMEOUT_S" "$DESCRIBE_TIMEOUT_S" "$DELETE_TIMEOUT_S" "$DESCRIBE_FOR_S" "$DELETE_FOR_S" "$WATCH_FOR_S"; do
+CAP_S="${GCS_CAP_S:-14400}"
+for v in "$MIN_S" "$SSH_TIMEOUT_S" "$DESCRIBE_TIMEOUT_S" "$DELETE_TIMEOUT_S" "$DESCRIBE_FOR_S" "$DELETE_FOR_S" "$WATCH_FOR_S" "$CAP_S"; do
   case "$v" in '' | *[!0-9]*) bad "GCS_MINUTE_S, the GCS_*_TIMEOUT_S and the GCS_*_FOR_S hooks must be whole seconds" ;; esac
 done
 for v in "$POLL_S" "$PAUSE_S" "$DELETE_PAUSE_S" "$WATCH_POLL_S"; do
@@ -259,15 +269,16 @@ is_ours() {
   [ -n "$e" ] && [ -n "$b" ] && [ "$e" -le $((b + 60)) ]
 }
 
-# delete_vm: up to 5 deletes, GCS_DELETE_PAUSE_S apart and none begun after GCS_DELETE_FOR_S, each confirmed with
-# instances list. 0: the list no longer shows the VM; 1: it still does, or cannot be read (fail closed).
+# delete_vm DISKS: up to 5 deletes (DISKS: --delete-disks=all for the guard, --keep-disks=boot for the session
+# watch), GCS_DELETE_PAUSE_S apart and none begun after GCS_DELETE_FOR_S, each confirmed with instances list. 0: the
+# list no longer shows the VM; 1: it still does, or cannot be read (fail closed).
 delete_vm() {
-  local tries=0 began listed
+  local disks="$1" tries=0 began listed
   began="$(date +%s)"
   while [ "$tries" -lt 5 ]; do
     tries=$((tries + 1))
     say "deleting $VM in $ZONE (try $tries of 5)"
-    with_timeout "$DELETE_TIMEOUT_S" gcloud compute instances delete "$VM" --zone="$ZONE" --delete-disks=all --quiet \
+    with_timeout "$DELETE_TIMEOUT_S" gcloud compute instances delete "$VM" --zone="$ZONE" "$disks" --quiet \
       || say "the delete returned an error or did not return within $DELETE_TIMEOUT_S s"
     listed=0
     vm_listed || listed=$?
@@ -279,9 +290,41 @@ delete_vm() {
   return 1
 }
 
+# expected_gone: 0 if a stopped-looking VM is its own deletion (WHY_GONE says which): step 7 has begun (STEP7_AT in
+# the session file), or the 4 h cap has passed (creationTimestamp, or --created-before, + GCS_CAP_S, 60 s of skew).
+WHY_GONE=""
+expected_gone() {
+  local e
+  if [ -n "$(sed -n 's/^STEP7_AT=//p' "$SESSION_FILE" 2> /dev/null | head -n 1)" ]; then
+    WHY_GONE="step 7 has begun (STEP7_AT in $SESSION_FILE)"
+    return 0
+  fi
+  if [ -n "$CREATED" ]; then
+    e="$(ts_epoch "$CREATED")"
+  else
+    e="$(date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "$CREATED_BEFORE" +%s 2> /dev/null || true)"
+  fi
+  if [ -n "$e" ] && [ "$(date +%s)" -ge $((e + CAP_S - 60)) ]; then
+    WHY_GONE="the 4 h cap has passed"
+    return 0
+  fi
+  return 1
+}
+
+# boot_disk: BOOT_DISK is the VM's boot disk name (its first disk); the VM's name if it cannot be read (the default).
+BOOT_DISK=""
+boot_disk() {
+  local f
+  f="$(mktemp "${TMPDIR:-/tmp}/gcs-watch-disk.XXXXXX")"
+  with_timeout "$DESCRIBE_TIMEOUT_S" gcloud compute instances describe "$VM" --zone="$ZONE" --format='value(disks[0].source.basename())' > "$f" 2> /dev/null || true
+  BOOT_DISK="$(head -n 1 "$f")"
+  rm -f "$f"
+  case "$BOOT_DISK" in '' | *[!a-z0-9-]*) BOOT_DISK="$VM" ;; esac
+}
+
 # ---- the session watch (after GUARD-RELEASED) -------------------------------------------------------------------
 if [ "$MODE" = watch ]; then
-  t0="$(date +%s)"
+  t0="$(date +%s)" expected=0
   log_line "SESSION-WATCH-START zone=$ZONE vm=$VM pid=$$ poll=${WATCH_POLL_S}s for=${WATCH_FOR_S}s"
   echo "SESSION-WATCH-START $ZONE"
   while :; do
@@ -297,16 +340,26 @@ if [ "$MODE" = watch ]; then
     rm -f "$out" "$err"
     case "$st" in
       TERMINATED | STOPPING | STOPPED | SUSPENDING | SUSPENDED)
-        say "session watch: the VM is $st: a stopped VM has no 4 h cap any more and its disk bills; deleting it now"
-        if ! is_ours "$ts"; then
-          echo "the VM is $st, but its creationTimestamp '${ts:-unreadable}' is not '${CREATED:-unreadable}' saved at CREATED: not deleting. Delete it by hand (README Step 7)" >&2
-          finish 5 SESSION-WATCH-REFUSED "the VM is $st, but its creationTimestamp '${ts:-unreadable}' does not match"
+        if expected_gone; then  # its own deletion (step 7, or the cap) shows STOPPING first: never taken for a stop
+          if [ "$expected" = 0 ]; then
+            expected=1
+            echo "VM-GONE-EXPECTED $ZONE: the VM is $st and $WHY_GONE: its own deletion, not a stop; nothing deleted, the watch goes on until it is gone"
+            log_line "VM-GONE-EXPECTED zone=$ZONE vm=$VM status=$st: $WHY_GONE; nothing deleted"
+          fi
+        else
+          say "session watch: the VM is $st: a stopped VM has no 4 h cap any more; deleting it now, its boot disk kept"
+          if ! is_ours "$ts"; then
+            echo "the VM is $st, but its creationTimestamp '${ts:-unreadable}' is not '${CREATED:-unreadable}' saved at CREATED: not deleting. Delete it by hand (README Step 7)" >&2
+            finish 5 SESSION-WATCH-REFUSED "the VM is $st, but its creationTimestamp '${ts:-unreadable}' does not match"
+          fi
+          boot_disk
+          printf 'KEPT_DISK=%s\nKEPT_DISK_ZONE=%s\n' "$BOOT_DISK" "$ZONE" >> "$SESSION_FILE"  # before the delete: step 7's
+          if delete_vm --keep-disks=boot; then
+            finish 4 VM-STOPPED-DISK-KEPT "the VM was $st (a stop clears the 4 h cap): deleted, its boot disk $BOOT_DISK kept in $ZONE (about \$0.0137/h until step 7 deletes it)"
+          fi
+          echo "five deletes did not remove the stopped VM: delete it by hand now (README Step 7)" >&2
+          finish 1 SESSION-WATCH-DELETE-FAILED "the VM is $st and 5 deletes did not remove it (or the list cannot be read)"
         fi
-        if delete_vm; then
-          finish 4 VM-STOPPED-DELETED "the VM was $st (a stop clears the 4 h cap and the disk bills): deleted"
-        fi
-        echo "five deletes did not remove the stopped VM: delete it by hand now (README Step 7)" >&2
-        finish 1 SESSION-WATCH-DELETE-FAILED "the VM is $st and 5 deletes did not remove it (or the list cannot be read)"
         ;;
     esac
     [ $(($(date +%s) - t0)) -lt "$WATCH_FOR_S" ] || finish 0 SESSION-WATCH-END "$WATCH_FOR_S s passed: nothing keeps the laptop awake now"
@@ -339,6 +392,10 @@ start_watch() {
 start="$(date +%s)"
 deadline=$((start + GUARD * MIN_S))
 say "idle guard: $GUARD min for step 0's marker $MARKER on $VM in $ZONE (checked every ${POLL_S} s over ssh)"
+if [ -n "$GUARD_LOG" ]; then  # its own pid and log, so the session file names it even if the retry was killed
+  printf 'GUARD_PID=%s\nGUARD_LOG=%s\n' "$$" "$GUARD_LOG" >> "$SESSION_FILE"
+  log_line "GUARD-SESSION zone=$ZONE pid=$$ log=$GUARD_LOG: GUARD_PID and GUARD_LOG are in $SESSION_FILE"
+fi
 log_line "GUARD-START zone=$ZONE vm=$VM created=${CREATED:-unreadable}${CREATED_BEFORE:+ created-before=$CREATED_BEFORE} window=${GUARD}min pid=$$"
 echo "GUARD-START $ZONE"
 reached=0
@@ -389,7 +446,7 @@ if ! is_ours "$current"; then
 fi
 
 say "guard: $why: deleting $VM in $ZONE"
-if delete_vm; then
+if delete_vm --delete-disks=all; then
   finish 4 IDLE-DELETED "$why"
 fi
 echo "five deletes did not remove the VM: delete it by hand now (README Step 7); its 4 h cap is the outer bound" >&2

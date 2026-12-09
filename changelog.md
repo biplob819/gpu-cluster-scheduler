@@ -125,6 +125,16 @@
   read before the lock, the guard retries describes for 5 min and deletes 5 times over 10 min, test hooks are refused
   in a real run, the key is pushed once at CREATED, step 0's laptop line has a single-quoted `--command`, one-line
   start command, cost "about $0.26 typical, about $0.75 at worst", shellcheck-clean.
+- 2026-12-09: fourth pre-run review of 4a3bce3 (READY), findings fixed (L-23). The guard writes its own GUARD_PID and
+  GUARD_LOG to the session file at GUARD-START; the guard's pid is recorded in the inflight file before it may run;
+  the inflight file stays until the CREATED line, and after a kill at CREATED the watchdog prints that line itself
+  (with FIREWALL-WARNING if the re-check was cut off). The watchdog starts before the lock and waits only while its pid
+  runs retry-create.sh. The session watch deletes a stopped VM with `--keep-disks=boot` (the owner's "Keep its disk"),
+  records KEPT_DISK, and takes STOPPING after step 7 began or the cap passed for the VM's own deletion
+  (VM-GONE-EXPECTED); step 7 deletes the kept disk and checks no gcs-n51 disk is left. After CREATED-AFTER-ERROR the
+  key push waits up to 3 min for RUNNING with an external IP. README: an empty GUARD_LOG is never GUARD-ABORTED, the
+  firewall update cites the owner's approval and limits, "was not found" after the watch or the cap. The owner's four
+  answers of 2026-12-09 are recorded in RUN-STATE.
 
 ## [N3.1] Scheduling policies
 
