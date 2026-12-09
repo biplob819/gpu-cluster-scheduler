@@ -1786,9 +1786,12 @@ def test_the_readme_small_fixes_are_in_place():
     readme = (ROOT / "runbook" / "README.md").read_text()
     flat = " ".join(readme.split())
     assert "MYIP=$(curl -4 -fsS https://ifconfig.me)" in readme  # an IPv4 for a /32 rule, not an IPv6
-    for line in readme.splitlines():  # every gcloud ssh and scp gives its key a short life
+    for line in readme.splitlines():  # every gcloud ssh and scp gives its key one fixed, short life (M5, d3f09df)
         if re.match(r"\s*gcloud compute (ssh|scp) ", line):
-            assert "--ssh-key-expire-after=8h" in line, line
+            assert '--ssh-key-expiration="$KEY_EXP"' in line and "--ssh-key-expire-after" not in line, line
+    launch = readme_section("Launch")
+    assert 'KEY_EXP="$(date -u -v+8H +%Y-%m-%dT%H:%M:%SZ)"' in launch
+    assert launch.index("KEY_EXP=") < launch.index("> ~/gcs-n51-session.env")
     assert "-i ~/.ssh/google_compute_engine" in readme and "user name gcloud prints" in flat
     assert "Welcome page" in flat and "Activate" in flat
     assert "https://cloud.google.com/compute/docs/regions-zones/gpu-regions-zones" in readme
@@ -2456,7 +2459,7 @@ def test_the_fallback_step_sets_vm_and_saves_range_and_step0_checks_processes_an
                          env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}, capture_output=True, text=True,
                          check=True, timeout=30).stdout
     assert out == "gcs-n51 10.10.1.0/24\n"
-    assert 'pgrep -fl "compute instances create"' in flat
+    assert 'pgrep -fl "compute instances [c]reate"' in flat  # never matches its own command line (d3f09df review)
     assert 'gcloud compute operations list --filter="operationType=insert AND status!=DONE"' in flat
     assert "does not cancel an insert already sent to the server" in flat
     assert "it is the session: do not launch a fallback" in flat

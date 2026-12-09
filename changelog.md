@@ -94,6 +94,16 @@
   only) and prints `IDLE-DELETED <zone>`; marker seen, `GUARD-RELEASED`. README section "Retry for capacity (laptop,
   unattended)" with the rule that the orchestrator asks the owner no question while a paid retry or guard runs.
   Tests against a fake gcloud in `tests/test_n51_retry.py`.
+- 2026-12-09: pre-run review of d3f09df (NOT READY) fixes (L-20). B1: the guard is `runbook/idle-guard.sh`, started
+  detached by `retry-create.sh` under `nohup caffeinate -is` at `CREATED`; the retry prints `CREATED <zone> IN=<dir>
+  GUARD-PID=<pid> GUARD-LOG=<file>` and exits 0 at once, and the guard writes its terminal tokens to its own log, which
+  the README's watcher waits on. B2: one session per go, in the README and RUN-STATE, enforced by
+  `~/.gcs-n51-created` and `--new-go`. M1: retried timestamp read, describe (`GONE`) and delete (confirmed). M2:
+  `GUARD-ABORTED` from the guard's EXIT trap. M3: caffeinate; the laptop stays open and on power. M4:
+  `CREATED-AFTER-ERROR`. M5: one `KEY_EXP` per session, `--ssh-key-expiration` on every ssh and scp. M6: the G x
+  minute timing test and a fake pgrep. Minors: the guard's delete zone in us-east4-c, the quota regex, pgrep exit
+  codes, `[c]reate` patterns, the cost wording, step 0 before apt jobs and cloud-init, `LAUNCH-CHECK-OK` /
+  `LAUNCH-CHECK-WRONG`, the stale session file.
 
 ## [N3.1] Scheduling policies
 

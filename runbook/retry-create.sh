@@ -1,55 +1,72 @@
 #!/usr/bin/env bash
-# Laptop only: retry the Launch create over the 11 D-27 zones until one has capacity, then guard the new VM (L-19).
-# Run it with bash (macOS bash 3.2 is enough), with your own gcloud credentials, from the repo root:
-#   bash runbook/retry-create.sh --in DIR [--every MIN] [--hours H] [--guard MIN]
-#   --in DIR     a fresh, empty, durable folder: the launch record goes there (it becomes the session's IN)
-#   --every MIN  minutes between rounds (default 15)
-#   --hours H    stop after H hours without capacity (default 8)
-#   --guard MIN  the idle guard's window after CREATED (default 20)
+# Laptop only: retry the Launch create over the 11 D-27 zones until one has capacity, then hand the new VM to the
+# idle guard and exit at once (L-19, L-20). Run it with bash (macOS bash 3.2 is enough), with your own gcloud
+# credentials, from the repo root, as a background task of the orchestrating session, under caffeinate:
+#   caffeinate -is bash runbook/retry-create.sh --in DIR [--every MIN] [--hours H] [--guard MIN] [--new-go YYYY-MM-DD]
+#   --in DIR      a fresh, empty, durable folder: the launch record goes there (it becomes the session's IN)
+#   --every MIN   minutes between rounds (default 15)
+#   --hours H     stop after H hours without capacity (default 8)
+#   --guard MIN   the idle guard's window after CREATED (default 20)
+#   --new-go DATE the date of a new owner's go, recorded in RUN-STATE under an "Owner's go" heading (see below)
+#
+# One session per go: it refuses to start while ~/.gcs-n51-created exists (written at CREATED: ZONE, CREATED stamp,
+# GO date). --new-go overrides only if RUN-STATE.md has an "Owner's go" heading with that date and the date is newer
+# than the file's GO. Without --new-go the GO date is the newest "Owner's go" heading date in RUN-STATE.md.
 #
 # Each round tries the D-27 zones in order with the README's create command unchanged (every cost-guard flag) and
 # that region's subnet. Before EVERY create it stops if a gcs-n51 instance exists, an insert operation is not DONE,
-# or another `compute instances create` is running; one copy at a time (a lock dir in $HOME). A stockout or
-# resource-exhausted error moves on to the next zone; any other error stops the retry.
-# On success: ~/gcs-n51-session.env (ZONE, VM, REGION, SUBNET), DIR/launch-check.yaml, and `CREATED <zone>`.
-# Then the idle guard, at once: for --guard minutes it checks over ssh for step 0's deadline file on the VM. Found:
-# `GUARD-RELEASED`, exit 0. Not found by then (ssh never working counts as not found): it deletes the VM, but only if
-# its creationTimestamp is still the one saved at CREATED, logs why in ~/gcs-n51-retry.log, prints
-# `IDLE-DELETED <zone>`. The VM's own 4 h DELETE cap stays the outer bound.
+# or another `compute instances [c]reate` is running (pgrep: 0 stop, 1 go on, else error); one copy at a time (a lock
+# dir in $HOME). A stockout or resource-exhausted error (not a quota error) moves on to the next zone. Any other
+# error: for up to 2 min it polls instances list and pending inserts; a gcs-n51 in that zone created after the try
+# began is CREATED-AFTER-ERROR and taken as created, else it stops. The same check runs once more before NO-CAPACITY.
 #
-# Exit: 0 guard released; 1 unexpected error (retry stopped); 2 usage; 3 stopped before a create (a VM exists, an
-# insert is pending, another create or retry runs); 4 IDLE-DELETED; 5 the guard would not delete (creationTimestamp
-# differs or unreadable); 6 no capacity within --hours.
-# Test hooks (seconds): GCS_MINUTE_S (one minute, default 60), GCS_GUARD_POLL_S (default 30), GCS_SSH_TIMEOUT_S
-# (default 90). The log file is GCS_RETRY_LOG (default ~/gcs-n51-retry.log).
+# At CREATED: ~/.gcs-n51-created, ~/gcs-n51-session.env (ZONE, VM, REGION, SUBNET, KEY_EXP; any older one is
+# overwritten), the creationTimestamp (up to 5 reads), DIR/launch-check.yaml and LAUNCH-CHECK-OK or LAUNCH-CHECK-WRONG.
+# Then runbook/idle-guard.sh starts as its own detached process (nohup caffeinate -is, output in a fresh
+# ~/gcs-n51-guard-<UTC stamp>.log) and, once it has logged GUARD-START, this prints
+#   CREATED <zone> IN=<dir> GUARD-PID=<pid> GUARD-LOG=<file>
+# and exits 0 at once: the background task's completion is the orchestrator's CREATED signal. The guard's terminal
+# tokens go to that log (runbook/idle-guard.sh).
+#
+# Exit: 0 CREATED (the guard runs on); 1 unexpected error (retry stopped; CREATED-UNGUARDED if the guard did not
+# start); 2 usage; 3 stopped before a create (a VM exists, an insert is pending, another create or retry runs, or no
+# go is left); 6 no capacity within --hours.
+# Test hooks (seconds): GCS_MINUTE_S (one minute, default 60), GCS_RETRY_PAUSE_S (10), GCS_GUARD_START_S (10); the
+# guard's own in runbook/idle-guard.sh. GCS_RETRY_LOG (default ~/gcs-n51-retry.log), GCS_RUN_STATE (default
+# specs/N5.1-realvm/RUN-STATE.md).
 set -euo pipefail
 
+HERE="$(cd "$(dirname "$0")" && pwd)"
 VM=gcs-n51
 ZONES="us-central1-a us-central1-b us-central1-c us-east4-a us-east4-c us-east1-b us-east1-c us-east1-d us-west1-a us-west1-b us-west1-c"
-MARKER=/var/lib/gcs-runbook/deadline
 LAUNCH_FORMAT="yaml(creationTimestamp,machineType,zone,status,scheduling.automaticRestart,scheduling.instanceTerminationAction,scheduling.maxRunDuration,scheduling.onHostMaintenance,scheduling.provisioningModel,shieldedInstanceConfig.enableSecureBoot,resourceStatus.scheduling.terminationTimestamp)"
 SESSION_FILE="$HOME/gcs-n51-session.env"
+CREATED_FILE="$HOME/.gcs-n51-created"
 LOG="${GCS_RETRY_LOG:-$HOME/gcs-n51-retry.log}"
 LOCK="$HOME/.gcs-n51-retry.lock"
+RUN_STATE="${GCS_RUN_STATE:-$HERE/../specs/N5.1-realvm/RUN-STATE.md}"
 MIN_S="${GCS_MINUTE_S:-60}"
-POLL_S="${GCS_GUARD_POLL_S:-30}"
-SSH_TIMEOUT_S="${GCS_SSH_TIMEOUT_S:-90}"
+PAUSE_S="${GCS_RETRY_PAUSE_S:-10}"
+GUARD_START_S="${GCS_GUARD_START_S:-10}"
+SLACK_S=60  # clock skew allowed when telling whether a VM was created after a try began
 
 usage() {
-  echo "usage: bash runbook/retry-create.sh --in DIR [--every MIN] [--hours H] [--guard MIN]" >&2
+  echo "usage: bash runbook/retry-create.sh --in DIR [--every MIN] [--hours H] [--guard MIN] [--new-go YYYY-MM-DD]" >&2
   echo "  defaults: --every 15 --hours 8 --guard 20 (runbook/README.md, Retry for capacity)" >&2
   exit 2
 }
 bad() { echo "retry-create.sh: $*" >&2; usage; }
 whole() { case "$2" in '' | *[!0-9]*) bad "$1 must be a whole number, got '$2'" ;; esac; [ "$2" -ge 1 ] || bad "$1 must be at least 1"; }
+is_date() { case "$1" in [0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]) return 0 ;; esac; return 1; }
 
-IN="" EVERY=15 HOURS=8 GUARD=20
+IN="" EVERY=15 HOURS=8 GUARD=20 NEW_GO=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --in) [ $# -ge 2 ] || bad "--in needs a folder"; IN="$2"; shift ;;
     --every) [ $# -ge 2 ] || bad "--every needs minutes"; EVERY="$2"; shift ;;
     --hours) [ $# -ge 2 ] || bad "--hours needs hours"; HOURS="$2"; shift ;;
     --guard) [ $# -ge 2 ] || bad "--guard needs minutes"; GUARD="$2"; shift ;;
+    --new-go) [ $# -ge 2 ] || bad "--new-go needs a date"; NEW_GO="$2"; shift ;;
     -h | --help) usage ;;
     *) bad "unknown argument: $1" ;;
   esac
@@ -57,11 +74,14 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$IN" ] || bad "--in DIR is required"
 whole --every "$EVERY"; whole --hours "$HOURS"; whole --guard "$GUARD"
-for v in "$MIN_S" "$POLL_S" "$SSH_TIMEOUT_S"; do
-  case "$v" in '' | *[!0-9]*) bad "GCS_MINUTE_S, GCS_GUARD_POLL_S and GCS_SSH_TIMEOUT_S must be whole seconds" ;; esac
+[ -z "$NEW_GO" ] || is_date "$NEW_GO" || bad "--new-go must be YYYY-MM-DD, got '$NEW_GO'"
+case "$MIN_S" in '' | *[!0-9]*) bad "GCS_MINUTE_S must be whole seconds" ;; esac
+for v in "$PAUSE_S" "$GUARD_START_S"; do
+  case "$v" in '' | *[!0-9.]*) bad "GCS_RETRY_PAUSE_S and GCS_GUARD_START_S must be seconds" ;; esac
 done
 [ -d "$IN" ] || bad "--in $IN is not a folder (make a fresh, empty one)"
 [ -z "$(ls -A "$IN")" ] || bad "--in $IN is not empty: it would hold this launch's record (use a fresh folder)"
+IN="$(cd "$IN" && pwd)"
 
 say() { printf '==> %s\n' "$*"; }
 utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }
@@ -72,121 +92,136 @@ stop() {  # stop CODE WHY
   exit "$1"
 }
 
-if ! mkdir "$LOCK" 2> /dev/null; then
-  stop 3 "another retry-create.sh holds the lock $LOCK; if none runs (pgrep -fl retry-create.sh), remove it with rmdir"
+# ---- one session per go (B2): before anything else ------------------------------------------------------------
+go_headings() { grep -E "^#{1,6} .*Owner's go" "$RUN_STATE" 2> /dev/null || true; }
+[ -f "$RUN_STATE" ] || stop 3 "RUN-STATE not found at $RUN_STATE: no owner's go can be checked"
+if [ -n "$NEW_GO" ]; then
+  go_headings | grep -q -- "$NEW_GO" \
+    || stop 3 "--new-go $NEW_GO: RUN-STATE ($RUN_STATE) has no \"Owner's go\" heading with that date; record the owner's go there first"
+  GO_DATE="$NEW_GO"
+else
+  GO_DATE="$(go_headings | { grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}' || true; } | sort | tail -n 1)"
+  [ -n "$GO_DATE" ] || stop 3 "RUN-STATE ($RUN_STATE) has no \"Owner's go\" heading with a date: no session is approved"
 fi
-trap 'rmdir "$LOCK" 2> /dev/null || true' EXIT
+if [ -e "$CREATED_FILE" ]; then
+  used="$(sed -n 's/^GO=//p' "$CREATED_FILE" | head -n 1)"
+  if [ -z "$NEW_GO" ]; then
+    stop 3 "$CREATED_FILE exists: a CREATED already used the go of ${used:-unknown date} ($(tr '\n' ' ' < "$CREATED_FILE")). Run again only with --new-go <YYYY-MM-DD> for a newer owner's go recorded in RUN-STATE"
+  fi
+  is_date "$used" || stop 3 "$CREATED_FILE has no readable GO date: cannot tell whether --new-go $NEW_GO is newer; ask the owner"
+  [[ "$NEW_GO" > "$used" ]] || stop 3 "--new-go $NEW_GO is not newer than the go already used ($used, in $CREATED_FILE)"
+  log_line "NEW-GO $NEW_GO (the go of $used was used by the CREATED in $CREATED_FILE)"
+fi
+
+if ! mkdir "$LOCK" 2> /dev/null; then
+  stop 3 "another retry-create.sh holds the lock $LOCK; if none runs (pgrep -fl retry-[c]reate.sh), remove it with rmdir"
+fi
+CREATED_ZONE="" GUARD_STARTED=0
+on_exit() {
+  local rc=$?
+  rmdir "$LOCK" 2> /dev/null || true
+  if [ -n "$CREATED_ZONE" ] && [ "$GUARD_STARTED" = 0 ]; then
+    echo "CREATED-UNGUARDED $CREATED_ZONE: the VM exists and no guard runs; delete it by hand (README Step 7)"
+    log_line "CREATED-UNGUARDED zone=$CREATED_ZONE vm=$VM exit=$rc: delete it by hand (README Step 7)" || true
+  fi
+}
+trap on_exit EXIT
 
 region_of() { echo "${1%-*}"; }
 subnet_of() {
   if [ "$1" = us-central1 ]; then echo gcs-n51-subnet; else echo "gcs-n51-subnet-$1"; fi
 }
 
+# ts_epoch TS: a creationTimestamp (2026-12-09T05:10:00.000-08:00 or ...Z) as epoch seconds; empty if unreadable.
+ts_epoch() {
+  local t="$1" base off
+  base="${t:0:19}"
+  case "$t" in
+    *Z) off="+0000" ;;
+    *[+-][0-9][0-9]:[0-9][0-9]) off="${t: -6}"; off="${off%:*}${off#*:}" ;;
+    *) return 0 ;;
+  esac
+  date -j -u -f '%Y-%m-%dT%H:%M:%S%z' "$base$off" +%s 2> /dev/null || true
+}
+
+# find_new_vm ZONE SINCE: sets FOUND to new (a gcs-n51 in ZONE, or in any D-27 zone if ZONE is empty, created at or
+# after SINCE less the slack), other (a gcs-n51 that is not that), none, or unknown (the list failed); FOUND_ZONE.
+FOUND="" FOUND_ZONE=""
+find_new_vm() {
+  local want="$1" since="$2" out name z ts e
+  FOUND=none FOUND_ZONE=""
+  if ! out="$(gcloud compute instances list --filter="name=$VM" --format='value(name,zone.basename(),creationTimestamp)' 2> /dev/null)"; then
+    FOUND=unknown
+    return 0
+  fi
+  [ -n "$out" ] || return 0
+  FOUND=other
+  while IFS="$(printf '\t')" read -r name z ts; do
+    [ "$name" = "$VM" ] || continue
+    case " $ZONES " in *" $z "*) ;; *) continue ;; esac
+    [ -z "$want" ] || [ "$z" = "$want" ] || continue
+    e="$(ts_epoch "$ts")"
+    if [ -n "$e" ] && [ "$e" -ge $((since - SLACK_S)) ]; then
+      FOUND=new FOUND_ZONE="$z"
+      return 0
+    fi
+  done <<< "$out"
+}
+
 # The three checks before every create (README, Fallback region, step 0). Any doubt stops the retry.
 precheck() {
-  local vms ops
+  local vms ops rc=0
   vms="$(gcloud compute instances list --filter="name=$VM" --format='value(name,zone)')" \
     || stop 1 "gcloud compute instances list failed: cannot tell whether a $VM VM exists"
-  [ -z "$vms" ] || stop 3 "a $VM instance exists ($(echo "$vms" | tr '\t\n' '  ')): it is the session; no new create"
+  [ -z "$vms" ] || stop 3 "a $VM instance exists ($(echo "$vms" | tr '\t\n' '  ')): it is the session; no new create. If this retry made it, it is UNGUARDED: delete it by hand (README Step 7)"
   ops="$(gcloud compute operations list --filter='operationType=insert AND status!=DONE' --format='value(name,targetLink)')" \
     || stop 1 "gcloud compute operations list failed: cannot tell whether an insert is pending"
   [ -z "$ops" ] || stop 3 "an insert operation is not DONE ($(echo "$ops" | tr '\t\n' '  ')): wait for it, then check instances list"
-  if pgrep -f 'compute instances create' > /dev/null 2>&1; then
-    stop 3 "another 'gcloud compute instances create' is running (pgrep -fl 'compute instances create')"
-  fi
+  pgrep -f 'compute instances [c]reate' > /dev/null 2>&1 || rc=$?
+  case "$rc" in
+    0) stop 3 "another 'gcloud compute instances create' is running (pgrep -fl 'compute instances [c]reate')" ;;
+    1) ;;
+    *) stop 1 "pgrep failed (exit $rc): cannot tell whether another create is running" ;;
+  esac
 }
 
-# with_timeout SECS CMD...: run CMD, killed after SECS seconds (returns 124 then). macOS has no timeout(1).
-with_timeout() {
-  local limit=$(($1 * 10)) waited=0 pid
-  shift
-  "$@" &
-  pid=$!
-  while kill -0 "$pid" 2> /dev/null; do
-    if [ "$waited" -ge "$limit" ]; then
-      kill "$pid" 2> /dev/null || true
-      wait "$pid" 2> /dev/null || true
-      return 124
-    fi
-    sleep 0.1
-    waited=$((waited + 1))
-  done
-  wait "$pid"
-}
-
-# marker_state ZONE: present | absent (ssh worked, no marker) | unreachable
-marker_state() {
-  local out
-  out="$(mktemp "${TMPDIR:-/tmp}/gcs-retry-ssh.XXXXXX")"
-  with_timeout "$SSH_TIMEOUT_S" gcloud compute ssh "$VM" --zone="$1" --quiet --ssh-key-expire-after=8h \
-    --ssh-flag=-oConnectTimeout=20 \
-    --command="test -f $MARKER && echo GCS-MARKER-PRESENT || echo GCS-MARKER-ABSENT" > "$out" 2>&1 || true
-  if grep -q '^GCS-MARKER-PRESENT' "$out"; then
-    echo present
-  elif grep -q '^GCS-MARKER-ABSENT' "$out"; then
-    echo absent
-  else
-    echo unreachable
-  fi
-  rm -f "$out"
-}
-
-# guard ZONE CREATED_TS: never returns.
-guard() {
-  local zone="$1" saved="$2" start deadline now left nap state reached=0 why current
-  start="$(date +%s)"
-  deadline=$((start + GUARD * MIN_S))
-  say "idle guard: $GUARD min for step 0's marker $MARKER on $VM in $zone (checked every ${POLL_S} s over ssh)"
-  log_line "GUARD-START zone=$zone vm=$VM created=$saved window=${GUARD}min"
+# after_error ZONE SINCE RC: a create failed with an error that is not a stockout. Poll for up to 2 min for a VM the
+# error hid; returns if one landed in ZONE (CREATED-AFTER-ERROR), stops otherwise.
+after_error() {
+  local zone="$1" since="$2" rc="$3" until_t ops=""
+  until_t=$(($(date +%s) + 2 * MIN_S))
+  say "the create in $zone failed (exit $rc), not a stockout: checking for up to 2 min that no VM landed anyway"
   while :; do
-    state="$(marker_state "$zone")"
-    case "$state" in
-      present)
-        log_line "GUARD-RELEASED zone=$zone vm=$VM created=$saved: the step-0 marker is on the VM"
-        echo GUARD-RELEASED
-        exit 0
+    find_new_vm "$zone" "$since"
+    case "$FOUND" in
+      new)
+        log_line "CREATED-AFTER-ERROR zone=$zone vm=$VM: the create returned exit $rc but the VM landed"
+        echo "CREATED-AFTER-ERROR $zone"
+        return 0
         ;;
-      absent) reached=1 ;;
+      other)
+        stop 1 "the create in $zone failed (exit $rc) and a $VM VM exists that is not this try's ($(gcloud compute instances list --filter="name=$VM" --format='value(name,zone)' 2> /dev/null | tr '\t\n' '  ')): it is UNGUARDED; check it and delete it by hand if it is ours (README Step 7)"
+        ;;
     esac
-    say "guard: marker $state"
-    now="$(date +%s)"
-    [ "$now" -le "$deadline" ] || break  # past it, not at it: whole seconds must never cut the window short
-    left=$((deadline - now + 1))
-    nap="$POLL_S"
-    [ "$nap" -le "$left" ] || nap="$left"
-    sleep "$nap"
+    ops="$(gcloud compute operations list --filter='operationType=insert AND status!=DONE' --format='value(name,targetLink)' 2> /dev/null || echo 'operations list failed')"
+    [ "$(date +%s)" -lt "$until_t" ] || break
+    sleep "$PAUSE_S"
   done
-  if [ "$reached" -eq 1 ]; then
-    why="the step-0 marker $MARKER was not on the VM after $GUARD min"
-  else
-    why="ssh to the VM never worked within $GUARD min, so the step-0 marker was never seen"
+  if [ -n "$ops" ] || [ "$FOUND" = unknown ]; then
+    stop 1 "the create in $zone failed (exit $rc); after 2 min an insert is still not DONE or the checks fail (${ops:-instances list failed}): a VM may still land UNGUARDED. Check gcloud compute instances list --filter=name=$VM by hand and delete it (README Step 7)"
   fi
-  current="$(gcloud compute instances describe "$VM" --zone="$zone" --format='value(creationTimestamp)' 2> /dev/null || true)"
-  if [ -z "$current" ] || [ "$current" != "$saved" ]; then
-    echo "the VM's creationTimestamp is '${current:-unreadable}', not '$saved' saved at CREATED: not deleting a VM this run did not create. Check by hand: gcloud compute instances list --filter=name=$VM" >&2
-    log_line "GUARD-REFUSED zone=$zone vm=$VM saved=$saved now=${current:-unreadable}: $why, but the creationTimestamp does not match"
-    echo "GUARD-REFUSED $zone"
-    exit 5
-  fi
-  say "guard: $why: deleting $VM in $zone"
-  if ! gcloud compute instances delete "$VM" --zone="$zone" --delete-disks=all --quiet; then
-    log_line "GUARD-DELETE-FAILED zone=$zone vm=$VM created=$saved: $why"
-    echo "the delete failed: delete it by hand now (README, Step 7); its 4 h cap is the outer bound" >&2
-    exit 1
-  fi
-  log_line "IDLE-DELETED zone=$zone vm=$VM created=$saved: $why"
-  echo "IDLE-DELETED $zone"
-  exit 4
+  stop 1 "the create in $zone failed with an error that is not a stockout (exit $rc; output above); no $VM landed in 2 min"
 }
 
-# try_create ZONE: sets RESULT to created or stockout; exits on any other error.
+# try_create ZONE: sets RESULT to created or stockout; exits on any other error unless the VM landed anyway.
 RESULT=""
 try_create() {
-  local zone="$1" region subnet out rc=0 vms
+  local zone="$1" region subnet out rc=0 began
   region="$(region_of "$zone")"
   subnet="$(subnet_of "$region")"
   out="$(mktemp "${TMPDIR:-/tmp}/gcs-retry-create.XXXXXX")"
   say "create $VM in $zone (subnet $subnet)"
+  began="$(date +%s)"
   gcloud compute instances create "$VM" \
     --zone="$zone" \
     --machine-type=g2-standard-4 \
@@ -199,7 +234,7 @@ try_create() {
     --no-service-account --no-scopes > "$out" 2>&1 || rc=$?
   sed 's/^/    /' "$out"
   if [ "$rc" -ne 0 ]; then
-    if ! grep -Eq 'QUOTA_EXCEEDED|[Qq]uota .* exceeded' "$out" \
+    if ! grep -Eq 'QUOTA_EXCEEDED|[Qq]uota.*exceeded' "$out" \
       && grep -Eq 'ZONE_RESOURCE_POOL_EXHAUSTED|STOCKOUT|RESOURCE_EXHAUSTED|[Rr]esource pool exhausted|does not have enough resources available' "$out"; then
       rm -f "$out"
       log_line "STOCKOUT zone=$zone"
@@ -207,22 +242,66 @@ try_create() {
       return 0
     fi
     rm -f "$out"
-    vms="$(gcloud compute instances list --filter="name=$VM" --format='value(name,zone)' 2> /dev/null || true)"
-    if [ -n "$vms" ]; then
-      echo "a $VM VM exists after the failed create ($(echo "$vms" | tr '\t\n' '  ')): it is NOT guarded; delete it by hand (README, Step 7) or its 4 h cap deletes it" >&2
-    fi
-    stop 1 "the create in $zone failed with an error that is not a stockout (exit $rc; output above)"
+    after_error "$zone" "$began" "$rc"
+  else
+    rm -f "$out"
   fi
-  rm -f "$out"
-  printf 'ZONE=%s\nVM=%s\nREGION=%s\nSUBNET=%s\n' "$zone" "$VM" "$region" "$subnet" > "$SESSION_FILE"
   RESULT=created
 }
 
-start="$(date +%s)"
-end=$((start + HOURS * 60 * MIN_S))
+# on_created ZONE: record the session, start the guard detached, print the CREATED line and exit 0.
+on_created() {
+  local zone="$1" region subnet stamp created_ts="" tries=0 guard_log pid waited=0 limit check
+  CREATED_ZONE="$zone"
+  stamp="$(utc)"
+  printf 'ZONE=%s\nCREATED=pending\nGO=%s\nAT=%s\n' "$zone" "$GO_DATE" "$stamp" > "$CREATED_FILE"
+  region="$(region_of "$zone")"
+  subnet="$(subnet_of "$region")"
+  KEY_EXP="$(date -u -v+8H +%Y-%m-%dT%H:%M:%SZ)"
+  printf 'ZONE=%s\nVM=%s\nREGION=%s\nSUBNET=%s\nKEY_EXP=%s\n' "$zone" "$VM" "$region" "$subnet" "$KEY_EXP" > "$SESSION_FILE"
+  while [ "$tries" -lt 5 ]; do
+    tries=$((tries + 1))
+    created_ts="$(gcloud compute instances describe "$VM" --zone="$zone" --format='value(creationTimestamp)' 2> /dev/null || true)"
+    [ -z "$created_ts" ] || break
+    [ "$tries" -ge 5 ] || sleep "$PAUSE_S"
+  done
+  if [ -z "$created_ts" ]; then
+    echo "cannot read the new VM's creationTimestamp after 5 tries: the guard will not delete it (check by hand)" >&2
+  fi
+  printf 'ZONE=%s\nCREATED=%s\nGO=%s\nAT=%s\n' "$zone" "${created_ts:-unreadable}" "$GO_DATE" "$stamp" > "$CREATED_FILE"
+  log_line "CREATED zone=$zone vm=$VM created=${created_ts:-unreadable} go=$GO_DATE in=$IN"
+  check=LAUNCH-CHECK-WRONG
+  if gcloud compute instances describe "$VM" --zone="$zone" --format="$LAUNCH_FORMAT" > "$IN/launch-check.yaml"; then
+    if grep -q 'instanceTerminationAction: DELETE' "$IN/launch-check.yaml" \
+      && grep -q "seconds: '14400'" "$IN/launch-check.yaml"; then
+      check=LAUNCH-CHECK-OK
+    fi
+  else
+    echo "the launch check failed: run the README's 'Check the cap is set' by hand into $IN" >&2
+  fi
+  log_line "$check zone=$zone"
+  echo "$check"
+  guard_log="$HOME/gcs-n51-guard-$(date -u +%Y%m%dT%H%M%SZ).log"
+  nohup caffeinate -is bash "$HERE/idle-guard.sh" --zone "$zone" --vm "$VM" --created "$created_ts" \
+    --guard "$GUARD" --key-exp "$KEY_EXP" >> "$guard_log" 2>&1 < /dev/null &
+  pid=$!
+  limit="$(awk -v s="$GUARD_START_S" 'BEGIN { printf "%d", s * 10 }')"
+  until grep -q '^GUARD-START ' "$guard_log" 2> /dev/null; do
+    [ "$waited" -lt "$limit" ] || exit 1  # on_exit prints CREATED-UNGUARDED
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  GUARD_STARTED=1
+  log_line "GUARD-LAUNCHED zone=$zone pid=$pid log=$guard_log"
+  echo "CREATED $zone IN=$IN GUARD-PID=$pid GUARD-LOG=$guard_log"
+  exit 0
+}
+
+retry_began="$(date +%s)"
+end=$((retry_began + HOURS * 60 * MIN_S))
 round=0
-say "retry: zones $ZONES; every $EVERY min for up to $HOURS h; idle guard $GUARD min; log $LOG"
-log_line "RETRY-START every=${EVERY}min hours=$HOURS guard=${GUARD}min in=$IN"
+say "retry: zones $ZONES; every $EVERY min for up to $HOURS h; idle guard $GUARD min; go $GO_DATE; log $LOG"
+log_line "RETRY-START every=${EVERY}min hours=$HOURS guard=${GUARD}min go=$GO_DATE in=$IN"
 while :; do
   round=$((round + 1))
   say "round $round ($(utc))"
@@ -230,19 +309,21 @@ while :; do
     precheck
     try_create "$zone"
     if [ "$RESULT" = created ]; then
-      gcloud compute instances describe "$VM" --zone="$zone" --format="$LAUNCH_FORMAT" > "$IN/launch-check.yaml" \
-        || echo "the launch check failed: run the README's 'Check the cap is set' by hand into $IN" >&2
-      created_ts="$(gcloud compute instances describe "$VM" --zone="$zone" --format='value(creationTimestamp)' 2> /dev/null || true)"
-      log_line "CREATED zone=$zone vm=$VM created=${created_ts:-unreadable} in=$IN"
-      echo "CREATED $zone"
-      if [ -z "$created_ts" ]; then
-        echo "cannot read the new VM's creationTimestamp: the guard will not delete it (check by hand)" >&2
-      fi
-      guard "$zone" "$created_ts"
+      on_created "$zone"
     fi
   done
   now="$(date +%s)"
   if [ $((now + EVERY * MIN_S)) -ge "$end" ]; then
+    find_new_vm "" "$retry_began"  # a stockout reply can hide a VM that landed: look once more
+    case "$FOUND" in
+      new)
+        log_line "CREATED-AFTER-ERROR zone=$FOUND_ZONE vm=$VM: found by the last check before NO-CAPACITY"
+        echo "CREATED-AFTER-ERROR $FOUND_ZONE"
+        on_created "$FOUND_ZONE"
+        ;;
+      other) stop 3 "a $VM VM exists that this retry did not create: check it by hand (README Step 7)" ;;
+      unknown) stop 1 "gcloud compute instances list failed: cannot confirm no VM landed before NO-CAPACITY" ;;
+    esac
     log_line "NO-CAPACITY after $round rounds"
     echo NO-CAPACITY
     exit 6
