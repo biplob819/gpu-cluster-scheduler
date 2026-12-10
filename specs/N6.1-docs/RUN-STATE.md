@@ -3,3 +3,29 @@
 ## History
 - 2026-12-10: spec, criteria, tasks written from the PRD ("Dashboard"), Tech Spec (sections 6 and 8, M6), CLAUDE.md
   deliverables and catalog row GC-06. Dependencies N3.1, N4.1, N5.1 green; origin main at b7cf161.
+- 2026-12-10: ibench pin v0.2.0 -> v0.3.0 (b2f3c7c). The full suite on v0.3.0 failed only on the version stamp
+  (`tests/test_n21_collect.py` expected "0.2.0"; `results/manifest.json` carried 0.2.0, rewritten by `make report`,
+  no other line moved). v0.3.0 is the newest tag, so no fallback pin was needed.
+- 2026-12-10: minors m1 to m4 (6b0dd38). Tests first: 10 new cases failed on the old scripts (comment, indented,
+  `export` and quoted `GRUB_DISABLE_SUBMENU` lines; an entry outside the submenu; a boot-id check with no saved id),
+  then passed; 159 runbook tests pass; shellcheck clean. Nothing ran on a VM.
+- 2026-12-10: dashboard, Grafana JSON and diagrams (37a48e5). Tests first for each (`tests/test_n61_site.py`,
+  `tests/test_n61_grafana.py`, the diagram tests in `tests/test_n61_docs.py`). The site checker resolves every traced
+  number with its own reader (over 250 on the page), and its negative cases (a changed digit, an untraced digit, a
+  wrong pointer) fail.
+- 2026-12-10: walkthrough recorded on the laptop with `DOCKER_CONTEXT=colima-gcs` only: `make cluster` (kind cluster
+  `gcs`), `kubectl get nodes`, a SMOKE replay of jobs 20:32 under the default scheduler into the session's scratch
+  folder (never under results/), `make report` (tree unchanged) and a headless-browser screenshot of the site. The
+  GIF was drawn from the captured output with Pillow (outside the repo's environment); the kind cluster was deleted
+  afterwards. The colima profiles were left as found (both running); the default profile was not touched and the
+  global Docker context is still `colima`.
+- 2026-12-10: README top sections, `docs/case-study.md`, `docs/walkthrough.md`, `portfolio.yml`. Tests first
+  (`tests/test_n61_docs.py`: 13 failed before the docs existed). `portfolio story` and `portfolio validate` were run
+  read-only against a scratch copy of the entry (`PORTFOLIO_SITE` pointed at a scratch folder; nothing in the
+  Portfolio Site repo changed): validate ok, story 22/23, missing "Datasets (real, linked)" because the trace is
+  SYNTHETIC. `portfolio add` and `publish` were not run.
+- GitHub Pages is not enabled and no repo setting was changed. Enabling it needs the owner's go: Settings > Pages >
+  Source "GitHub Actions", plus a workflow on push to main with `permissions: pages: write, id-token: write`, the
+  `github-pages` environment, and the steps `actions/checkout`, `actions/configure-pages`,
+  `actions/upload-pages-artifact` (path `site/`) and `actions/deploy-pages`. A branch deploy would need the page
+  at the root or in `docs/`, not `site/`.
