@@ -541,7 +541,19 @@ sleep only on AC power and closing the lid sleeps a laptop anyway, so the laptop
   or the cap, means the VM is already deleted: go on with step 7.
 - **No question while it runs:** the orchestrator asks the owner no question while a paid retry or guard runs (the
   owner's condition for the second session, 2026-12-09). A blocking question stops the orchestrator handling events;
-  that is how the first session was lost. Ask before starting the script, or after the guard has ended.
+  that is how the first session was lost. Ask before starting the script, or after the guard has ended. The second
+  session was lost this way (L-24): on 2026-12-09 the orchestrator itself opened a question widget about another repo
+  while the retry ran, the VM came at 18:32Z, and the guard deleted it unused at 20 min. So, the orchestrator's
+  checklist before any question widget, including a follow-up to a question the owner asked for:
+  ```
+  cd ~/"AI Inference/gpu-cluster-scheduler" && bash runbook/question-check.sh
+  ```
+  It is read-only and free (the laptop's process table and whether `~/.gcs-n51-inflight` exists; no gcloud call).
+  `QUESTION-FREE ...` (exit 3): a retry, its watchdog, the idle guard or the session watch runs, or a create may be
+  in flight; it also fails closed if pgrep cannot answer. Then open no question widget: put the question in plain
+  text in the reply and go on handling events. `QUESTIONS-OK` (exit 0): nothing paid runs. It does not see a VM that
+  nobody guards (`CREATED-UNGUARDED`, `GUARD-ABORTED`, `GUARD-REFUSED`, `GUARD-DELETE-FAILED`); act on those at once
+  (step 7), before any question.
 - Exit codes, `retry-create.sh`: 0 `CREATED` (the guard runs on); 1 unexpected error (`CREATED-UNGUARDED` if the
   guard did not start; `CREATE-INTERRUPTED` after a signal mid-create); 2 usage, or a test hook in a real run; 3
   stopped before a create, or by a signal with no create in flight (a VM exists, an insert is pending, another create
@@ -832,10 +844,13 @@ Then, by hand:
 
 ## Failures and fixes
 
-Part of the deliverable: every failure on the real machine, the fix, and which script changed. Empty until the run.
+Part of the deliverable: every failure on the real machine, the fix, and which script changed. Both paid sessions so
+far were lost before step 0, with nothing measured; each is logged in `docs/compute-log.md` as a nolanding row.
 
 | Step | What failed | Fix |
 | --- | --- | --- |
+| Launch and retry (2026-12-08, us-central1-b) | A hand-made retry loop created `gcs-n51` at 21:54:34Z while the orchestrating session was blocked on an open question to the owner. Nobody ran step 0; the 4 h cap deleted the VM at 01:54:29Z. About $2.90, `realvm-gcp-g2-standard-4-20261208T215434Z-nolanding`. | `runbook/retry-create.sh` with the 20-minute idle guard `runbook/idle-guard.sh`, reviewed four times before use; the no-question rule (L-19 to L-23). |
+| Retry, then the idle guard (2026-12-09, us-west1-c) | `retry-create.sh` worked as designed: capacity in round 11, `CREATED` at 18:32:48Z (creationTimestamp), `LAUNCH-CHECK-OK`, `KEY-PUSH`, `GUARD-START` at 18:33:34Z. The orchestrating session had itself opened a question widget about another repo at about 17:50Z, against the owner's condition, and was blocked until about 03:20Z on 2026-12-10. Nobody copied the repo or ran step 0. The guard found no marker after 20 min and deleted the VM with its disk (delete 18:53:46Z to 18:54:41Z, `IDLE-DELETED`, `GUARD-EXIT code=4`). $0.26, `realvm-gcp-g2-standard-4-20261209T183248Z-nolanding`. | The guard bounded the loss ($0.26, not $2.90). New `runbook/question-check.sh`: the orchestrator runs it before any question widget and asks in plain text while it says `QUESTION-FREE` (L-24). No change to the create, guard or delete logic. |
 
 ## What the comparison says, and what it cannot
 

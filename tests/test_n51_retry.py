@@ -2387,3 +2387,195 @@ def test_run_state_records_the_owners_answers_and_the_fourth_review():
     sec = " ".join(text.split("## Pre-run review of 4a3bce3 (2026-12-09)")[1].split("\n## ")[0].split())
     for text_ in ("MAJOR-1", "MAJOR-2", "--keep-disks=boot", "VM-GONE-EXPECTED", "Tests first", "$0.0137/h"):
         assert text_ in sec, text_
+
+
+# ---- the second session lost unused (2026-12-09): the orchestrator's question check (L-24) ------------------------
+# runbook/question-check.sh reads only the process table (a fake pgrep here, except one real-pgrep case that runs a
+# harmless sleep under a fake script path) and ~/.gcs-n51-inflight (HOME is a temp folder). It calls no gcloud.
+
+QCHECK = RB / "question-check.sh"
+QCHECK_PATTERN = "runbook/(retry-create|idle-guard)[.]sh"
+FAKE_PGREP_Q = r'''#!/bin/bash
+printf '%s\n' "$*" >> "$QF/pgrep.log"
+[ -e "$QF/pgrep.out" ] && cat "$QF/pgrep.out"
+exit "$(cat "$QF/pgrep.rc" 2> /dev/null || echo 1)"
+'''
+FAKE_GCLOUD_Q = '#!/bin/bash\nprintf "%s\\n" "$*" >> "$QF/gcloud.log"\nexit 0\n'
+
+
+@pytest.fixture()
+def qfake(tmp_path):
+    bindir, home = tmp_path / "bin", tmp_path / "home"
+    bindir.mkdir()
+    home.mkdir()
+    for name, body in (("pgrep", FAKE_PGREP_Q), ("gcloud", FAKE_GCLOUD_Q)):
+        (bindir / name).write_text(body)
+        (bindir / name).chmod(0o755)
+    env = {"PATH": f"{bindir}:/usr/bin:/bin", "HOME": str(home), "QF": str(tmp_path)}
+    return {"dir": tmp_path, "home": home, "env": env}
+
+
+def qrun(qf, *args):
+    return subprocess.run(["bash", str(QCHECK), *args], env=qf["env"], capture_output=True, text=True, check=False,
+                          timeout=30)
+
+
+def test_the_question_check_parses_runs_in_strict_mode_and_avoids_bash4_and_zsh_syntax():
+    assert subprocess.run(["bash", "-n", str(QCHECK)], capture_output=True, check=False).returncode == 0
+    live = [ln.strip() for ln in QCHECK.read_text().splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    assert live[0] == "set -euo pipefail"
+    text = "\n".join(live)
+    assert not re.search(r"set -[a-z]*x|set -o xtrace|bash -x", text)
+    assert not re.search(r"\$[A-Za-z_][A-Za-z_0-9]*:[a-z]", text)
+    for bash4 in ("declare -A", "mapfile", "readarray", "&>>", "|&", "coproc"):
+        assert bash4 not in text, bash4
+    # read-only: no gcloud, no file written, nothing stopped; and never the phrase the retry's pgrep looks for
+    for word in ("gcloud", "kill", "rm ", "> \"", ">>", "touch", "compute instances create"):
+        assert word not in text, word
+
+
+def test_shellcheck_is_clean_on_the_question_check_when_installed():
+    if shutil.which("shellcheck") is None:
+        pytest.skip("shellcheck not installed")
+    r = subprocess.run(["shellcheck", "-s", "bash", str(QCHECK)], capture_output=True, text=True, check=False)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_the_question_check_says_questions_ok_when_nothing_runs_and_nothing_is_in_flight(qfake):
+    r = qrun(qfake)
+    assert r.returncode == 0 and r.stdout == "QUESTIONS-OK\n", r.stdout + r.stderr
+    assert (qfake["dir"] / "pgrep.log").read_text() == f"-lf {QCHECK_PATTERN}\n"
+    assert not (qfake["dir"] / "gcloud.log").exists()
+    assert sorted(p.name for p in qfake["home"].iterdir()) == []  # it wrote nothing
+
+
+@pytest.mark.parametrize("lines,kinds", [
+    (["40445 bash runbook/retry-create.sh --in /Users/x/gcs-n51-in-1 --every 15 --hours 8 --guard 20"], "retry"),
+    (["40471 bash runbook/retry-create.sh --watchdog-for 40445"], "watchdog"),
+    (["42861 bash /Users/x/AI Inference/gpu-cluster-scheduler/runbook/idle-guard.sh --zone us-west1-c --vm gcs-n51"],
+     "guard"),
+    (["43001 bash /Users/x/repo/runbook/idle-guard.sh --session-watch --zone us-west1-c --vm gcs-n51"],
+     "session-watch"),
+    (["40444 caffeinate -is bash runbook/retry-create.sh --in /Users/x/in", "40445 bash runbook/retry-create.sh --in /Users/x/in",
+      "42861 bash /r/runbook/idle-guard.sh --zone z --vm gcs-n51"], "retry,guard"),
+], ids=["retry", "watchdog", "guard", "session-watch", "mixed"])
+def test_the_question_check_says_question_free_while_any_paid_helper_runs(qfake, lines, kinds):
+    (qfake["dir"] / "pgrep.out").write_text("\n".join(lines) + "\n")
+    (qfake["dir"] / "pgrep.rc").write_text("0")
+    r = qrun(qfake)
+    pids = " ".join(ln.split()[0] for ln in lines)
+    assert r.returncode == 3 and r.stdout == f"QUESTION-FREE running={kinds} pids={pids}\n", r.stdout + r.stderr
+    assert "/Users/x" not in r.stdout + r.stderr and "--zone" not in r.stdout  # pids and kinds only
+
+
+def test_the_question_check_says_question_free_while_a_create_may_be_in_flight(qfake):
+    (qfake["home"] / ".gcs-n51-inflight").write_text("ZONE=us-west1-c\n")
+    r = qrun(qfake)
+    assert r.returncode == 3 and r.stdout == "QUESTION-FREE inflight\n", r.stdout + r.stderr
+    assert (qfake["home"] / ".gcs-n51-inflight").read_text() == "ZONE=us-west1-c\n"  # untouched
+
+
+@pytest.mark.parametrize("rc", ["2", "3", "127"])
+def test_the_question_check_fails_closed_when_pgrep_cannot_answer(qfake, rc):
+    (qfake["dir"] / "pgrep.rc").write_text(rc)
+    r = qrun(qfake)
+    assert r.returncode == 3 and r.stdout == f"QUESTION-FREE pgrep-failed exit={rc}\n", r.stdout + r.stderr
+
+
+def test_the_question_check_refuses_arguments(qfake):
+    r = qrun(qfake, "--force")
+    assert r.returncode == 2 and "usage" in r.stderr and not (qfake["dir"] / "pgrep.log").exists()
+
+
+def test_the_question_check_sees_a_real_process_named_like_the_guard(tmp_path):
+    """The real pgrep -lf (macOS: extended regex, full argument list) matches the helpers' command lines."""
+    if shutil.which("pgrep") is None:
+        pytest.skip("pgrep not installed")
+    fake_rb = tmp_path / "x" / "runbook"
+    fake_rb.mkdir(parents=True)
+    (fake_rb / "idle-guard.sh").write_text("sleep 30\n")
+    home = tmp_path / "home"
+    home.mkdir()
+    proc = subprocess.Popen(["bash", str(fake_rb / "idle-guard.sh"), "--zone", "z"], start_new_session=True)
+    try:
+        time.sleep(0.3)
+        r = subprocess.run(["bash", str(QCHECK)], env={**os.environ, "HOME": str(home)}, capture_output=True,
+                           text=True, check=False, timeout=30)
+        assert r.returncode == 3 and r.stdout.startswith("QUESTION-FREE running="), r.stdout + r.stderr
+        assert "guard" in r.stdout and str(proc.pid) in r.stdout.split("pids=")[1].split()
+    finally:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+
+
+def test_the_readme_has_the_orchestrators_question_check_before_any_widget():
+    sec = " ".join(readme_section(RETRY_SECTION).split())
+    for text in ("bash runbook/question-check.sh", "QUESTION-FREE", "QUESTIONS-OK",
+                 "including a follow-up to a question the owner asked for", "plain text",
+                 "second session was lost this way (L-24)"):
+        assert text in sec, text
+
+
+def test_the_lost_second_session_is_lesson_l24():
+    lessons = (ROOT / "docs" / "lessons.md").read_text()
+    assert "## L-24" in lessons
+    l24 = " ".join(lessons.split("## L-24")[1].split("\n## ")[0].split())
+    for text in ("2026-12-09", "us-west1-c", "IDLE-DELETED", "question widget", "follow-up", "plain text",
+                 "runbook/question-check.sh", "tests/test_n51_retry.py", "Follow-up", "PreToolUse"):
+        assert text in l24, text
+
+
+SECOND_NOLANDING = "realvm-gcp-g2-standard-4-20261209T183248Z-nolanding"
+
+
+def test_the_second_session_is_logged_and_both_cap_counters_count_every_paid_row():
+    """The nolanding row of 2026-12-09 is in the compute log, its hours and cost are plain numbers (creationTimestamp
+    to the delete's end at us-west1's D-27 rate), and the landing tool's and the GC-05 contract test's cap sums both
+    read every realvm- row: a cost that is not a plain number is never left out of the $10."""
+    import importlib.util
+    import sys
+    from datetime import datetime
+
+    from gcs import landvm
+
+    spec = importlib.util.spec_from_file_location("n51_real_run", ROOT / "tests" / "test_n51_real_run.py")
+    contract = importlib.util.module_from_spec(spec)
+    sys.modules.setdefault("n51_real_run", contract)
+    spec.loader.exec_module(contract)
+
+    rows = landvm.compute_log_rows(ROOT)
+    assert rows == contract.compute_log_rows(ROOT)
+    mine = [r for r in rows if r[6] == SECOND_NOLANDING]
+    assert len(mine) == 1
+    cost = landvm.session_cost(datetime.fromisoformat("2026-12-09T10:32:48.805-08:00"),
+                               datetime.fromisoformat("2026-12-09T18:54:41+00:00"), "us-west1")
+    assert (mine[0][3], mine[0][4]) == (f"{cost['row_hours']:.2f}", f"{cost['usd']:.2f}") == ("0.36", "0.26")
+    paid = [r for r in rows if "realvm-" in r[6]]
+    for r in paid:
+        assert float(r[3]) >= 0 and float(r[4]) >= 0, r  # both counters do float(cell); a ValueError is the bug
+    total = round(sum(float(r[4]) for r in paid), 2)
+    assert total == 3.16 and total <= contract.CAP_USD == landvm.REPO_CAP_USD == 10.0
+
+
+def test_run_state_records_the_second_session_lost_unused_and_the_used_go():
+    text = (ROOT / "specs" / "N5.1-realvm" / "RUN-STATE.md").read_text()
+    assert "## Second session: retry started (2026-12-09T15:50Z)" in text
+    assert "## Second session: lost unused (2026-12-09)" in text
+    sec = " ".join(text.split("## Second session: lost unused (2026-12-09)")[1].split("\n## ")[0].split())
+    for text_ in ("us-west1-c", "2026-12-09T10:32:48.805-08:00", "IDLE-DELETED", "GUARD-EXIT code=4",
+                  "--delete-disks=all", "orchestrator", "question widget", "against the owner's condition",
+                  "used up", "new \"Owner's go\" heading", SECOND_NOLANDING, "$0.26", "$3.16", "$6.84",
+                  "gcs-n51-net", "gcs-n51-ssh", "subnets", "free", "2026-12-10T02:32:57Z"):
+        assert text_ in sec, text_
+    # the used go keeps its stamped heading, and every go heading carries a stamp the script can read
+    heads = re.findall(r"^#{1,6} .*Owner's go.*$", text, flags=re.MULTILINE)
+    assert any(h.endswith("(2026-12-09T05:00Z)") for h in heads), heads
+    assert all(re.search(r"\(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z\)$", h) for h in heads), heads
+
+
+def test_the_readme_failures_and_fixes_has_both_lost_sessions():
+    sec = readme_section("Failures and fixes")
+    assert "Empty until the run" not in sec
+    for text in ("2026-12-08", "2026-12-09", "IDLE-DELETED", "question widget", "L-19", "L-24",
+                 "runbook/question-check.sh"):
+        assert text in sec, text
