@@ -138,7 +138,7 @@ site:
 site-check:
 	$(PY) -m gcs.site check
 
-# N6.1 diagrams: docs/assets/architecture.svg and dataflow.svg from gcs.diagrams.
+# N6.1 diagrams: docs/assets/system-design.svg, architecture.svg and dataflow.svg from gcs.diagrams.
 .PHONY: diagrams
 diagrams:
 	$(PY) -m gcs.diagrams build

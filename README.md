@@ -54,7 +54,7 @@ make replay       # default scheduler, 3 repeats of the SYNTHETIC trace -> resul
 make policy P=gang && make replay POLICY=gang   # one policy on a fresh cluster (see N3.1 below)
 make report       # re-derive every summary, comparison and verdict from the committed events
 make site         # rebuild site/index.html from committed results; make site-check fails if it is stale
-make diagrams     # rebuild docs/assets/architecture.svg and dataflow.svg
+make diagrams     # rebuild docs/assets/system-design.svg, architecture.svg and dataflow.svg
 make test         # the unit suite (CI runs the same)
 ```
 
@@ -98,6 +98,14 @@ The two lost sessions are lessons `L-19` and `L-24`. Every laptop run (the basel
 $0.00 in cloud spend.
 
 ## Architecture
+
+System design: where each evaluated policy acts on one shared pool of simulated GPUs. Blue is built and tested here
+on the simulated cluster, orange ran on the one real GPU VM, and dashed boxes are not built here. Each policy ran
+alone on a fresh cluster, so the stack shows where each acts, not a tested combination.
+
+![System design: Kueue admission, Volcano gang scheduling, kube-scheduler pack and spread, time-slicing and observability on one shared pool of SIMULATED GPUs, the one real GPU VM, and what is not built here](docs/assets/system-design.svg)
+
+How the experiment is built:
 
 ![Architecture: the SIMULATED laptop cluster, the policies, SLURM in containers, the collector and the real-VM path](docs/assets/architecture.svg)
 

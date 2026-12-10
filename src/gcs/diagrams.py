@@ -1,6 +1,6 @@
 """Architecture and data-flow diagrams (N6.1), written as SVG from the boxes and arrows below.
 
-    python -m gcs.diagrams build      # docs/assets/architecture.svg, docs/assets/dataflow.svg
+    python -m gcs.diagrams build      # docs/assets/system-design.svg, architecture.svg, dataflow.svg
     python -m gcs.diagrams check      # exit 1 if a committed SVG differs from a fresh build
 
 Plain SVG, no fonts or scripts loaded from anywhere; the text sizes assume a sans-serif at 13 px (about 7 px per
@@ -54,7 +54,7 @@ class Arrow:
     a: str
     b: str
     label: str = ""
-    side: str = "down"  # down | right | left | up-left
+    side: str = "down"  # down | up | right | left | up-left
 
 
 STYLE = """
@@ -72,15 +72,17 @@ def _esc(s: str) -> str:
 
 
 def render(title: str, width: int, height: int, groups: list[Group], boxes: list[Box], arrows: list[Arrow],
-           legend: list[tuple[str, str]]) -> str:
+           legend: list[tuple[str, str]], subtitle: tuple[str, ...] = (), extra_style: str = "") -> str:
     by = {b.id: b for b in boxes}
     out = [(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="{width}" '
            f'height="{height}" role="img" aria-label="{_esc(title)}">'),
-           f"<title>{_esc(title)}</title><style>{STYLE}</style>",
+           f"<title>{_esc(title)}</title><style>{STYLE}{extra_style}</style>",
            ('<defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" '
            'orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#444444"/></marker></defs>'),
            f'<rect x="0" y="0" width="{width}" height="{height}" fill="#ffffff"/>',
            f'<text class="gt" x="16" y="24">{_esc(title)}</text>']
+    for i, line in enumerate(subtitle):
+        out.append(f'<text class="small" x="16" y="{42 + 15 * i}">{_esc(line)}</text>')
     for g in groups:
         out.append(f'<rect class="grp {g.kind}" x="{g.x}" y="{g.y}" width="{g.w}" height="{g.h}" rx="10"/>')
         out.append(f'<text class="gt" x="{g.x + 12}" y="{g.y + 20}">{_esc(g.title)}</text>')
@@ -93,6 +95,10 @@ def render(title: str, width: int, height: int, groups: list[Group], boxes: list
                 path = f"M{x1},{y1} V{mid} H{x2} V{y2 - 2}"
             else:
                 path = f"M{x1},{y1} V{y2 - 2}"
+            lx, ly = max(x1, x2) + 6, (y1 + y2) / 2 + 4
+        elif ar.side == "up":  # from a's top up into b's bottom
+            x1, y1, x2, y2 = a.x + a.w / 2, a.y, b.x + b.w / 2, b.y + b.h
+            path = f"M{x1},{y1} V{y2 + 2}" if abs(x1 - x2) <= 1 else f"M{x1},{y1} V{(y1 + y2) / 2} H{x2} V{y2 + 2}"
             lx, ly = max(x1, x2) + 6, (y1 + y2) / 2 + 4
         elif ar.side == "up-left":  # up from a's top, then left into b's right side
             x1, y1, x2, y2 = a.x + a.w / 2, a.y, b.x + b.w, b.y + b.h / 2
@@ -201,7 +207,83 @@ def dataflow() -> tuple[str, list[Box]]:
     return svg, boxes + side
 
 
-BUILDERS = {"architecture.svg": architecture, "dataflow.svg": dataflow}
+# The system design: where each evaluated policy acts on one shared GPU pool, and what is not built here.
+# Solid blue = built and tested in this repo on the simulated cluster; orange = run on the one real GPU VM;
+# dashed grey = not built here. Labels carry no numbers (tests/test_n61_page.py).
+SYSTEM_STYLE = """
+.built{fill:#eef5fd;stroke:#257de0}.nb{fill:#ffffff;stroke:#8a8a8a;stroke-dasharray:6 4}
+.grp.lane{stroke:none}
+"""
+SYSTEM_LEGEND = [("built", "built and tested in this repo (simulated cluster)"), ("real", "run on the one real GPU VM"),
+                 ("nb", "not built here")]
+
+
+def system_design() -> tuple[str, list[Box]]:
+    main = [
+        ("teams", "Teams and their workloads", ["research-a, research-b and product teams",
+                                                "training gangs, inference services, experiments"]),
+        ("queues", "Submission into queues", ["one Job per workload, at its arrival time",
+                                              "queues: training, inference, experiments"]),
+        ("kueue", "Admission: Kueue", ["team quotas, priority and preemption",
+                                       "admits a workload or evicts a lower one"]),
+        ("volcano", "Gang scheduling: Volcano", ["all of a job's pods placed at once, or none"]),
+        ("kube", "Placement: kube-scheduler scoring", ["pack (most allocated) or spread (least)",
+                                                       "scored on GPUs only"]),
+        ("pools", "GPU node pools", ["kind workers advertising simulated GPUs",
+                                     "time-slicing: shared GPUs on one node"]),
+        ("device", "GPU device layer (simulated)", ["GPUs advertised by a node-status patch",
+                                                    "no device plugin, no GPU hardware"]),
+    ]
+    boxes: list[Box] = []
+    y = 104
+    for bid, title, lines in main:
+        b = Box(bid, 40, y, 380, title, lines, "built")
+        boxes.append(b)
+        y += b.h + 26
+    row = {b.id: b.y for b in boxes}
+    mid, right = 460, 820
+    boxes += [
+        Box("slurm", mid, row["teams"], 320, "SLURM in containers", ["the training and experiment jobs,",
+                                                                    "compared beside this stack"], "built"),
+        Box("site", mid, row["kueue"], 320, "Dashboard (GitHub Pages)", ["static page from committed results",
+                                                                        "every number traced to its file"], "built"),
+        Box("collect", mid, row["volcano"], 320, "Event collector", ["pod and queue events from the API,",
+                                                                    "every metric re-derived from them"], "built"),
+        Box("grafana", mid, row["kube"], 320, "Grafana", ["simulated GPUs dashboard",
+                                                          "real-VM DCGM dashboard (JSON)"], "built"),
+        Box("prom", mid, row["pools"], 320, "Prometheus", ["scrapes the simulated exporter"], "built"),
+        Box("simexp", mid, row["device"], 320, "Simulated DCGM-style exporter", ["per-GPU utilisation and memory,",
+                                                                                "labelled simulated in every metric"],
+            "built"),
+        Box("fabric", right, row["teams"], 340, "Multi-node GPU fabric", ["NVLink or InfiniBand between nodes"], "nb"),
+        Box("charge", right, row["queues"], 340, "Chargeback per team", ["cost per team from the usage data"], "nb"),
+        Box("topo", right, row["kueue"], 340, "Topology-aware placement", ["needs racks and links modelled"], "nb"),
+        Box("plugin", right, row["volcano"], 340, "Real GPU device plugin", ["the NVIDIA plugin on real nodes"], "nb"),
+        Box("mig", right, row["kube"], 340, "MIG partitions", ["cut: no meaning on simulated GPUs"], "nb"),
+        Box("dcgm", right, row["pools"], 340, "DCGM exporter on the real VM", ["read once a second, compared with",
+                                                                             "the simulated exporter"], "real"),
+        Box("vm", right, row["device"], 340, "One real GPU VM", ["driver, CUDA, container toolkit by hand",
+                                                                 "synthetic training and inference load"], "real"),
+    ]
+    bottom = max(b.y + b.h for b in boxes)
+    height = int(bottom + 60)
+    groups = [Group(24, 66, 412, bottom - 52, "Built here: the scheduling stack", "lane"),
+              Group(mid - 16, 66, 352, bottom - 52, "Observability and results", "lane"),
+              Group(right - 16, 66, 372, bottom - 52, "Not built here, and the one real VM", "lane")]
+    arrows = [Arrow("teams", "queues", "submit"), Arrow("queues", "kueue", "admit"), Arrow("kueue", "volcano"),
+              Arrow("volcano", "kube", "place"), Arrow("kube", "pools", "bind"), Arrow("pools", "device"),
+              Arrow("device", "simexp", "", "right"), Arrow("simexp", "prom", "", "up"),
+              Arrow("prom", "grafana", "", "up"), Arrow("kube", "collect", "", "right"),
+              Arrow("collect", "site", "", "up"), Arrow("vm", "dcgm", "", "up"), Arrow("dcgm", "grafana", "", "left")]
+    subtitle = ("Where each evaluated policy acts on one shared pool of simulated GPUs on a laptop. Each policy ran "
+                "alone on a fresh cluster:",
+                "the stack shows where each one acts, not a tested combination.")
+    svg = render("GPU Cluster Scheduler: system design on a shared GPU pool", 1180, height, groups, boxes, arrows,
+                 SYSTEM_LEGEND, subtitle, SYSTEM_STYLE)
+    return svg, boxes
+
+
+BUILDERS = {"system-design.svg": system_design, "architecture.svg": architecture, "dataflow.svg": dataflow}
 
 
 def main(argv: list[str] | None = None) -> int:

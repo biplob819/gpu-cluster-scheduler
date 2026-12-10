@@ -33,7 +33,7 @@ links:
   site: https://biplob819.github.io/gpu-cluster-scheduler/
   prd: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/GPU%20Cluster%20Scheduler%20PRD.md
   techspec: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/GPU%20Cluster%20Scheduler%20Tech%20Spec.md
-  architecture: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/docs/assets/architecture.svg
+  architecture: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/docs/assets/system-design.svg
   dataflow: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/docs/assets/dataflow.svg
   methodology: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/docs/prereg.md
   howBuilt: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/docs/how-i-built-it.md
@@ -203,7 +203,8 @@ methodology:
   - Descriptive comparisons where the prereg sets no threshold
 
 images:
-  - { src: docs/assets/architecture.svg, alt: "Architecture: the simulated laptop cluster, policies, SLURM in containers, the collector and the real-VM path", kind: architecture }
+  - { src: docs/assets/system-design.svg, alt: "System design: where Kueue admission, Volcano gang scheduling, kube-scheduler pack and spread scoring and time-slicing act on one shared pool of simulated GPUs, with observability, the one real GPU VM and what is not built here", kind: architecture, caption: "Blue boxes are built and tested here on the simulated cluster; orange ran on the one real GPU VM; dashed boxes are not built here (a real device plugin, multi-node GPU fabric, MIG, chargeback). Each policy ran alone on a fresh cluster, so the stack shows where each acts, not a tested combination." }
+  - { src: docs/assets/architecture.svg, alt: "How the experiment is built: the simulated laptop cluster, the policies, SLURM in containers, the collector and the real-VM path", kind: architecture, caption: "How the experiment is built: the trace replay, the scheduler under test, the event collector and the results, and the real-VM runbook beside them." }
   - { src: docs/assets/dataflow.svg, alt: "Scheduling flow: a trace job through admission, placement, pending and eviction to the prereg verdicts", kind: dataflow }
   - { src: docs/assets/dashboard.png, alt: "The static dashboard: the three prereg thresholds as published, two fail and one pass", kind: screenshot }
   - { src: docs/assets/result-policies.png, alt: "Policy comparison table and median allocated share per policy", kind: result, caption: "Medians of 3 repeats per policy on simulated GPUs and a synthetic trace; no policy reached the +10 point utilisation bar." }

@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 800" width="1180" height="800" role="img" aria-label="GPU Cluster Scheduler: system design on a shared GPU pool">
+<title>GPU Cluster Scheduler: system design on a shared GPU pool</title><style>
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-size:13px;fill:#191919}
+.t{font-weight:600}.small{font-size:11px;fill:#555555}.gt{font-weight:700;font-size:14px}
+.box{stroke-width:1.5;rx:6}.sim{fill:#eef5fd;stroke:#257de0}.real{fill:#fff1e8;stroke:#f47230}
+.data{fill:#e8f8f3;stroke:#00a888}.out{fill:#f4f4f4;stroke:#666666}
+.grp{fill:none;stroke-width:1.2;stroke-dasharray:6 4}.grp.sim{stroke:#257de0}.grp.real{stroke:#f47230}
+.arrow{stroke:#444444;stroke-width:1.5;fill:none;marker-end:url(#head)}
+
+.built{fill:#eef5fd;stroke:#257de0}.nb{fill:#ffffff;stroke:#8a8a8a;stroke-dasharray:6 4}
+.grp.lane{stroke:none}
+</style>
+<defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#444444"/></marker></defs>
+<rect x="0" y="0" width="1180" height="800" fill="#ffffff"/>
+<text class="gt" x="16" y="24">GPU Cluster Scheduler: system design on a shared GPU pool</text>
+<text class="small" x="16" y="42">Where each evaluated policy acts on one shared pool of simulated GPUs on a laptop. Each policy ran alone on a fresh cluster:</text>
+<text class="small" x="16" y="57">the stack shows where each one acts, not a tested combination.</text>
+<rect class="grp lane" x="24" y="66" width="412" height="688" rx="10"/>
+<text class="gt" x="36" y="86">Built here: the scheduling stack</text>
+<rect class="grp lane" x="444" y="66" width="352" height="688" rx="10"/>
+<text class="gt" x="456" y="86">Observability and results</text>
+<rect class="grp lane" x="804" y="66" width="372" height="688" rx="10"/>
+<text class="gt" x="816" y="86">Not built here, and the one real VM</text>
+<path class="arrow" d="M230.0,175 V199"/>
+<text class="small" x="236.0" y="192.0">submit</text>
+<path class="arrow" d="M230.0,272 V296"/>
+<text class="small" x="236.0" y="289.0">admit</text>
+<path class="arrow" d="M230.0,369 V393"/>
+<path class="arrow" d="M230.0,449 V473"/>
+<text class="small" x="236.0" y="466.0">place</text>
+<path class="arrow" d="M230.0,546 V570"/>
+<text class="small" x="236.0" y="563.0">bind</text>
+<path class="arrow" d="M230.0,643 V667"/>
+<path class="arrow" d="M420,704.5 H440.0 V704.5 H458"/>
+<path class="arrow" d="M620.0,669 V628"/>
+<path class="arrow" d="M620.0,572 V548"/>
+<path class="arrow" d="M420,510.5 H440.0 V430.5 H458"/>
+<path class="arrow" d="M620.0,395 V371"/>
+<path class="arrow" d="M990.0,669 V645"/>
+<path class="arrow" d="M820,607.5 H800.0 V510.5 H782"/>
+<rect class="box built" x="40" y="104" width="380" height="71" rx="6"/>
+<text class="t" x="50" y="127">Teams and their workloads</text>
+<text x="50" y="144">research-a, research-b and product teams</text>
+<text x="50" y="161">training gangs, inference services, experiments</text>
+<rect class="box built" x="40" y="201" width="380" height="71" rx="6"/>
+<text class="t" x="50" y="224">Submission into queues</text>
+<text x="50" y="241">one Job per workload, at its arrival time</text>
+<text x="50" y="258">queues: training, inference, experiments</text>
+<rect class="box built" x="40" y="298" width="380" height="71" rx="6"/>
+<text class="t" x="50" y="321">Admission: Kueue</text>
+<text x="50" y="338">team quotas, priority and preemption</text>
+<text x="50" y="355">admits a workload or evicts a lower one</text>
+<rect class="box built" x="40" y="395" width="380" height="54" rx="6"/>
+<text class="t" x="50" y="418">Gang scheduling: Volcano</text>
+<text x="50" y="435">all of a job&#x27;s pods placed at once, or none</text>
+<rect class="box built" x="40" y="475" width="380" height="71" rx="6"/>
+<text class="t" x="50" y="498">Placement: kube-scheduler scoring</text>
+<text x="50" y="515">pack (most allocated) or spread (least)</text>
+<text x="50" y="532">scored on GPUs only</text>
+<rect class="box built" x="40" y="572" width="380" height="71" rx="6"/>
+<text class="t" x="50" y="595">GPU node pools</text>
+<text x="50" y="612">kind workers advertising simulated GPUs</text>
+<text x="50" y="629">time-slicing: shared GPUs on one node</text>
+<rect class="box built" x="40" y="669" width="380" height="71" rx="6"/>
+<text class="t" x="50" y="692">GPU device layer (simulated)</text>
+<text x="50" y="709">GPUs advertised by a node-status patch</text>
+<text x="50" y="726">no device plugin, no GPU hardware</text>
+<rect class="box built" x="460" y="104" width="320" height="71" rx="6"/>
+<text class="t" x="470" y="127">SLURM in containers</text>
+<text x="470" y="144">the training and experiment jobs,</text>
+<text x="470" y="161">compared beside this stack</text>
+<rect class="box built" x="460" y="298" width="320" height="71" rx="6"/>
+<text class="t" x="470" y="321">Dashboard (GitHub Pages)</text>
+<text x="470" y="338">static page from committed results</text>
+<text x="470" y="355">every number traced to its file</text>
+<rect class="box built" x="460" y="395" width="320" height="71" rx="6"/>
+<text class="t" x="470" y="418">Event collector</text>
+<text x="470" y="435">pod and queue events from the API,</text>
+<text x="470" y="452">every metric re-derived from them</text>
+<rect class="box built" x="460" y="475" width="320" height="71" rx="6"/>
+<text class="t" x="470" y="498">Grafana</text>
+<text x="470" y="515">simulated GPUs dashboard</text>
+<text x="470" y="532">real-VM DCGM dashboard (JSON)</text>
+<rect class="box built" x="460" y="572" width="320" height="54" rx="6"/>
+<text class="t" x="470" y="595">Prometheus</text>
+<text x="470" y="612">scrapes the simulated exporter</text>
+<rect class="box built" x="460" y="669" width="320" height="71" rx="6"/>
+<text class="t" x="470" y="692">Simulated DCGM-style exporter</text>
+<text x="470" y="709">per-GPU utilisation and memory,</text>
+<text x="470" y="726">labelled simulated in every metric</text>
+<rect class="box nb" x="820" y="104" width="340" height="54" rx="6"/>
+<text class="t" x="830" y="127">Multi-node GPU fabric</text>
+<text x="830" y="144">NVLink or InfiniBand between nodes</text>
+<rect class="box nb" x="820" y="201" width="340" height="54" rx="6"/>
+<text class="t" x="830" y="224">Chargeback per team</text>
+<text x="830" y="241">cost per team from the usage data</text>
+<rect class="box nb" x="820" y="298" width="340" height="54" rx="6"/>
+<text class="t" x="830" y="321">Topology-aware placement</text>
+<text x="830" y="338">needs racks and links modelled</text>
+<rect class="box nb" x="820" y="395" width="340" height="54" rx="6"/>
+<text class="t" x="830" y="418">Real GPU device plugin</text>
+<text x="830" y="435">the NVIDIA plugin on real nodes</text>
+<rect class="box nb" x="820" y="475" width="340" height="54" rx="6"/>
+<text class="t" x="830" y="498">MIG partitions</text>
+<text x="830" y="515">cut: no meaning on simulated GPUs</text>
+<rect class="box real" x="820" y="572" width="340" height="71" rx="6"/>
+<text class="t" x="830" y="595">DCGM exporter on the real VM</text>
+<text x="830" y="612">read once a second, compared with</text>
+<text x="830" y="629">the simulated exporter</text>
+<rect class="box real" x="820" y="669" width="340" height="71" rx="6"/>
+<text class="t" x="830" y="692">One real GPU VM</text>
+<text x="830" y="709">driver, CUDA, container toolkit by hand</text>
+<text x="830" y="726">synthetic training and inference load</text>
+<rect class="box built" x="16" y="774" width="14" height="14" rx="3"/>
+<text class="small" x="36" y="785">built and tested in this repo (simulated cluster)</text>
+<rect class="box real" x="389.0" y="774" width="14" height="14" rx="3"/>
+<text class="small" x="409.0" y="785">run on the one real GPU VM</text>
+<rect class="box nb" x="601.0" y="774" width="14" height="14" rx="3"/>
+<text class="small" x="621.0" y="785">not built here</text>
+</svg>

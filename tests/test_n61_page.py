@@ -192,3 +192,77 @@ def test_how_i_built_it_exists_is_linked_and_quotes_only_sourced_numbers():
         assert word not in lower, word
     found = docs.numbers_in(text)
     assert len(found) > 10 and docs.unsourced(found, docs.source_corpus()) == []
+
+
+# ---- the system design diagram ---------------------------------------------------------------------------------------
+
+SVG_NS = "{http://www.w3.org/2000/svg}"
+SYSTEM = ROOT / "docs" / "assets" / "system-design.svg"
+LEGEND = {"built": "built and tested in this repo (simulated cluster)", "real": "run on the one real GPU VM",
+          "nb": "not built here"}
+
+
+def svg_texts(svg: str) -> list[str]:
+    import xml.etree.ElementTree as ET
+
+    root = ET.fromstring(svg)
+    return [t.text or "" for t in root.iter(f"{SVG_NS}text")] + [root.find(f"{SVG_NS}title").text]
+
+
+def test_the_system_design_is_generated_like_the_other_diagrams():
+    from gcs import diagrams
+
+    assert "system-design.svg" in diagrams.BUILDERS
+    svg, boxes = diagrams.BUILDERS["system-design.svg"]()
+    assert SYSTEM.read_text() == svg, "stale: run make diagrams"
+    assert diagrams.main(["check"]) == 0
+    # every layer of the stack and of observability, and what is not built
+    text = " ".join(svg_texts(svg))
+    for part in ("Teams", "training gangs", "inference services", "experiments", "queues", "Kueue", "quota",
+                 "priority", "preemption", "Volcano", "gang", "kube-scheduler", "pack", "spread", "node pools",
+                 "time-slicing", "device layer", "DCGM exporter", "Prometheus", "Grafana", "Dashboard",
+                 "device plugin", "MIG", "fabric", "Chargeback"):
+        assert part in text, part
+    kinds = {b.kind for b in boxes}
+    assert kinds == {"built", "real", "nb"}
+    assert {b.title for b in boxes if b.kind == "real"} >= {"One real GPU VM", "DCGM exporter on the real VM"}
+    assert all(b.kind == "nb" for b in boxes if re.search(r"device plugin|MIG|fabric|Chargeback", b.title))
+
+
+def test_the_system_design_labels_carry_no_numbers_and_claim_no_scale():
+    texts = svg_texts(SYSTEM.read_text())
+    assert [t for t in texts if re.search(r"\d", t)] == []
+    joined = " ".join(texts).lower()
+    for word in ("production", "hyperscale", "fleet", "at scale", "thousands", "data centre", "datacenter"):
+        assert word not in joined, word
+    assert "each policy ran alone" in joined  # the stack shows where each acts, not a tested combination
+
+
+def test_the_system_design_legend_has_its_three_marks():
+    svg = SYSTEM.read_text()
+    texts = svg_texts(svg)
+    for kind, label in LEGEND.items():
+        assert label in texts, label
+        assert re.search(rf'<rect class="box {kind}" x="[\d.]+" y="[\d.]+" width="14" height="14"', svg), kind
+    style = re.search(r"<style>(.*?)</style>", svg, re.DOTALL).group(1)
+    nb = re.search(r"\.nb\{([^}]*)\}", style).group(1)
+    built = re.search(r"\.built\{([^}]*)\}", style).group(1)
+    real = re.search(r"\.real\{([^}]*)\}", style).group(1)
+    assert "stroke-dasharray" in nb and "stroke-dasharray" not in built and "stroke-dasharray" not in real
+    assert "#f47230" in real  # orange
+
+
+def test_the_page_and_readme_show_the_system_design_first():
+    p = portfolio()
+    url = "https://github.com/biplob819/gpu-cluster-scheduler/blob/main/docs/assets/system-design.svg"
+    assert p["links"]["architecture"] == url
+    first = p["images"][0]
+    assert first["src"] == "docs/assets/system-design.svg" and first["kind"] == "architecture"
+    for words in ("simulated", "real", "not built"):
+        assert words in first["alt"] + " " + first["caption"], words
+    (exp,) = [im for im in p["images"] if im["src"] == "docs/assets/architecture.svg"]
+    assert exp["alt"].startswith("How the experiment is built") and exp["caption"].startswith(
+        "How the experiment is built")
+    readme = (ROOT / "README.md").read_text()
+    arch = readme[readme.index("## Architecture"):readme.index("## Walkthrough")]
+    assert arch.index("docs/assets/system-design.svg") < arch.index("docs/assets/architecture.svg")
