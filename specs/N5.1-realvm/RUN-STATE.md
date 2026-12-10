@@ -300,3 +300,7 @@
 - After each reboot (step 1a and step 1), the scripts' REBOOT REQUIRED message and the README say to note the boot id first and, after reconnecting, to check it changed and `uname -r` is the pinned kernel before step 0 runs again; the README step 0 heading says the same. The 08:22:36Z step-0 run above, on the old kernel, is the case it catches.
 - Mutation check (L-2), scratch copy, against `tests/test_n51_runbook.py`: the 34 breaks above plus 12 new (the half-installed test, the submenu entry check, the submenu-disabled refusal and each part of its parsing, the boot-id note in each script, the check skipped): 44 of 46 killed. Survivors: `pkg_present` counting `config-files` or `not-installed` packages (its driver-loop test now exercises `pkg_half_installed`); a new test has a `linux-gcp` meta in each state left out of the purge, and both breaks are then killed (46 of 46).
 - Not run on a VM; no gcloud command was run for this change.
+
+## Verification (2026-12-10)
+- Fresh verifier, 2026-12-10, Part 1 PASS: no measured claim invalidated; run.json records `kernel: 6.8.0-1077-gcp`; suite 1009 passed, converge PASS, the L-25 mutation pass 34 of 34. It reviewed d9425d3 as READY for a future session, with minors (fixed in 64c658f, after the records in ca89469).
+- GC-05 flipped green. The runbook as it stands (step 1a, step 1's kernel check and the minors) has not run on a VM; a further paid session needs a new owner's go and a fresh runbook review first.
