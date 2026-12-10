@@ -11,7 +11,8 @@ node by node with [Build Harness](https://github.com/biplob819/build-harness); e
 committed file under `results/` or from [docs/compute-log.md](docs/compute-log.md), and the thresholds were
 committed in [docs/prereg.md](docs/prereg.md) before any measured run.
 
-- **Dashboard:** https://biplob819.github.io/gpu-cluster-scheduler/ (not live yet: GitHub Pages is not switched on).
+- **Dashboard:** https://biplob819.github.io/gpu-cluster-scheduler/ (not live yet: it goes live when GitHub Pages
+  is enabled for the repo; `.github/workflows/pages.yml` then deploys `site/` on every push to main).
   The same page is [site/index.html](site/index.html) in this repo. `make site` builds it from committed results
   only, and a test traces every number on it back to its file.
 - [PRD](GPU%20Cluster%20Scheduler%20PRD.md), [Tech Spec](GPU%20Cluster%20Scheduler%20Tech%20Spec.md),
@@ -107,7 +108,7 @@ $0.00 in cloud spend.
 ![Walkthrough: make cluster, the SIMULATED GPU nodes, a SMOKE replay, make report and the dashboard](docs/assets/walkthrough.gif)
 
 Recorded on the laptop with no GPU and no cloud: SIMULATED GPUs, the SYNTHETIC trace. The third scene is a SMOKE
-replay into a scratch folder, not a result. How it was made: [docs/walkthrough.md](docs/walkthrough.md).
+replay into a scratch folder, not a result; its measured values are hidden. How it was made: [docs/walkthrough.md](docs/walkthrough.md).
 
 ## Run the simulated cluster (laptop, no GPU)
 
