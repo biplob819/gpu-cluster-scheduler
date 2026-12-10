@@ -275,8 +275,8 @@ def system_design() -> tuple[str, list[Box]]:
               Arrow("device", "simexp", "", "right"), Arrow("simexp", "prom", "", "up"),
               Arrow("prom", "grafana", "", "up"), Arrow("kube", "collect", "", "right"),
               Arrow("collect", "site", "", "up"), Arrow("vm", "dcgm", "", "up"), Arrow("dcgm", "grafana", "", "left")]
-    subtitle = ("Where each evaluated policy acts on one shared pool of simulated GPUs on a laptop. Each policy ran "
-                "alone on a fresh cluster:",
+    subtitle = (("Where each evaluated policy acts on one shared pool of simulated GPUs on a laptop. Each policy ran "
+                 "alone on a fresh cluster:"),
                 "the stack shows where each one acts, not a tested combination.")
     svg = render("GPU Cluster Scheduler: system design on a shared GPU pool", 1180, height, groups, boxes, arrows,
                  SYSTEM_LEGEND, subtitle, SYSTEM_STYLE)

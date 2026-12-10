@@ -33,6 +33,18 @@
 - 2026-12-11: minors fixed, tests first where code changed: the whole-number check failed on the invented values
   before the fix; the PRD job-context check failed on the old goal-6 text before the reword. The GIF was re-rendered
   from the same captured output with the SMOKE measured values hidden (nothing re-run).
+- 2026-12-11: readability pass of the project page, from the owner's review of the live page (changelog, N6.1,
+  2026-12-11 entries). Tests first in `tests/test_n61_page.py`, each failing before its change: metric labels quoted
+  (a comma in an unquoted flow mapping had dropped each qualifier, so "0.59%" read without "(fail)"); the headline is
+  the inference p95 under quota-preempt (548.1 ms, from 29,738.175 ms; pass), with both failures kept in metrics and
+  evals; no decision or lesson ids, commands or repo paths in rendered fields or the case study; "simulated GPUs" and
+  "synthetic trace" said once in the tagline and overview, lowercase after; a reading for a platform owner from the
+  published results; plain operational wording for the lost-session lesson; `docs/how-i-built-it.md`; and
+  `docs/assets/system-design.svg` from `gcs.diagrams` (the other two SVGs byte-identical). Full suite 1097 passed,
+  ruff clean after two implicit string concatenations were fixed, `make site-check` 0, `make diagrams` leaves the tree
+  clean. `portfolio add`, `validate` and `story` were run against a scratch copy of the Portfolio Site only
+  (`PORTFOLIO_SITE` pointed there): validate ok, story 22/23 (missing only "Datasets (real, linked)": the trace is
+  synthetic). Nothing was pushed or published.
 
 ## Verification (2026-12-10)
 - Fresh verifier, 2026-12-10: PASS, no blockers. Its minors were fixed on 2026-12-11 (56fdd0e, 6388fa6), and the

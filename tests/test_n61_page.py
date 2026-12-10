@@ -149,8 +149,9 @@ def test_the_recommendation_is_on_the_page_and_in_the_case_study_and_quotes_the_
     pol, th = comp["policies"], comp["thresholds"]
     (rec,) = [x for x in portfolio()["story"]["impact"] if x.startswith(RECOMMENDATION_START)]
     want = [f"{pol['quota-preempt']['inference_p95_ms']} ms", f"{pol['default']['inference_p95_ms']:,} ms",
-            f"{pol['gang']['inference_p95_ms']} ms", f"{pol['default']['partial_gang_gpu_h']} to "
-            f"{pol['gang']['partial_gang_gpu_h']} GPU-hours", f"{th['gang']['fall_pct']:.2f}%",
+            f"{pol['gang']['inference_p95_ms']} ms",
+            f"{pol['default']['partial_gang_gpu_h']} to {pol['gang']['partial_gang_gpu_h']} GPU-hours",
+            f"{th['gang']['fall_pct']:.2f}%",
             f"+{th['utilisation']['gain_points']:.2f}"]
     for w in want:
         assert w in rec, w
