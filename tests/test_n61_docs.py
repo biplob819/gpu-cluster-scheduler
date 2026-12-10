@@ -84,14 +84,29 @@ def numbers_in(text: str) -> list[str]:
     return [m.group(0) for m in NUM.finditer(text)]
 
 
+# A number in the corpus: digits with an optional decimal part, or digits grouped in thousands with commas.
+TOKEN = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?")
+
+
+def corpus_numbers(corpus: str) -> set[str]:
+    """Every whole number in the corpus, commas dropped. A match is never part of a longer number."""
+    return {canonical(m.group(0)) for m in TOKEN.finditer(corpus)}
+
+
+def canonical(number: str) -> str:
+    """Commas dropped, and trailing decimal zeros, so 2158.0 and 2158 are the same number."""
+    n = number.replace(",", "")
+    return n.rstrip("0").rstrip(".") if "." in n else n
+
+
 def unsourced(numbers: list[str], corpus: str) -> list[str]:
-    flat = corpus.replace(",", "")
+    known = corpus_numbers(corpus)
     bad = []
     for n in numbers:
-        bare = n.strip("$%").replace(",", "")
+        bare = canonical(n.strip("$%"))
         if bare in {"0", "1", "2", "3", "4", "5", "6"}:  # small counts (sessions, sets, policies, repeats)
             continue
-        if bare not in flat:
+        if bare not in known:  # whole numbers only: 4.5 is not sourced by 4.54
             bad.append(n)
     return bad
 
@@ -150,6 +165,19 @@ def test_readme_new_sections_quote_only_numbers_from_committed_sources():
     found = numbers_in(new)
     assert len(found) > 20
     assert unsourced(found, corpus) == []
+
+
+def test_the_number_check_matches_whole_numbers_not_substrings():
+    # Each of these is a substring of a published number (0.619..., 0.733..., 0.699209, 5509.7) but none is
+    # published itself. (4.5 is not on the list: the changelog has "4.5 h" as a whole number of its own.)
+    corpus = source_corpus()
+    assert unsourced(numbers_in("waits fell 0.61% and 0.73%; utilisation 0.6992; wait 5509 s"), corpus) == [
+        "0.61%", "0.73%", "0.6992", "5509"]
+    assert unsourced(["4.54", "0.59%", "5,509.7", "$3.91"], corpus) == []
+    # whole tokens: a number inside a longer one, or a JSON list without spaces, is read token by token
+    assert unsourced(["48.1", "548.1", "1"], "x [548.1,548.1] 1,234 y") == ["48.1"]
+    assert unsourced(["1234", "234"], "a 1,234 b") == ["234"]
+    assert unsourced(["2158", "2.90", "2.9"], "p50 2158.0 cost 2.90") == []  # same value, trailing zeros
 
 
 def test_the_number_check_catches_an_invented_number():
@@ -229,9 +257,11 @@ def test_portfolio_quotes_only_numbers_from_committed_sources():
 
 
 def test_portfolio_and_case_study_carry_no_hiring_or_job_context():
-    for path in ("portfolio.yml", "docs/case-study.md", "docs/walkthrough.md", "README.md"):
+    for path in ("portfolio.yml", "docs/case-study.md", "docs/walkthrough.md", "README.md",
+                 "GPU Cluster Scheduler PRD.md", "GPU Cluster Scheduler Tech Spec.md"):
         text = (ROOT / path).read_text().lower()
-        for word in ("hiring manager", "recruiter", "job application", "interview", "employer"):
+        for word in ("hiring manager", "recruiter", "job application", "interview", "employer",
+                     "systems administration\""):  # the PRD once echoed a job requirement in quotes
             assert word not in text, (path, word)
 
 

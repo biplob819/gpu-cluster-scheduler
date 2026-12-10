@@ -11,7 +11,10 @@ while the exporter is scraped once a second, and the captured metrics are compar
   third paid session (2026-12-10, us-central1-a, owner's go of 2026-12-10T03:30Z) and landed
   `results/real-vm/realvm-gcp-g2-standard-4-20261210T084152Z` (`make land-vm`: PASS). Step 1 failed on the day's image
   kernel and was fixed in the session without a review (Failures and fixes, below). Step 1a and step 1's kernel check
-  (d9425d3, D-28) came after that session and have not yet run on a VM.
+  (d9425d3, D-28) came after that session and have not yet run on a VM. Neither have the minors that followed the
+  verifier (6b0dd38, m1 to m4): step 1a's stricter `GRUB_DISABLE_SUBMENU` parsing, its check that the pinned entry
+  sits inside the `Advanced options for Ubuntu` submenu, and the boot-id check after each reboot that needs a saved
+  boot id. All of them are tested on the laptop only; another session needs a fresh review first.
 - **Provider:** Google Cloud (D-25, the owner's call of 2026-12-08: "Now - I want to use GCP instead of AWS, guide step
   by step"). The earlier AWS plan (D-16) is kept below as history and a fallback only.
 - **Budget:** at most $10 for this repo. The plan below costs about $1.81 and Google Cloud deletes the VM by $2.90.

@@ -5,7 +5,7 @@
   deliverables and catalog row GC-06. Dependencies N3.1, N4.1, N5.1 green; origin main at b7cf161.
 - 2026-12-10: ibench pin v0.2.0 -> v0.3.0 (b2f3c7c). The full suite on v0.3.0 failed only on the version stamp
   (`tests/test_n21_collect.py` expected "0.2.0"; `results/manifest.json` carried 0.2.0, rewritten by `make report`,
-  no other line moved). v0.3.0 is the newest tag, so no fallback pin was needed.
+  no other line moved). No fallback pin was needed. Corrected 2026-12-11 (verifier minor 2): v0.3.0 was the newest tag when the pin moved. inference-bench has since tagged v0.4.0 and v0.4.1 for its SGLang N4.1 work (an N4.1 CLI and start-check, prereg amendment 3, server and sweep-report changes); gcs uses only `ibench.results` (unchanged since v0.3.0) and `ibench.prereg.prereg_unfilled` (unchanged), so the pin stays at v0.3.0 until gcs needs something newer.
 - 2026-12-10: minors m1 to m4 (6b0dd38). Tests first: 10 new cases failed on the old scripts (comment, indented,
   `export` and quoted `GRUB_DISABLE_SUBMENU` lines; an entry outside the submenu; a boot-id check with no saved id),
   then passed; 159 runbook tests pass; shellcheck clean. Nothing ran on a VM.
@@ -29,3 +29,7 @@
   `github-pages` environment, and the steps `actions/checkout`, `actions/configure-pages`,
   `actions/upload-pages-artifact` (path `site/`) and `actions/deploy-pages`. A branch deploy would need the page
   at the root or in `docs/`, not `site/`.
+- 2026-12-10: fresh verifier PASS, no blockers; minors 1, 2, 5, 6, 8, 9 and the SMOKE frame raised.
+- 2026-12-11: minors fixed, tests first where code changed: the whole-number check failed on the invented values
+  before the fix; the PRD job-context check failed on the old goal-6 text before the reword. The GIF was re-rendered
+  from the same captured output with the SMOKE measured values hidden (nothing re-run).

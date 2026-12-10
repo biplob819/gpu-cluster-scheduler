@@ -95,7 +95,7 @@ def test_every_script_parses_and_runs_in_strict_mode(script):
 
 
 def test_shellcheck_is_clean_when_installed():
-    """shellcheck is not installed on the build laptop (noted in RUN-STATE); CI's ubuntu-latest image has it."""
+    """shellcheck runs wherever it is installed (the build laptop has it now, as does CI's ubuntu-latest); it skips elsewhere."""
     if shutil.which("shellcheck") is None:
         pytest.skip("shellcheck not installed")
     files = [str(RB / s) for s in SCRIPTS + ["lib.sh"]]

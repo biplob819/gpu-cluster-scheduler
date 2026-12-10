@@ -11,5 +11,5 @@
   the limits and the paid GPU spend that the compute log sums to; architecture and data-flow diagrams are committed
   and rebuildable; the walkthrough GIF is real terminal output from the simulated cluster or a documented
   placeholder; `portfolio.yml` (kind open-source) has the site's story parts and every number in it is in a committed
-  source. The ibench pin is the newest tag that passes the suite. The four runbook minors (m1 to m4) are fixed with
+  source. The ibench pin is the newest tag that passes the suite (2026-12-11: or the newest tag with what gcs uses, when later tags only add code gcs does not use; RUN-STATE says why v0.4.x is not needed). The four runbook minors (m1 to m4) are fixed with
   tests first.

@@ -21,7 +21,7 @@ Several teams share a small pool of GPUs. Some run large training jobs that need
    Optionally NVIDIA's open-source KAI Scheduler as a fifth.
 4. **A small SLURM cluster** (in containers) running the same training jobs, with a short comparison of how SLURM and Kubernetes handle the same trace.
 5. **Monitoring.** Prometheus and Grafana with GPU metrics (DCGM exporter on the real run; simulated metrics on the laptop cluster, labelled simulated).
-6. **One real machine, set up by hand.** On a rented GPU VM: install the NVIDIA driver, CUDA, the container toolkit and the DCGM exporter yourself, run one training and one inference job, and write it all up as a runbook (commands, failures, fixes). This is the honest answer to "Linux systems administration".
+6. **One real machine, set up by hand.** On a rented GPU VM: install the NVIDIA driver, CUDA, the container toolkit and the DCGM exporter yourself, run one training and one inference job, and write it all up as a runbook (commands, failures, fixes). It shows the hands-on Linux side of GPU infrastructure that a simulated cluster cannot: drivers, kernel and packages on a real machine.
 
 ## Success thresholds (written in docs/prereg.md before the first run)
 - The best policy raises GPU utilisation by at least 10 points (prereg) over the baseline on the replayed trace.

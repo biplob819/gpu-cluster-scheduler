@@ -177,7 +177,7 @@ story:
   learnings:
     - lesson: A per-job metric stopped counting at a gang's first full placement, so re-admitted gangs under quota-preempt were undercounted (median 0.34669 GPU-hours, corrected to 0.81453).
       now: Every per-job metric states what it does for retried, preempted and re-admitted jobs, and a test re-admits a gang.
-      url: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/docs/lessons.md
+      url: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/changelog.md
     - lesson: Expected vendor output came from memory; the pinned CUDA sample prints a different success line, which would have failed a working install on the paid VM.
       now: Every expected vendor string is read from the vendor's source at the pinned version and cited with file and line.
       url: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/docs/lessons.md
