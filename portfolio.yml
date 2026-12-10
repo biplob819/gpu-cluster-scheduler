@@ -17,13 +17,13 @@ harness: true
 license: Apache-2.0
 
 headline:
-  value: "+4.54 points"
-  label: best utilisation gain over the default kube-scheduler, against +10 pre-registered (fail)
-  note: Quota-preempt (Kueue) on SIMULATED GPUs and a SYNTHETIC trace, 3 repeats; results/comparisons/policies-synthetic-v1-seed42.json.
+  value: "548.1 ms"
+  label: "inference p95 under quota-preempt (Kueue team quotas with preemption), down from 29,738.175 ms under the default kube-scheduler; pre-registered bar under 1000 ms (pass)"
+  note: "Median of 3 repeats (548.1 ms in each) on simulated GPUs, a synthetic trace and synthetic service times. Gang scheduling, with no preemption, got the same 548.1 ms. The other two pre-registered thresholds failed (below)."
 
 metrics:
+  - { value: "+4.54 points", label: "best utilisation gain over the default kube-scheduler, against +10 pre-registered (fail)" }
   - { value: "0.59%", label: "fall in training p95 wait with gang scheduling, against 30% pre-registered (fail)" }
-  - { value: "548.1 ms", label: "inference p95 under quota-preempt in each of 3 repeats, under 1000 ms (pass)" }
   - { value: "1344 of 1344", label: "DCGM scrapes captured on the real L4" }
   - { value: "$3.91", label: "paid GPU spend in total, of a $10 cap" }
 
@@ -49,7 +49,7 @@ story:
     CUDA, container toolkit, DCGM exporter) and compares its real GPU metrics with the simulated ones. Thresholds
     were committed before any run, and every result is published pass or fail.
   impact:
-    - Two of three pre-registered thresholds failed and are published as failures; one passed.
+    - Two of three pre-registered thresholds failed (utilisation and gang training wait) and are published as failures; one passed (inference p95).
     - A static dashboard built only from committed results, with a test that traces each number to its file.
     - A real-VM run showed the simulator's GPU memory model is wrong (2158 MiB real in training, 20162 MiB in inference, against a simulated 11517 MiB for both).
   pain:
