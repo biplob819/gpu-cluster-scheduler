@@ -33,3 +33,9 @@
 - 2026-12-11: minors fixed, tests first where code changed: the whole-number check failed on the invented values
   before the fix; the PRD job-context check failed on the old goal-6 text before the reword. The GIF was re-rendered
   from the same captured output with the SMOKE measured values hidden (nothing re-run).
+
+## Verification (2026-12-10)
+- Fresh verifier, 2026-12-10: PASS, no blockers. Its minors were fixed on 2026-12-11 (56fdd0e, 6388fa6), and the
+  owner's go for GitHub Pages through an Actions workflow (2026-12-10) is in cfe7af7.
+- GC-06 flipped green. GitHub Pages itself is not enabled from here: the coordinator enables it and checks the page
+  loads before the portfolio entry is published.
