@@ -650,9 +650,11 @@ After reconnecting, first check the reconnect reached the rebooted system: a ret
 few seconds after `sudo reboot` (third session: `systemctl reboot` at 08:22:08Z, and the step-0 re-run at 08:22:36Z
 ran on the old kernel):
 ```
-[ "$(cat /proc/sys/kernel/random/boot_id)" != "$(cat ~/boot-id-before)" ] && echo REBOOTED; uname -r
+[ -s ~/boot-id-before ] && [ "$(cat /proc/sys/kernel/random/boot_id)" != "$(cat ~/boot-id-before)" ] && echo REBOOTED; uname -r
 ```
 Expected: `REBOOTED` and `6.8.0-1077-gcp`. Without `REBOOTED`, wait, reconnect and check again; run nothing else yet.
+The `[ -s ~/boot-id-before ]` guard matters: without the saved id, `cat` prints nothing, the two ids differ and the
+line would print `REBOOTED` for a system that never rebooted. No `REBOOTED` and no saved id: save it, reboot again.
 Driven from the laptop, run the same line over `gcloud compute ssh ... --command` before step 0's laptop line.
 Then **re-run step 0 first**, with the same evidence command as in step 0 (the reboot cleared the scheduled
 power-off; the deadline does not move):
@@ -665,7 +667,9 @@ Why (D-28, L-25): the image family boots whatever kernel Canonical last publishe
 ran on `6.8.0-1077-gcp` the same day, so that kernel is pinned in `versions.env` (`GCS_KERNEL_VERSION`,
 `GCS_KERNEL_SERIES=6.8`). The script:
 - stops before it installs anything if `GRUB_DISABLE_SUBMENU` is `y` or `true` in `/etc/default/grub` or a
-  `/etc/default/grub.d/*.cfg` drop-in (the last assignment wins, as in GRUB): without the submenu the `GRUB_DEFAULT`
+  `/etc/default/grub.d/*.cfg` drop-in (the last assignment wins, as in GRUB; the files are read as the shell reads
+  them, so an indented line, an `export` prefix and a trailing `# comment` count, a commented-out line does not):
+  without the submenu the `GRUB_DEFAULT`
   below names no entry, and GRUB would boot its first entry, not the pinned kernel;
 - purges a half-installed driver (`nvidia-open`, `nvidia-driver-open`, `nvidia-dkms-open`) if a failed step 1 left
   one: only the packages dpkg reports in a state other than `installed` (half-configured, unpacked, half-installed,
@@ -677,8 +681,11 @@ ran on `6.8.0-1077-gcp` the same day, so that kernel is pinned in `versions.env`
   `linux-headers-7.0.0-1021-gcp` and `linux-gcp-7.0-headers-7.0.0-1021`), so DKMS builds for the pinned kernel only;
   the image's own kernel stays installed as a second GRUB entry;
 - writes `GRUB_DEFAULT="Advanced options for Ubuntu>Ubuntu, with Linux 6.8.0-1077-gcp"` to
-  `/etc/default/grub.d/99-gcs-kernel.cfg`, runs `update-grub` and checks `/boot/grub/grub.cfg` has that entry and
-  the `submenu 'Advanced options for Ubuntu'` it sits in before it says REBOOT REQUIRED.
+  `/etc/default/grub.d/99-gcs-kernel.cfg`, runs `update-grub` and checks `/boot/grub/grub.cfg` has that entry, has
+  the `submenu 'Advanced options for Ubuntu'`, and has the entry inside that submenu (`grub_entry_in_submenu` in
+  `lib.sh`: from the submenu line to the next line starting with `}`, which is how `grub-mkconfig` writes the block)
+  before it says REBOOT REQUIRED. Each check alone is not enough: Ubuntu's `grub.cfg` also has a top-level entry,
+  and an entry for the pinned kernel outside the submenu would not be the one `GRUB_DEFAULT` names.
 Re-run on the pinned kernel with nothing left to change, it says "nothing to do". If the VM already boots a 6.8
 kernel, run it anyway: the pin is the kernel the session was measured on.
 
@@ -702,9 +709,11 @@ After reconnecting, first check the reconnect reached the rebooted system: a ret
 few seconds after `sudo reboot` (third session: `systemctl reboot` at 08:22:08Z, and the step-0 re-run at 08:22:36Z
 ran on the old kernel):
 ```
-[ "$(cat /proc/sys/kernel/random/boot_id)" != "$(cat ~/boot-id-before)" ] && echo REBOOTED; uname -r
+[ -s ~/boot-id-before ] && [ "$(cat /proc/sys/kernel/random/boot_id)" != "$(cat ~/boot-id-before)" ] && echo REBOOTED; uname -r
 ```
 Expected: `REBOOTED` and `6.8.0-1077-gcp`. Without `REBOOTED`, wait, reconnect and check again; run nothing else yet.
+The `[ -s ~/boot-id-before ]` guard matters: without the saved id, `cat` prints nothing, the two ids differ and the
+line would print `REBOOTED` for a system that never rebooted. No `REBOOTED` and no saved id: save it, reboot again.
 Driven from the laptop, run the same line over `gcloud compute ssh ... --command` before step 0's laptop line.
 Then **re-run step 0 first**: the reboot cleared the scheduled power-off.
 ```

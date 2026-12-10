@@ -1030,8 +1030,6 @@ def test_kernel_step_purges_each_half_installed_driver_package(status, sandbox):
     assert "apt-get -y purge nvidia-dkms-open" in _apt_lines(sandbox), _apt_lines(sandbox)
 
 
-
-
 def test_kernel_step_stops_before_the_reboot_without_the_advanced_options_submenu(sandbox):
     """GRUB_DEFAULT names "Advanced options for Ubuntu>...": without that submenu GRUB falls back to its first entry,
     the image's kernel."""
@@ -1088,3 +1086,93 @@ def test_the_readme_checks_the_reboot_took_effect_before_every_step_0_rerun():
     step1a = readme[readme.index("## Step 1a"):readme.index("## Step 1:")]
     first = step1a.split("sudo reboot", 1)[1]
     assert first.index("uname -r") < first.index("sudo bash runbook/00-safeguard.sh")
+
+
+# ---- runbook review minors m1 to m3 (2026-12-10, N6.1) -------------------------------------------------------------
+
+@pytest.mark.parametrize("line", ["GRUB_DISABLE_SUBMENU=y # set by the image", "GRUB_DISABLE_SUBMENU=true\t# tab, comment",
+                                  "  GRUB_DISABLE_SUBMENU=y", "\tGRUB_DISABLE_SUBMENU=true",
+                                  "export GRUB_DISABLE_SUBMENU=y", '  export GRUB_DISABLE_SUBMENU="true"  # quoted',
+                                  "GRUB_DISABLE_SUBMENU='y'"])
+def test_kernel_step_refuses_submenus_disabled_with_comments_indents_or_export(line, sandbox):
+    """m1: grub-mkconfig sources these files as shell, so a trailing comment, leading blanks and `export` all count."""
+    env = _kernel_env(sandbox, IMAGE_K, THE_DAY)
+    default = sandbox["tmp"] / "default-grub"
+    default.write_text("GRUB_DEFAULT=0\n" + line + "\n")
+    r = run("01a-kernel.sh", env=dict(env, GCS_GRUB_DEFAULT_FILE=str(default)))
+    assert r.returncode != 0, line
+    assert "GRUB_DISABLE_SUBMENU" in r.stderr and "step 1a" in r.stderr, r.stderr
+    assert not any(ln.startswith(("apt-get install", "apt-get -y purge", "apt-mark")) for ln in _apt_lines(sandbox))
+
+
+@pytest.mark.parametrize("line", ["GRUB_DISABLE_SUBMENU=n # was y", "  # GRUB_DISABLE_SUBMENU=y",
+                                  "#export GRUB_DISABLE_SUBMENU=y", "GRUB_DISABLE_SUBMENU=yes_please",
+                                  "MY_GRUB_DISABLE_SUBMENU=y"])
+def test_kernel_step_accepts_lines_that_do_not_disable_submenus(line, sandbox):
+    env = _kernel_env(sandbox, IMAGE_K, THE_DAY)
+    default = sandbox["tmp"] / "default-grub"
+    default.write_text("GRUB_DEFAULT=0\n" + line + "\n")
+    r = run("01a-kernel.sh", env=dict(env, GCS_GRUB_DEFAULT_FILE=str(default)))
+    assert r.returncode == 0, line + r.stdout + r.stderr
+
+
+def _grub_cfg(pinned_inside: bool) -> str:
+    """The shape update-grub writes on Ubuntu: a top-level entry, then the submenu with one entry per kernel."""
+    top = f"menuentry 'Ubuntu, with Linux {PINNED_K}' --class ubuntu {{\n\tlinux /boot/vmlinuz-{PINNED_K}\n}}\n"
+    return ("menuentry 'Ubuntu' --class ubuntu $menuentry_id_option 'gnulinux-simple-x' {\n"
+            f"\tlinux /boot/vmlinuz-{IMAGE_K}\n}}\n"
+            "submenu 'Advanced options for Ubuntu' $menuentry_id_option 'gnulinux-advanced-x' {\n"
+            f"\tmenuentry 'Ubuntu, with Linux {IMAGE_K}' --class ubuntu {{\n\t\tlinux /boot/vmlinuz-{IMAGE_K}\n\t}}\n"
+            + (f"\tmenuentry 'Ubuntu, with Linux {PINNED_K}' --class ubuntu {{\n"
+               f"\t\tif [ \"${{initrdfail}}\" = 1 ]; then\n\t\t\techo x\n\t\tfi\n\t}}\n" if pinned_inside else "")
+            + "}\n" + ("" if pinned_inside else top))
+
+
+def test_kernel_step_stops_when_the_pinned_entry_is_outside_the_submenu(sandbox):
+    """m3: GRUB_DEFAULT names "Advanced options for Ubuntu>Ubuntu, with Linux <K>": the entry must be inside that
+    submenu, not merely somewhere in grub.cfg next to a submenu that holds only other kernels."""
+    env = _kernel_env(sandbox, IMAGE_K, THE_DAY, grub_cfg=_grub_cfg(pinned_inside=False))
+    r = run("01a-kernel.sh", env=env)
+    assert r.returncode != 0
+    assert f"menu entry for {PINNED_K} is not inside the 'Advanced options for Ubuntu' submenu" in r.stderr, r.stderr
+    assert "do not reboot" in r.stderr and "REBOOT REQUIRED" not in r.stdout
+
+
+def test_kernel_step_accepts_the_pinned_entry_inside_the_submenu(sandbox):
+    env = _kernel_env(sandbox, IMAGE_K, THE_DAY, grub_cfg=_grub_cfg(pinned_inside=True))
+    r = run("01a-kernel.sh", env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "REBOOT REQUIRED" in r.stdout
+
+
+def _boot_check_lines() -> list[str]:
+    readme = (RB / "README.md").read_text()
+    return [ln for ln in readme.splitlines() if 'boot_id)" != "$(cat ~/boot-id-before)"' in ln]
+
+
+def test_the_readme_boot_id_check_needs_the_saved_id():
+    """m2: with no ~/boot-id-before, `cat` prints nothing, the ids differ and the old line printed REBOOTED."""
+    lines = _boot_check_lines()
+    assert len(lines) == 2  # step 1a and step 1
+    for ln in lines:
+        assert ln.startswith("[ -s ~/boot-id-before ] && "), ln
+
+
+@pytest.mark.parametrize("saved,now,want", [(None, "b", False), ("", "b", False), ("a\n", "b", True),
+                                            ("b\n", "b", False)])
+def test_the_readme_boot_id_check_runs_as_documented(saved, now, want, tmp_path):
+    """The README's line itself, run by bash with HOME and the boot-id file pointed at the sandbox."""
+    boot = tmp_path / "boot_id"
+    boot.write_text(now + "\n")
+    if saved is not None:
+        (tmp_path / "boot-id-before").write_text(saved)
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    (stub / "uname").write_text("#!/bin/sh\necho 6.8.0-1077-gcp\n")
+    (stub / "uname").chmod(0o755)
+    for ln in _boot_check_lines():
+        r = subprocess.run(["bash", "-c", ln.replace("/proc/sys/kernel/random/boot_id", str(boot))],
+                           capture_output=True, text=True, check=False,
+                           env={"HOME": str(tmp_path), "PATH": f"{stub}:/usr/bin:/bin"})
+        assert ("REBOOTED" in r.stdout) is want, (saved, now, r.stdout, r.stderr)
+        assert r.stdout.strip().endswith("6.8.0-1077-gcp")

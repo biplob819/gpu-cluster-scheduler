@@ -155,19 +155,42 @@ pkg_half_installed() {
 }
 
 # grub_submenu_disabled: GRUB_DISABLE_SUBMENU is y or true where grub-mkconfig reads it (/etc/default/grub, then
-# /etc/default/grub.d/*.cfg in order; the last assignment wins; comments do not count). Prints the value it found.
+# /etc/default/grub.d/*.cfg in order; the last assignment wins). grub-mkconfig sources these files as shell, so this
+# reads them the way the shell would for a plain assignment: leading blanks and an `export ` prefix are skipped, a
+# line starting with # is a comment, a quoted value ends at its closing quote and an unquoted one at the first blank
+# (so a trailing `# comment` is not part of it). Prints the value it found.
 grub_submenu_disabled() {
   local f line v=""
   for f in "$GCS_GRUB_DEFAULT_FILE" "$GCS_GRUB_D_DIR"/*.cfg; do
     [ -r "$f" ] || continue
     while IFS= read -r line || [ -n "$line" ]; do
-      case "$line" in GRUB_DISABLE_SUBMENU=*) v="${line#GRUB_DISABLE_SUBMENU=}" ;; esac
+      line="${line#"${line%%[![:space:]]*}"}"
+      case "$line" in export[[:space:]]*) line="${line#export}"; line="${line#"${line%%[![:space:]]*}"}" ;; esac
+      case "$line" in
+        GRUB_DISABLE_SUBMENU=*)
+          v="${line#GRUB_DISABLE_SUBMENU=}"
+          case "$v" in
+            \"*) v="${v#\"}"; v="${v%%\"*}" ;;
+            \'*) v="${v#\'}"; v="${v%%\'*}" ;;
+            *) v="${v%%[[:space:]]*}" ;;
+          esac ;;
+      esac
     done < "$f"
   done
-  v="${v//\"/}"
-  v="${v//\'/}"
   [ "$v" = y ] || [ "$v" = true ] || return 1
   echo "$v"
+}
+
+# grub_entry_in_submenu CFG K: CFG has "menuentry 'Ubuntu, with Linux K'" inside the "submenu 'Advanced options for
+# Ubuntu'" block, the path GRUB_DEFAULT names. grub-mkconfig (10_linux) writes the submenu line and its closing brace
+# at column 0 and indents every entry inside it, so the block runs from that line to the next line that starts
+# with "}". Read-only.
+grub_entry_in_submenu() {
+  awk -v want="menuentry 'Ubuntu, with Linux $2'" '
+    index($0, "submenu '\''Advanced options for Ubuntu'\''") == 1 { inside = 1; next }
+    inside && /^}/ { inside = 0 }
+    inside && index($0, want) { found = 1 }
+    END { exit found ? 0 : 1 }' "$1"
 }
 
 # installed_kernel_headers: every kernel headers package dpkg has with files, one per line: the flavour packages

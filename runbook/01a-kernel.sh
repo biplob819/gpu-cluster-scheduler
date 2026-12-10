@@ -69,12 +69,15 @@ fi
 
 write_file "$GRUB_DROPIN" 0644 "$GRUB_LINE"
 run update-grub
-printf '+ %s\n' "grep \"menuentry 'Ubuntu, with Linux $K'\" $GCS_GRUB_CFG" "grep \"submenu 'Advanced options for Ubuntu'\" $GCS_GRUB_CFG"
+printf '+ %s\n' "grep \"menuentry 'Ubuntu, with Linux $K'\" $GCS_GRUB_CFG" "grep \"submenu 'Advanced options for Ubuntu'\" $GCS_GRUB_CFG" \
+  "grub_entry_in_submenu $GCS_GRUB_CFG $K (the entry sits inside that submenu)"
 if [ "$DRY_RUN" -eq 0 ]; then
   grep -qF "menuentry 'Ubuntu, with Linux $K'" "$GCS_GRUB_CFG" \
     || die "update-grub wrote no menu entry for $K in $GCS_GRUB_CFG: do not reboot (runbook/README.md, step 1a)"
   grep -qF "submenu 'Advanced options for Ubuntu'" "$GCS_GRUB_CFG" \
     || die "update-grub wrote no 'Advanced options for Ubuntu' submenu in $GCS_GRUB_CFG, which GRUB_DEFAULT names: do not reboot (runbook/README.md, step 1a)"
+  grub_entry_in_submenu "$GCS_GRUB_CFG" "$K" \
+    || die "the menu entry for $K is not inside the 'Advanced options for Ubuntu' submenu in $GCS_GRUB_CFG, so GRUB_DEFAULT names no entry: do not reboot (runbook/README.md, step 1a)"
   say "GRUB boots $K next"
 fi
 say "REBOOT REQUIRED: note the boot id (cat /proc/sys/kernel/random/boot_id > ~/boot-id-before), sudo reboot, reconnect,"
