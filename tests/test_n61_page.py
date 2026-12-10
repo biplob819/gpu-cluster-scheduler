@@ -110,3 +110,30 @@ def test_the_id_and_path_checks_catch_what_they_are_for():
     hits = [p for p, s in rendered_strings(bad) if ID.search(s) or INTERNAL.search(s)]
     assert hits == [("story", "evals", 0, "method"), ("story", "learnings", 0, "lesson"),
                     ("story", "monitoring", 0, "how")]
+
+
+# ---- simulated and synthetic: said clearly once at the top, then calmly ---------------------------------------------
+
+def test_the_top_of_the_page_says_simulated_gpus_and_synthetic_trace_and_the_rest_is_lowercase():
+    p = portfolio()
+    assert "simulated GPUs" in p["tagline"] and "synthetic trace" in p["tagline"]
+    assert "simulated GPUs" in p["story"]["overview"] and "synthetic trace" in p["story"]["overview"]
+    shouting = [(path, s) for path, s in rendered_strings(p) if re.search(r"SIMULATED|SYNTHETIC", s)]
+    assert shouting == []
+    prose = case_study_prose()
+    assert not re.search(r"SIMULATED|SYNTHETIC", prose)
+    intro = prose[:prose.index("\n## ")]
+    assert "simulated" in intro and "synthetic" in intro
+
+
+def test_every_simulated_number_stays_identifiable_as_simulated():
+    st = portfolio()["story"]
+    for e in st["evals"]:  # each eval names its data: simulated GPUs, a synthetic trace, or the real L4
+        assert re.search(r"simulated|synthetic", e["data"]), e["name"]
+    for i in st["improvements"][:2]:  # the two from the laptop cluster
+        assert re.search(r"simulated|synthetic", i["metric"]), i["metric"]
+    for ev in st["pain"]["evidence"]:
+        assert "simulated" in ev["source"], ev
+    for im in portfolio()["images"]:
+        if im["kind"] == "result" and "policies" in im["src"]:
+            assert "simulated" in im["caption"] and "synthetic" in im["caption"]

@@ -1,11 +1,12 @@
 # portfolio.yml: this project's card and page on the portfolio site.
 # Every number comes from a committed results file, docs/compute-log.md, docs/lessons.md or changelog.md in this
-# repo; tests/test_n61_docs.py looks each one up. The GPUs of the laptop cluster are SIMULATED and its trace is
-# SYNTHETIC; the page must say so.
+# repo; tests/test_n61_docs.py looks each one up. The GPUs of the laptop cluster are simulated and its trace is
+# synthetic: the tagline and overview say so once, plainly, and every simulated number stays identifiable as such
+# (tests/test_n61_page.py).
 
 slug: gpu-cluster-scheduler
 title: GPU Cluster Scheduler
-tagline: Five GPU scheduling policies and SLURM compared on a laptop cluster with simulated GPUs, plus one real GPU VM built by hand.
+tagline: Five GPU scheduling policies and SLURM compared on a laptop Kubernetes cluster with simulated GPUs and a synthetic trace, plus one real GPU VM set up by hand.
 kind: open-source
 status: shipped
 role: Product and build
@@ -42,8 +43,8 @@ cost: "$3.91 paid GPU time in total (three sessions); every laptop run $0.00"
 
 story:
   overview: >-
-    A laptop Kubernetes cluster whose nodes advertise 16 SIMULATED GPUs replays a SYNTHETIC trace of 40 jobs
-    (training gangs, inference services, short experiments) under the default scheduler and five policies: gang
+    A laptop Kubernetes cluster whose nodes advertise 16 simulated GPUs (they do not exist) replays a synthetic trace
+    of 40 generated jobs (training gangs, inference services, short experiments) under the default scheduler and five policies: gang
     (Volcano), pack, spread, time-slicing and team quotas with preemption (Kueue). SLURM in containers runs the
     training and experiment jobs of the same trace. A runbook builds one real Google Cloud L4 VM by hand (driver,
     CUDA, container toolkit, DCGM exporter) and compares its real GPU metrics with the simulated ones. Thresholds
@@ -59,11 +60,11 @@ story:
       while they wait for the rest, and inference latency spikes. The platform owner has to pick policies and show
       their effect on utilisation, wait time and fairness, with evidence.
     evidence:
-      - text: "Under the default kube-scheduler, partly started training gangs held 4.719345 GPU-hours in the median repeat of the SYNTHETIC trace."
-        source: "Baseline run set, SIMULATED GPUs (policy comparison)"
+      - text: "Under the default kube-scheduler, partly started training gangs held 4.719345 GPU-hours in the median repeat."
+        source: "Baseline run set, simulated GPUs and synthetic trace (policy comparison)"
         url: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/results/comparisons/policies-synthetic-v1-seed42.json
       - text: "The baseline's median training p95 queue wait was 5542.604 trace seconds, and its GPU allocation share 0.653774."
-        source: "Baseline run set, SIMULATED GPUs"
+        source: "Baseline run set, simulated GPUs"
         url: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/results/comparisons/policies-synthetic-v1-seed42.json
   bet: >-
     If the same trace is replayed under each policy on identical simulated clusters, with thresholds fixed in
@@ -100,7 +101,7 @@ story:
       source: "GPU Cluster Scheduler PRD.md"
     - item: Inference latency from measured service times
       call: later
-      why: The latency model runs on SYNTHETIC service times until the inference benchmark publishes measured ones.
+      why: The latency model runs on synthetic service times until the inference benchmark publishes measured ones.
       source: "D-18; D-19"
     - item: Topology-aware placement and cost per team
       call: later
@@ -108,42 +109,42 @@ story:
       source: "GPU Cluster Scheduler PRD.md"
   evals:
     - name: Utilisation threshold
-      data: SYNTHETIC trace of 40 jobs, SIMULATED GPUs, 6 policies x 3 repeats
+      data: Synthetic trace of 40 jobs, simulated GPUs, 6 policies x 3 repeats
       method: Best policy's median GPU allocation share against the default scheduler's median
       result: "+4.54 points (0.699209 against 0.653774); +10 needed"
       status: fail
       url: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/results/comparisons/policies-synthetic-v1-seed42.json
     - name: Gang scheduling threshold
-      data: SYNTHETIC trace, SIMULATED GPUs, gang and default sets, 3 repeats each
+      data: The same trace on simulated GPUs, gang and default sets, 3 repeats each
       method: Median training p95 queue wait, gang against default
       result: "0.59% fall (5509.7 s against 5542.604 s); 30% needed"
       status: fail
       url: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/results/comparisons/policies-synthetic-v1-seed42.json
     - name: Inference latency threshold
-      data: SYNTHETIC trace and SYNTHETIC service times, quota-preempt set, 3 repeats
+      data: The same trace on simulated GPUs with synthetic service times, quota-preempt set, 3 repeats
       method: Inference p95 per repeat under the approved latency model (one request per trace second, waiting while its service is down)
       result: "548.1 ms in each repeat; under 1000 ms. Gang, without preemption, got the same."
       status: pass
       url: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/results/comparisons/policies-synthetic-v1-seed42.json
     - name: SLURM against Kubernetes
-      data: The 29 training and experiment jobs of the trace, two sets of 3 repeats per scheduler
+      data: The 29 training and experiment jobs of the trace, simulated GPUs on both sides, two sets of 3 repeats per scheduler
       method: Descriptive; the prereg sets no SLURM threshold
       result: "SLURM had the lower training p95 wait in both sets (2689.309 s against 4129.105 s; 2660.87 s against 3134.03 s)"
       status: final
       url: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/results/comparisons/slurm-vs-kube-trainexp-synthetic-v1-seed42-set2.json
     - name: Simulated exporter against real DCGM metrics
-      data: One NVIDIA L4, SYNTHETIC training and inference load, 1344 scrapes
+      data: One real NVIDIA L4 under a synthetic training and inference load, 1344 scrapes
       method: Descriptive comparison per phase against the simulated exporter's prediction
       result: "Utilisation close to the simulated 90%; framebuffer use 2158 MiB and 20162 MiB against a simulated 11517 MiB"
       status: final
       url: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/results/real-vm/realvm-gcp-g2-standard-4-20261210T084152Z/comparison.json
   improvements:
-    - metric: GPU-hours held by partly started training gangs (median)
+    - metric: GPU-hours held by partly started training gangs (median, simulated GPUs)
       before: "4.719345 (default kube-scheduler)"
       after: "0.000225 (Volcano gang)"
       change: Gang scheduling binds all of a job's pods in one schedule period or none.
       url: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/results/comparisons/policies-synthetic-v1-seed42.json
-    - metric: Inference p95 latency (median, SYNTHETIC service times)
+    - metric: Inference p95 latency (median, simulated GPUs, synthetic service times)
       before: "29738.175 ms (default kube-scheduler)"
       after: "548.1 ms (quota-preempt)"
       change: Kueue team quotas with priorities and preemption kept the inference services placed; no inference job was evicted.
@@ -154,7 +155,7 @@ story:
       change: An idle guard deletes a created VM when the runbook's first step has not started on it within 20 min.
       url: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/docs/compute-log.md
   monitoring:
-    - metric: GPU allocation share against the default scheduler
+    - metric: GPU allocation share against the default scheduler (simulated cluster)
       kind: north-star
       target: "+10 points"
       current: "+4.54 points (quota-preempt)"
@@ -188,7 +189,7 @@ story:
       now: The kernel is a pin too, installed by its own step and checked before the driver step.
       url: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/docs/lessons.md
   next:
-    - Replay the measured inference and training traces from the sibling benchmark projects in place of the SYNTHETIC trace.
+    - Replay the measured inference and training traces from the sibling benchmark projects in place of the synthetic trace.
     - Fix the simulated exporter's memory model from the real L4 numbers and re-run the comparison.
     - A fresh review of the runbook's kernel step before any further paid session.
 
@@ -196,17 +197,17 @@ case_study: docs/case-study.md
 
 methodology:
   - Thresholds committed in the pre-registration before any measured run
-  - Same SYNTHETIC trace, fresh cluster and 3 repeats per policy
+  - Same synthetic trace, fresh cluster and 3 repeats per policy
   - Every number re-derived from the raw pod events
   - Descriptive comparisons where the prereg sets no threshold
 
 images:
-  - { src: docs/assets/architecture.svg, alt: "Architecture: the SIMULATED laptop cluster, policies, SLURM in containers, the collector and the real-VM path", kind: architecture }
+  - { src: docs/assets/architecture.svg, alt: "Architecture: the simulated laptop cluster, policies, SLURM in containers, the collector and the real-VM path", kind: architecture }
   - { src: docs/assets/dataflow.svg, alt: "Scheduling flow: a trace job through admission, placement, pending and eviction to the prereg verdicts", kind: dataflow }
   - { src: docs/assets/dashboard.png, alt: "The static dashboard: the three prereg thresholds as published, two fail and one pass", kind: screenshot }
-  - { src: docs/assets/result-policies.png, alt: "Policy comparison table and median allocated share per policy", kind: result, caption: "Medians of 3 repeats per policy on SIMULATED GPUs and a SYNTHETIC trace; no policy reached the +10 point utilisation bar." }
+  - { src: docs/assets/result-policies.png, alt: "Policy comparison table and median allocated share per policy", kind: result, caption: "Medians of 3 repeats per policy on simulated GPUs and a synthetic trace; no policy reached the +10 point utilisation bar." }
   - { src: docs/assets/result-real-vm.png, alt: "Real DCGM metrics from one L4 beside the simulated exporter, with time series per phase", kind: result, caption: "Utilisation was close to the simulated 90%; framebuffer use was far from the simulated half of capacity." }
-  - { src: docs/assets/walkthrough.gif, alt: "Walkthrough: building the cluster, its SIMULATED GPU nodes, a smoke replay, the report step and the dashboard", kind: walkthrough }
+  - { src: docs/assets/walkthrough.gif, alt: "Walkthrough: building the cluster, its simulated GPU nodes, a smoke replay, the report step and the dashboard", kind: walkthrough }
 
 proof:
   - { label: "Policy comparison and prereg verdicts (JSON)", url: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/results/comparisons/policies-synthetic-v1-seed42.json }

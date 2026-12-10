@@ -1,20 +1,20 @@
 # Case study: GPU Cluster Scheduler
 
 Every number here comes from a committed results file or from the [compute log](https://github.com/biplob819/gpu-cluster-scheduler/blob/main/docs/compute-log.md); the run ids
-are in the [README](https://github.com/biplob819/gpu-cluster-scheduler/blob/main/README.md). The GPUs of the laptop cluster are SIMULATED and its trace is SYNTHETIC. One real GPU checked the
+are in the [README](https://github.com/biplob819/gpu-cluster-scheduler/blob/main/README.md). The GPUs of the laptop cluster are simulated (they do not exist) and its trace is synthetic (40 generated jobs). One real GPU checked the
 monitoring path.
 
 ## What I built
 
-A laptop Kubernetes cluster (kind, three workers) whose nodes advertise 16 SIMULATED GPUs, with a simulated
-DCGM-style exporter, Prometheus and Grafana. A replayer submits a SYNTHETIC trace of 40 jobs (multi-GPU training
+A laptop Kubernetes cluster (kind, three workers) whose nodes advertise 16 simulated GPUs, with a simulated
+DCGM-style exporter, Prometheus and Grafana. A replayer submits a synthetic trace of 40 jobs (multi-GPU training
 gangs, inference services, short experiments) at its own arrival times, 30x faster, and a collector records every
 pod's events and re-derives every metric from them. Five policies ran the same trace on a fresh
 cluster with 3 repeats each against the default kube-scheduler: gang (Volcano), pack and spread (a second
 kube-scheduler scoring GPUs only), timeslice (time-slicing on one node) and quota-preempt (Kueue team quotas with
 preemption). SLURM 24.11.5 ran in containers on the same 29 training and experiment jobs. A runbook took one rented
 Google Cloud VM with 1x NVIDIA L4 from a bare Ubuntu image to a pinned driver, CUDA, the container toolkit and the
-DCGM exporter, ran a SYNTHETIC training and inference load, and compared the real DCGM metrics with what the
+DCGM exporter, ran a synthetic training and inference load, and compared the real DCGM metrics with what the
 simulated exporter predicts. A static [dashboard](https://biplob819.github.io/gpu-cluster-scheduler/) shows all of it, built only from committed
 results, with a test that traces each number to its file.
 
@@ -26,7 +26,7 @@ results, with a test that traces each number to its file.
 - **Thresholds before runs** (the [pre-registration](https://github.com/biplob819/gpu-cluster-scheduler/blob/main/docs/prereg.md)): +10 utilisation points, a 30% cut in training p95 wait with gang
   scheduling, inference p95 under 1000 ms with preemption, 5% between repeats. Results are published pass or fail.
 - **Latency model for inference**: requests arrive from submit, one per trace second, and wait while their
-  service is down. It is SYNTHETIC service times until measured ones exist.
+  service is down. It runs on synthetic service times until measured ones exist.
 - **Two SLURM sets, never pooled**: the first set ran under heavy host load, so a second set was run and
   both are published with a replay-validity label on every run.
 - **MIG-style partitions cut**: they cannot mean anything on simulated GPUs, and time-slicing covers sharing.
