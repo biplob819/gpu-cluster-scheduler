@@ -1,0 +1,17 @@
+{"event": "start", "gpu": "NVIDIA L4", "dtype": "bfloat16", "params": 71222248, "batch": 4096, "seconds": 480.0, "synthetic": true}
+{"event": "progress", "t_s": 30.8, "steps": 542, "steps_per_s": 17.603, "loss": 6.9095, "max_mem_mib": 1606}
+{"event": "progress", "t_s": 61.6, "steps": 1086, "steps_per_s": 17.641, "loss": 6.9092, "max_mem_mib": 1606}
+{"event": "progress", "t_s": 92.4, "steps": 1624, "steps_per_s": 17.581, "loss": 6.9101, "max_mem_mib": 1606}
+{"event": "progress", "t_s": 123.2, "steps": 2154, "steps_per_s": 17.485, "loss": 6.9094, "max_mem_mib": 1606}
+{"event": "progress", "t_s": 154.0, "steps": 2689, "steps_per_s": 17.464, "loss": 6.9084, "max_mem_mib": 1606}
+{"event": "progress", "t_s": 184.8, "steps": 3226, "steps_per_s": 17.457, "loss": 6.9104, "max_mem_mib": 1606}
+{"event": "progress", "t_s": 215.6, "steps": 3761, "steps_per_s": 17.443, "loss": 6.9105, "max_mem_mib": 1606}
+{"event": "progress", "t_s": 246.4, "steps": 4295, "steps_per_s": 17.43, "loss": 6.9081, "max_mem_mib": 1606}
+{"event": "progress", "t_s": 277.2, "steps": 4830, "steps_per_s": 17.425, "loss": 6.9095, "max_mem_mib": 1606}
+{"event": "progress", "t_s": 308.0, "steps": 5366, "steps_per_s": 17.421, "loss": 6.91, "max_mem_mib": 1606}
+{"event": "progress", "t_s": 338.8, "steps": 5901, "steps_per_s": 17.415, "loss": 6.9085, "max_mem_mib": 1606}
+{"event": "progress", "t_s": 369.7, "steps": 6435, "steps_per_s": 17.408, "loss": 6.9081, "max_mem_mib": 1606}
+{"event": "progress", "t_s": 400.5, "steps": 6969, "steps_per_s": 17.402, "loss": 6.907, "max_mem_mib": 1606}
+{"event": "progress", "t_s": 431.3, "steps": 7503, "steps_per_s": 17.398, "loss": 6.9084, "max_mem_mib": 1606}
+{"event": "progress", "t_s": 462.1, "steps": 8036, "steps_per_s": 17.392, "loss": 6.9081, "max_mem_mib": 1606}
+{"event": "end", "wall_s": 480.8, "steps": 8361, "steps_per_s": 17.39, "loss": 6.9085, "max_mem_mib": 1606}

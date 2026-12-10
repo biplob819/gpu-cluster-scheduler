@@ -1478,7 +1478,9 @@ def test_the_real_run_state_go_headings_carry_utc_times():
         assert found, h
         stamps += found
     assert "## Owner's go for a fallback region (2026-12-08T19:30Z)" in heads
-    assert max(stamps) == "2026-12-09T05:00Z"  # the second session's go: the one this retry runs under
+    assert "## Owner's go for a second session (2026-12-09T05:00Z)" in heads
+    # the newest go is the third session's (recorded in 27a9580): the only stamp `--new-go` and the gate accept
+    assert max(stamps) == "2026-12-10T03:30Z"
 
 
 def test_the_readme_commands_after_created_read_the_session_file_first():
@@ -2526,6 +2528,7 @@ def test_the_lost_second_session_is_lesson_l24():
 
 
 SECOND_NOLANDING = "realvm-gcp-g2-standard-4-20261209T183248Z-nolanding"
+THIRD_RUN = "realvm-gcp-g2-standard-4-20261210T084152Z"
 
 
 def test_the_second_session_is_logged_and_both_cap_counters_count_every_paid_row():
@@ -2553,8 +2556,13 @@ def test_the_second_session_is_logged_and_both_cap_counters_count_every_paid_row
     paid = [r for r in rows if "realvm-" in r[6]]
     for r in paid:
         assert float(r[3]) >= 0 and float(r[4]) >= 0, r  # both counters do float(cell); a ValueError is the bug
+    third = [r for r in rows if r[6] == THIRD_RUN]  # the third session, landed (README step 8)
+    assert len(third) == 1
+    cost3 = landvm.session_cost(datetime.fromisoformat("2026-12-10T00:13:59.727-08:00"),
+                                datetime.fromisoformat("2026-12-10T09:15:46+00:00"), "us-central1")
+    assert (third[0][3], third[0][4]) == (f"{cost3['row_hours']:.2f}", f"{cost3['usd']:.2f}") == ("1.03", "0.75")
     total = round(sum(float(r[4]) for r in paid), 2)
-    assert total == 3.16 and total <= contract.CAP_USD == landvm.REPO_CAP_USD == 10.0
+    assert total == round(2.90 + 0.26 + 0.75, 2) == 3.91 and total <= contract.CAP_USD == landvm.REPO_CAP_USD == 10.0
 
 
 def test_run_state_records_the_second_session_lost_unused_and_the_used_go():

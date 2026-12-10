@@ -1,0 +1,5 @@
+PASS nvidia-smi: driver 620.70.10; GPU 0: NVIDIA L4 (UUID: GPU-5022f072-a023-24c6-3ab5-3932c682a71d)
+PASS cuda-samples: deviceQuery: Result = PASS; vectorAdd: Unified Memory: CPU and GPU answers match
+PASS gpu-container: GPU 0: NVIDIA L4 (UUID: GPU-5022f072-a023-24c6-3ab5-3932c682a71d)
+PASS dcgm-exporter: 23 DCGM samples at http://127.0.0.1:9400/metrics
+ALL 4 CHECKS PASSED

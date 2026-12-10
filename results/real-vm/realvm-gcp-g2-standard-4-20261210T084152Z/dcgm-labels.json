@@ -1,0 +1,209 @@
+{
+ "DCGM_FI_DEV_BOARD_POWER_WATTS{gpu=\"0\"}": {
+  "DCGM_FI_SYSTEM_DRIVER_VERSION": "620.70.10",
+  "UUID": "GPU-5022f072-a023-24c6-3ab5-3932c682a71d",
+  "device": "nvidia0",
+  "gpu": "0",
+  "hostname": "88c84ec53d5e",
+  "modelName": "NVIDIA L4",
+  "pci_bus_id": "00000000:00:03.0"
+ },
+ "DCGM_FI_DEV_DEC_UTIL_RATIO{gpu=\"0\"}": {
+  "DCGM_FI_SYSTEM_DRIVER_VERSION": "620.70.10",
+  "UUID": "GPU-5022f072-a023-24c6-3ab5-3932c682a71d",
+  "device": "nvidia0",
+  "gpu": "0",
+  "hostname": "88c84ec53d5e",
+  "modelName": "NVIDIA L4",
+  "pci_bus_id": "00000000:00:03.0"
+ },
+ "DCGM_FI_DEV_ENC_UTIL_RATIO{gpu=\"0\"}": {
+  "DCGM_FI_SYSTEM_DRIVER_VERSION": "620.70.10",
+  "UUID": "GPU-5022f072-a023-24c6-3ab5-3932c682a71d",
+  "device": "nvidia0",
+  "gpu": "0",
+  "hostname": "88c84ec53d5e",
+  "modelName": "NVIDIA L4",
+  "pci_bus_id": "00000000:00:03.0"
+ },
+ "DCGM_FI_DEV_FB_CAPACITY_BYTES{gpu=\"0\"}": {
+  "DCGM_FI_SYSTEM_DRIVER_VERSION": "620.70.10",
+  "UUID": "GPU-5022f072-a023-24c6-3ab5-3932c682a71d",
+  "device": "nvidia0",
+  "gpu": "0",
+  "hostname": "88c84ec53d5e",
+  "modelName": "NVIDIA L4",
+  "pci_bus_id": "00000000:00:03.0"
+ },
+ "DCGM_FI_DEV_FB_FREE_BYTES{gpu=\"0\"}": {
+  "DCGM_FI_SYSTEM_DRIVER_VERSION": "620.70.10",
+  "UUID": "GPU-5022f072-a023-24c6-3ab5-3932c682a71d",
+  "device": "nvidia0",
+  "gpu": "0",
+  "hostname": "88c84ec53d5e",
+  "modelName": "NVIDIA L4",
+  "pci_bus_id": "00000000:00:03.0"
+ },
+ "DCGM_FI_DEV_FB_RESERVED_BYTES{gpu=\"0\"}": {
+  "DCGM_FI_SYSTEM_DRIVER_VERSION": "620.70.10",
+  "UUID": "GPU-5022f072-a023-24c6-3ab5-3932c682a71d",
+  "device": "nvidia0",
+  "gpu": "0",
+  "hostname": "88c84ec53d5e",
+  "modelName": "NVIDIA L4",
+  "pci_bus_id": "00000000:00:03.0"
+ },
+ "DCGM_FI_DEV_FB_USED_BYTES{gpu=\"0\"}": {
+  "DCGM_FI_SYSTEM_DRIVER_VERSION": "620.70.10",
+  "UUID": "GPU-5022f072-a023-24c6-3ab5-3932c682a71d",
+  "device": "nvidia0",
+  "gpu": "0",
+  "hostname": "88c84ec53d5e",
+  "modelName": "NVIDIA L4",
+  "pci_bus_id": "00000000:00:03.0"
+ },
+ "DCGM_FI_DEV_GPU_ENERGY_JOULES_TOTAL{gpu=\"0\"}": {
+  "DCGM_FI_SYSTEM_DRIVER_VERSION": "620.70.10",
+  "UUID": "GPU-5022f072-a023-24c6-3ab5-3932c682a71d",
+  "device": "nvidia0",
+  "gpu": "0",
+  "hostname": "88c84ec53d5e",
+  "modelName": "NVIDIA L4",
+  "pci_bus_id": "00000000:00:03.0"
+ },
+ "DCGM_FI_DEV_GPU_TEMP_CELSIUS{gpu=\"0\"}": {
+  "DCGM_FI_SYSTEM_DRIVER_VERSION": "620.70.10",
+  "UUID": "GPU-5022f072-a023-24c6-3ab5-3932c682a71d",
+  "device": "nvidia0",
+  "gpu": "0",
+  "hostname": "88c84ec53d5e",
+  "modelName": "NVIDIA L4",
+  "pci_bus_id": "00000000:00:03.0"
+ },
+ "DCGM_FI_DEV_GPU_UTIL_RATIO{gpu=\"0\"}": {
+  "DCGM_FI_SYSTEM_DRIVER_VERSION": "620.70.10",
+  "UUID": "GPU-5022f072-a023-24c6-3ab5-3932c682a71d",
+  "device": "nvidia0",
+  "gpu": "0",
+  "hostname": "88c84ec53d5e",
+  "modelName": "NVIDIA L4",
+  "pci_bus_id": "00000000:00:03.0"
+ },
+ "DCGM_FI_DEV_MEMORY_CLOCK_HERTZ{gpu=\"0\"}": {
+  "DCGM_FI_SYSTEM_DRIVER_VERSION": "620.70.10",
+  "UUID": "GPU-5022f072-a023-24c6-3ab5-3932c682a71d",
+  "device": "nvidia0",
+  "gpu": "0",
+  "hostname": "88c84ec53d5e",
+  "modelName": "NVIDIA L4",
+  "pci_bus_id": "00000000:00:03.0"
+ },
+ "DCGM_FI_DEV_MEMORY_UTIL_RATIO{gpu=\"0\"}": {
+  "DCGM_FI_SYSTEM_DRIVER_VERSION": "620.70.10",
+  "UUID": "GPU-5022f072-a023-24c6-3ab5-3932c682a71d",
+  "device": "nvidia0",
+  "gpu": "0",
+  "hostname": "88c84ec53d5e",
+  "modelName": "NVIDIA L4",
+  "pci_bus_id": "00000000:00:03.0"
+ },
+ "DCGM_FI_DEV_PCIE_REPLAY_TOTAL{gpu=\"0\"}": {
+  "DCGM_FI_SYSTEM_DRIVER_VERSION": "620.70.10",
+  "UUID": "GPU-5022f072-a023-24c6-3ab5-3932c682a71d",
+  "device": "nvidia0",
+  "gpu": "0",
+  "hostname": "88c84ec53d5e",
+  "modelName": "NVIDIA L4",
+  "pci_bus_id": "00000000:00:03.0"
+ },
+ "DCGM_FI_DEV_ROW_REMAP_CORRECTABLE_TOTAL{gpu=\"0\"}": {
+  "DCGM_FI_SYSTEM_DRIVER_VERSION": "620.70.10",
+  "UUID": "GPU-5022f072-a023-24c6-3ab5-3932c682a71d",
+  "device": "nvidia0",
+  "gpu": "0",
+  "hostname": "88c84ec53d5e",
+  "modelName": "NVIDIA L4",
+  "pci_bus_id": "00000000:00:03.0"
+ },
+ "DCGM_FI_DEV_ROW_REMAP_FAILED{gpu=\"0\"}": {
+  "DCGM_FI_SYSTEM_DRIVER_VERSION": "620.70.10",
+  "UUID": "GPU-5022f072-a023-24c6-3ab5-3932c682a71d",
+  "device": "nvidia0",
+  "gpu": "0",
+  "hostname": "88c84ec53d5e",
+  "modelName": "NVIDIA L4",
+  "pci_bus_id": "00000000:00:03.0"
+ },
+ "DCGM_FI_DEV_ROW_REMAP_UNCORRECTABLE_TOTAL{gpu=\"0\"}": {
+  "DCGM_FI_SYSTEM_DRIVER_VERSION": "620.70.10",
+  "UUID": "GPU-5022f072-a023-24c6-3ab5-3932c682a71d",
+  "device": "nvidia0",
+  "gpu": "0",
+  "hostname": "88c84ec53d5e",
+  "modelName": "NVIDIA L4",
+  "pci_bus_id": "00000000:00:03.0"
+ },
+ "DCGM_FI_DEV_SM_CLOCK_HERTZ{gpu=\"0\"}": {
+  "DCGM_FI_SYSTEM_DRIVER_VERSION": "620.70.10",
+  "UUID": "GPU-5022f072-a023-24c6-3ab5-3932c682a71d",
+  "device": "nvidia0",
+  "gpu": "0",
+  "hostname": "88c84ec53d5e",
+  "modelName": "NVIDIA L4",
+  "pci_bus_id": "00000000:00:03.0"
+ },
+ "DCGM_FI_DEV_VGPU_LICENSE_STATUS{gpu=\"0\"}": {
+  "DCGM_FI_SYSTEM_DRIVER_VERSION": "620.70.10",
+  "UUID": "GPU-5022f072-a023-24c6-3ab5-3932c682a71d",
+  "device": "nvidia0",
+  "gpu": "0",
+  "hostname": "88c84ec53d5e",
+  "modelName": "NVIDIA L4",
+  "pci_bus_id": "00000000:00:03.0"
+ },
+ "DCGM_FI_PROF_DRAM_UTIL_RATIO{gpu=\"0\"}": {
+  "DCGM_FI_SYSTEM_DRIVER_VERSION": "620.70.10",
+  "UUID": "GPU-5022f072-a023-24c6-3ab5-3932c682a71d",
+  "device": "nvidia0",
+  "gpu": "0",
+  "hostname": "88c84ec53d5e",
+  "modelName": "NVIDIA L4",
+  "pci_bus_id": "00000000:00:03.0"
+ },
+ "DCGM_FI_PROF_GR_ENGINE_UTIL_RATIO{gpu=\"0\"}": {
+  "DCGM_FI_SYSTEM_DRIVER_VERSION": "620.70.10",
+  "UUID": "GPU-5022f072-a023-24c6-3ab5-3932c682a71d",
+  "device": "nvidia0",
+  "gpu": "0",
+  "hostname": "88c84ec53d5e",
+  "modelName": "NVIDIA L4",
+  "pci_bus_id": "00000000:00:03.0"
+ },
+ "DCGM_FI_PROF_PCIE_RX_BYTES_PER_SECOND{gpu=\"0\"}": {
+  "DCGM_FI_SYSTEM_DRIVER_VERSION": "620.70.10",
+  "UUID": "GPU-5022f072-a023-24c6-3ab5-3932c682a71d",
+  "device": "nvidia0",
+  "gpu": "0",
+  "hostname": "88c84ec53d5e",
+  "modelName": "NVIDIA L4",
+  "pci_bus_id": "00000000:00:03.0"
+ },
+ "DCGM_FI_PROF_PCIE_TX_BYTES_PER_SECOND{gpu=\"0\"}": {
+  "DCGM_FI_SYSTEM_DRIVER_VERSION": "620.70.10",
+  "UUID": "GPU-5022f072-a023-24c6-3ab5-3932c682a71d",
+  "device": "nvidia0",
+  "gpu": "0",
+  "hostname": "88c84ec53d5e",
+  "modelName": "NVIDIA L4",
+  "pci_bus_id": "00000000:00:03.0"
+ },
+ "DCGM_FI_PROF_TENSOR_UTIL_RATIO{gpu=\"0\"}": {
+  "DCGM_FI_SYSTEM_DRIVER_VERSION": "620.70.10",
+  "UUID": "GPU-5022f072-a023-24c6-3ab5-3932c682a71d",
+  "device": "nvidia0",
+  "gpu": "0",
+  "hostname": "88c84ec53d5e",
+  "modelName": "NVIDIA L4",
+  "pci_bus_id": "00000000:00:03.0"
+ }
+}

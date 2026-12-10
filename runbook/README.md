@@ -6,8 +6,10 @@ Toolkit and the DCGM exporter are installed by hand. Then one synthetic training
 while the exporter is scraped once a second, and the captured metrics are compared with what the simulated exporter
 (`gcs.simgpu`) predicts for the same two jobs.
 
-- **Status:** written and tested on a laptop with no GPU (every script's `--dry-run`, the checks against fake tools).
-  The paid run has not happened yet. It needs the owner's go for the GCP session (D-25).
+- **Status:** written and tested on a laptop with no GPU (every script's `--dry-run`, the checks against fake tools),
+  then run once on real hardware: the third paid session (2026-12-10, us-central1-a, owner's go of 2026-12-10T03:30Z)
+  landed `results/real-vm/realvm-gcp-g2-standard-4-20261210T084152Z` (`make land-vm`: PASS). Step 1 failed on the
+  day's image kernel and was fixed in the session without a review (Failures and fixes, below).
 - **Provider:** Google Cloud (D-25, the owner's call of 2026-12-08: "Now - I want to use GCP instead of AWS, guide step
   by step"). The earlier AWS plan (D-16) is kept below as history and a fallback only.
 - **Budget:** at most $10 for this repo. The plan below costs about $1.81 and Google Cloud deletes the VM by $2.90.
@@ -844,13 +846,15 @@ Then, by hand:
 
 ## Failures and fixes
 
-Part of the deliverable: every failure on the real machine, the fix, and which script changed. Both paid sessions so
-far were lost before step 0, with nothing measured; each is logged in `docs/compute-log.md` as a nolanding row.
+Part of the deliverable: every failure on the real machine, the fix, and which script changed. The first two paid
+sessions were lost before step 0, with nothing measured; each is logged in `docs/compute-log.md` as a nolanding row.
+The third ran every step and landed.
 
 | Step | What failed | Fix |
 | --- | --- | --- |
 | Launch and retry (2026-12-08, us-central1-b) | A hand-made retry loop created `gcs-n51` at 21:54:34Z while the orchestrating session was blocked on an open question to the owner. Nobody ran step 0; the 4 h cap deleted the VM at 01:54:29Z. About $2.90, `realvm-gcp-g2-standard-4-20261208T215434Z-nolanding`. | `runbook/retry-create.sh` with the 20-minute idle guard `runbook/idle-guard.sh`, reviewed four times before use; the no-question rule (L-19 to L-23). |
 | Retry, then the idle guard (2026-12-09, us-west1-c) | `retry-create.sh` worked as designed: capacity in round 11, `CREATED` at 18:32:48Z (creationTimestamp), `LAUNCH-CHECK-OK`, `KEY-PUSH`, `GUARD-START` at 18:33:34Z. The orchestrating session had itself opened a question widget about another repo at about 17:50Z, against the owner's condition, and was blocked until about 03:20Z on 2026-12-10. Nobody copied the repo or ran step 0. The guard found no marker after 20 min and deleted the VM with its disk (delete 18:53:46Z to 18:54:41Z, `IDLE-DELETED`, `GUARD-EXIT code=4`). $0.26, `realvm-gcp-g2-standard-4-20261209T183248Z-nolanding`. | The guard bounded the loss ($0.26, not $2.90). New `runbook/question-check.sh`: the orchestrator runs it before any question widget and asks in plain text while it says `QUESTION-FREE` (L-24). No change to the create, guard or delete logic. |
+| Step 1, driver (2026-12-10, us-central1-a) | The `ubuntu-2404-lts-amd64` image of the day booted kernel `7.0.0-1021-gcp` (`linux-image-gcp` 7.0.0-1021.23~24.04.1). `01-driver.sh` installed the pinned driver, and the DKMS build of nvidia 620.70.10 for that kernel failed: `nvidia-uvm/uvm_dmabuf_test.c:291`, implicit declaration of `dma_buf_move_notify` (`-Werror`); dpkg left `nvidia-dkms-open`, `nvidia-driver-open` and `nvidia-open` unconfigured. 620.70.10 is the newest `nvidia-open` in NVIDIA's ubuntu2404 repository, so no newer pinned driver was there to try. The step's own dkms check stopped it before the reboot, as designed (L-17). | **Fixed mid-session by the orchestrating session, without a review**, a deviation from the runbook as reviewed: a script on the VM (purge the three half-installed nvidia packages; install `linux-image-6.8.0-1077-gcp`, `linux-modules-6.8.0-1077-gcp` and `linux-headers-6.8.0-1077-gcp` with `--no-install-recommends`; `apt-mark hold linux-image-gcp linux-headers-gcp linux-gcp`; a GRUB drop-in `/etc/default/grub.d/99-gcs-kernel.cfg` with `GRUB_DEFAULT="Advanced options for Ubuntu>Ubuntu, with Linux 6.8.0-1077-gcp"`; `update-grub`). Its line that purged the 7.0 headers named a package that does not exist (`linux-gcp-headers-7.0.0-1021`; the real one is `linux-gcp-7.0-headers-7.0.0-1021`), so apt purged nothing; by hand the session then unheld and purged `linux-gcp`, `linux-headers-gcp`, `linux-headers-7.0.0-1021-gcp` and `linux-gcp-7.0-headers-7.0.0-1021`, so DKMS would build for 6.8 only. Reboot into 6.8.0-1077-gcp, step 0 again (deadline not moved), step 1 OK (module installed for 6.8.0-1077-gcp), reboot, step 0 again, verify: `NVIDIA L4, 620.70.10, 23034 MiB`, Open Kernel Module 620.70.10. Steps 2 to 5 then ran unchanged. run.json records `kernel: 6.8.0-1077-gcp`. About 20 min of the session (08:16Z to 08:35Z). Follow-up: the runbook itself is changed so the next session needs no hand fix (a separate commit, tests first; it needs a fresh review before any further session). |
 
 ## What the comparison says, and what it cannot
 

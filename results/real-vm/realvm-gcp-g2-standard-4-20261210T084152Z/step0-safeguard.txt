@@ -1,0 +1,53 @@
++ mkdir -p /var/lib/gcs-runbook
++ write /var/lib/gcs-runbook/deadline (mode 0644): 1796904928
++ shutdown -h +240 gcs runbook: auto-shutdown at the deadline, 240 min from now (D-16)
+Shutdown scheduled for Thu 2026-12-10 12:15:28 UTC, use 'shutdown -c' to cancel.
+==> auto-shutdown in 240 min. Check: cat /run/systemd/shutdown/scheduled ; deadline in /var/lib/gcs-runbook/deadline
+==> Re-run this step after every reboot. On Compute Engine this power-off only STOPS the VM (its disk is still billed);
+==>   what deletes it and ends billing is the cloud-side cap set at launch: --max-run-duration=4h --instance-termination-action=DELETE (README, Launch; D-25).
+deadline=1796904928
+now=1796890528
+USEC=1796904928687477
+WARN_WALL=1
+MODE=poweroff
+UID=0
+WALL_MESSAGE=gcs\x20runbook:\x20auto-shutdown\x20at\x20the\x20deadline,\x20240\x20min\x20from\x20now\x20(D-16)
+==> deadline from /var/lib/gcs-runbook/deadline: 1796904928 (epoch s); not moved
++ shutdown -h +232 gcs runbook: auto-shutdown at the deadline, 232 min from now (D-16)
+Shutdown scheduled for Thu 2026-12-10 12:14:36 UTC, use 'shutdown -c' to cancel.
+==> auto-shutdown in 232 min. Check: cat /run/systemd/shutdown/scheduled ; deadline in /var/lib/gcs-runbook/deadline
+==> Re-run this step after every reboot. On Compute Engine this power-off only STOPS the VM (its disk is still billed);
+==>   what deletes it and ends billing is the cloud-side cap set at launch: --max-run-duration=4h --instance-termination-action=DELETE (README, Launch; D-25).
+deadline=1796904928
+now=1796890956
+USEC=1796904876695182
+WARN_WALL=1
+MODE=poweroff
+UID=0
+WALL_MESSAGE=gcs\x20runbook:\x20auto-shutdown\x20at\x20the\x20deadline,\x20232\x20min\x20from\x20now\x20(D-16)
+==> deadline from /var/lib/gcs-runbook/deadline: 1796904928 (epoch s); not moved
++ shutdown -h +231 gcs runbook: auto-shutdown at the deadline, 231 min from now (D-16)
+Shutdown scheduled for Thu 2026-12-10 12:14:34 UTC, use 'shutdown -c' to cancel.
+==> auto-shutdown in 231 min. Check: cat /run/systemd/shutdown/scheduled ; deadline in /var/lib/gcs-runbook/deadline
+==> Re-run this step after every reboot. On Compute Engine this power-off only STOPS the VM (its disk is still billed);
+==>   what deletes it and ends billing is the cloud-side cap set at launch: --max-run-duration=4h --instance-termination-action=DELETE (README, Launch; D-25).
+deadline=1796904928
+now=1796891014
+USEC=1796904874095853
+WARN_WALL=1
+MODE=poweroff
+UID=0
+WALL_MESSAGE=gcs\x20runbook:\x20auto-shutdown\x20at\x20the\x20deadline,\x20231\x20min\x20from\x20now\x20(D-16)
+==> deadline from /var/lib/gcs-runbook/deadline: 1796904928 (epoch s); not moved
++ shutdown -h +219 gcs runbook: auto-shutdown at the deadline, 219 min from now (D-16)
+Shutdown scheduled for Thu 2026-12-10 12:14:38 UTC, use 'shutdown -c' to cancel.
+==> auto-shutdown in 219 min. Check: cat /run/systemd/shutdown/scheduled ; deadline in /var/lib/gcs-runbook/deadline
+==> Re-run this step after every reboot. On Compute Engine this power-off only STOPS the VM (its disk is still billed);
+==>   what deletes it and ends billing is the cloud-side cap set at launch: --max-run-duration=4h --instance-termination-action=DELETE (README, Launch; D-25).
+deadline=1796904928
+now=1796891738
+USEC=1796904878026937
+WARN_WALL=1
+MODE=poweroff
+UID=0
+WALL_MESSAGE=gcs\x20runbook:\x20auto-shutdown\x20at\x20the\x20deadline,\x20219\x20min\x20from\x20now\x20(D-16)

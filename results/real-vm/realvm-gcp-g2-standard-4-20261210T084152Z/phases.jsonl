@@ -1,0 +1,6 @@
+{"phase": "idle-start", "start_wall_s": 1796892519.865630918, "end_wall_s": 1796892639.869244088}
+{"phase": "train", "start_wall_s": 1796892639.871106267, "end_wall_s": 1796893130.195842233}
+{"phase": "idle-gap", "start_wall_s": 1796893130.197547329, "end_wall_s": 1796893190.201025640}
+{"phase": "infer-load", "start_wall_s": 1796893190.202774795, "end_wall_s": 1796893294.911610009}
+{"phase": "infer", "start_wall_s": 1796893294.911610009, "end_wall_s": 1796893813.245296174}
+{"phase": "idle-end", "start_wall_s": 1796893813.247194312, "end_wall_s": 1796893873.250736755}

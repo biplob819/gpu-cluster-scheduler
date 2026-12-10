@@ -1,0 +1,548 @@
+{
+ "descriptive": true,
+ "gpu": {
+  "capacity_mib": 23034,
+  "modelName": "NVIDIA L4"
+ },
+ "labels": {
+  "aliases": {
+   "hostname": "Hostname"
+  },
+  "real_only": [
+   "DCGM_FI_SYSTEM_DRIVER_VERSION",
+   "device",
+   "pci_bus_id"
+  ],
+  "shared": [
+   "Hostname",
+   "UUID",
+   "gpu",
+   "modelName"
+  ],
+  "simulated_only": [
+   "namespace",
+   "pod",
+   "simulated"
+  ]
+ },
+ "metric_map": [
+  {
+   "real": [
+    "DCGM_FI_DEV_GPU_UTIL_RATIO",
+    "DCGM_FI_DEV_GPU_UTIL"
+   ],
+   "simulated": "gcs_simulated_dcgm_fi_dev_gpu_util",
+   "unit": "%"
+  },
+  {
+   "real": [
+    "DCGM_FI_DEV_FB_USED_BYTES",
+    "DCGM_FI_DEV_FB_USED"
+   ],
+   "simulated": "gcs_simulated_dcgm_fi_dev_fb_used",
+   "unit": "MiB"
+  },
+  {
+   "real": [
+    "DCGM_FI_DEV_FB_FREE_BYTES",
+    "DCGM_FI_DEV_FB_FREE"
+   ],
+   "simulated": "gcs_simulated_dcgm_fi_dev_fb_free",
+   "unit": "MiB"
+  }
+ ],
+ "no_real_counterpart": {
+  "gcs_simulated_exporter_scrape_ok": "no DCGM counterpart: the capture's own HTTP result (ok per scrape) stands in",
+  "gcs_simulated_gpu_allocated": "no DCGM counterpart: allocation is a scheduler fact, DCGM sees the device; the run's phase log says when a job held the GPU"
+ },
+ "note": "Real DCGM metrics from one rented GPU beside what the SIMULATED exporter (gcs.simgpu) reports for the same jobs with its defaults. Descriptive: the prereg sets no threshold for the real run.",
+ "prediction_simulated": true,
+ "real_only": [
+  "DCGM_FI_DEV_BOARD_POWER_WATTS",
+  "DCGM_FI_DEV_DEC_UTIL_RATIO",
+  "DCGM_FI_DEV_ENC_UTIL_RATIO",
+  "DCGM_FI_DEV_FB_CAPACITY_BYTES",
+  "DCGM_FI_DEV_FB_RESERVED_BYTES",
+  "DCGM_FI_DEV_GPU_ENERGY_JOULES_TOTAL",
+  "DCGM_FI_DEV_GPU_TEMP_CELSIUS",
+  "DCGM_FI_DEV_MEMORY_CLOCK_HERTZ",
+  "DCGM_FI_DEV_MEMORY_UTIL_RATIO",
+  "DCGM_FI_DEV_PCIE_REPLAY_TOTAL",
+  "DCGM_FI_DEV_ROW_REMAP_CORRECTABLE_TOTAL",
+  "DCGM_FI_DEV_ROW_REMAP_FAILED",
+  "DCGM_FI_DEV_ROW_REMAP_UNCORRECTABLE_TOTAL",
+  "DCGM_FI_DEV_SM_CLOCK_HERTZ",
+  "DCGM_FI_DEV_VGPU_LICENSE_STATUS",
+  "DCGM_FI_PROF_DRAM_UTIL_RATIO",
+  "DCGM_FI_PROF_GR_ENGINE_UTIL_RATIO",
+  "DCGM_FI_PROF_PCIE_RX_BYTES_PER_SECOND",
+  "DCGM_FI_PROF_PCIE_TX_BYTES_PER_SECOND",
+  "DCGM_FI_PROF_TENSOR_UTIL_RATIO"
+ ],
+ "run_id": "realvm-gcp-g2-standard-4-20261210T084152Z",
+ "scrapes": {
+  "failed": 0,
+  "ok": 1344,
+  "total": 1344
+ },
+ "simulated": false,
+ "threshold": null,
+ "windows": [
+  {
+   "end_wall_s": 1796892639.869244,
+   "gpu_allocated": {
+    "real": "no DCGM counterpart: allocation is a scheduler fact, DCGM sees the device; the run's phase log says when a job held the GPU",
+    "simulated": 0
+   },
+   "holding": false,
+   "metrics": {
+    "gcs_simulated_dcgm_fi_dev_fb_free": {
+     "real": {
+      "max": 22614.1875,
+      "mean": 22614.1875,
+      "min": 22614.1875,
+      "n": 116,
+      "p50": 22614.1875,
+      "p95": 22614.1875
+     },
+     "real_minus_simulated": -419.8125,
+     "real_source": "DCGM_FI_DEV_FB_FREE_BYTES",
+     "share_within_tolerance": 1.0,
+     "simulated": 23034,
+     "tolerance": 2303.4,
+     "unit": "MiB"
+    },
+    "gcs_simulated_dcgm_fi_dev_fb_used": {
+     "real": {
+      "max": 0.0,
+      "mean": 0.0,
+      "min": 0.0,
+      "n": 116,
+      "p50": 0.0,
+      "p95": 0.0
+     },
+     "real_minus_simulated": 0.0,
+     "real_source": "DCGM_FI_DEV_FB_USED_BYTES",
+     "share_within_tolerance": 1.0,
+     "simulated": 0,
+     "tolerance": 2303.4,
+     "unit": "MiB"
+    },
+    "gcs_simulated_dcgm_fi_dev_gpu_util": {
+     "real": {
+      "max": 0.0,
+      "mean": 0.0,
+      "min": 0.0,
+      "n": 116,
+      "p50": 0.0,
+      "p95": 0.0
+     },
+     "real_minus_simulated": 0.0,
+     "real_source": "DCGM_FI_DEV_GPU_UTIL_RATIO",
+     "share_within_tolerance": 1.0,
+     "simulated": 0,
+     "tolerance": 10,
+     "unit": "%"
+    }
+   },
+   "n_failed": 0,
+   "n_scrapes": 116,
+   "phases": [
+    "idle-start"
+   ],
+   "start_wall_s": 1796892519.8656309,
+   "window": "idle-start"
+  },
+  {
+   "end_wall_s": 1796893130.1958423,
+   "gpu_allocated": {
+    "real": "no DCGM counterpart: allocation is a scheduler fact, DCGM sees the device; the run's phase log says when a job held the GPU",
+    "simulated": 1
+   },
+   "holding": true,
+   "metrics": {
+    "gcs_simulated_dcgm_fi_dev_fb_free": {
+     "real": {
+      "max": 22614.1875,
+      "mean": 20493.116035,
+      "min": 20456.1875,
+      "n": 488,
+      "p50": 20456.1875,
+      "p95": 20456.1875
+     },
+     "real_minus_simulated": 8976.116035,
+     "real_source": "DCGM_FI_DEV_FB_FREE_BYTES",
+     "share_within_tolerance": 0.0,
+     "simulated": 11517,
+     "tolerance": 2303.4,
+     "unit": "MiB"
+    },
+    "gcs_simulated_dcgm_fi_dev_fb_used": {
+     "real": {
+      "max": 2158.0,
+      "mean": 2121.071465,
+      "min": 0.0,
+      "n": 488,
+      "p50": 2158.0,
+      "p95": 2158.0
+     },
+     "real_minus_simulated": -9395.928535,
+     "real_source": "DCGM_FI_DEV_FB_USED_BYTES",
+     "share_within_tolerance": 0.0,
+     "simulated": 11517,
+     "tolerance": 2303.4,
+     "unit": "MiB"
+    },
+    "gcs_simulated_dcgm_fi_dev_gpu_util": {
+     "real": {
+      "max": 100.0,
+      "mean": 98.139344,
+      "min": 0.0,
+      "n": 488,
+      "p50": 100.0,
+      "p95": 100.0
+     },
+     "real_minus_simulated": 8.139344,
+     "real_source": "DCGM_FI_DEV_GPU_UTIL_RATIO",
+     "share_within_tolerance": 0.981557,
+     "simulated": 90,
+     "tolerance": 10,
+     "unit": "%"
+    }
+   },
+   "n_failed": 0,
+   "n_scrapes": 488,
+   "phases": [
+    "train"
+   ],
+   "start_wall_s": 1796892639.8711064,
+   "window": "train-whole"
+  },
+  {
+   "end_wall_s": 1796893130.1958423,
+   "gpu_allocated": {
+    "real": "no DCGM counterpart: allocation is a scheduler fact, DCGM sees the device; the run's phase log says when a job held the GPU",
+    "simulated": 1
+   },
+   "holding": true,
+   "metrics": {
+    "gcs_simulated_dcgm_fi_dev_fb_free": {
+     "real": {
+      "max": 20456.1875,
+      "mean": 20456.1875,
+      "min": 20456.1875,
+      "n": 458,
+      "p50": 20456.1875,
+      "p95": 20456.1875
+     },
+     "real_minus_simulated": 8939.1875,
+     "real_source": "DCGM_FI_DEV_FB_FREE_BYTES",
+     "share_within_tolerance": 0.0,
+     "simulated": 11517,
+     "tolerance": 2303.4,
+     "unit": "MiB"
+    },
+    "gcs_simulated_dcgm_fi_dev_fb_used": {
+     "real": {
+      "max": 2158.0,
+      "mean": 2158.0,
+      "min": 2158.0,
+      "n": 458,
+      "p50": 2158.0,
+      "p95": 2158.0
+     },
+     "real_minus_simulated": -9359.0,
+     "real_source": "DCGM_FI_DEV_FB_USED_BYTES",
+     "share_within_tolerance": 0.0,
+     "simulated": 11517,
+     "tolerance": 2303.4,
+     "unit": "MiB"
+    },
+    "gcs_simulated_dcgm_fi_dev_gpu_util": {
+     "real": {
+      "max": 100.0,
+      "mean": 99.982533,
+      "min": 93.0,
+      "n": 458,
+      "p50": 100.0,
+      "p95": 100.0
+     },
+     "real_minus_simulated": 9.982533,
+     "real_source": "DCGM_FI_DEV_GPU_UTIL_RATIO",
+     "share_within_tolerance": 1.0,
+     "simulated": 90,
+     "tolerance": 10,
+     "unit": "%"
+    }
+   },
+   "n_failed": 0,
+   "n_scrapes": 458,
+   "phases": [
+    "train"
+   ],
+   "start_wall_s": 1796892669.8711064,
+   "window": "train-steady"
+  },
+  {
+   "end_wall_s": 1796893190.2010257,
+   "gpu_allocated": {
+    "real": "no DCGM counterpart: allocation is a scheduler fact, DCGM sees the device; the run's phase log says when a job held the GPU",
+    "simulated": 0
+   },
+   "holding": false,
+   "metrics": {
+    "gcs_simulated_dcgm_fi_dev_fb_free": {
+     "real": {
+      "max": 22614.1875,
+      "mean": 22578.220833,
+      "min": 20456.1875,
+      "n": 60,
+      "p50": 22614.1875,
+      "p95": 22614.1875
+     },
+     "real_minus_simulated": -455.779167,
+     "real_source": "DCGM_FI_DEV_FB_FREE_BYTES",
+     "share_within_tolerance": 0.983333,
+     "simulated": 23034,
+     "tolerance": 2303.4,
+     "unit": "MiB"
+    },
+    "gcs_simulated_dcgm_fi_dev_fb_used": {
+     "real": {
+      "max": 2158.0,
+      "mean": 35.966667,
+      "min": 0.0,
+      "n": 60,
+      "p50": 0.0,
+      "p95": 0.0
+     },
+     "real_minus_simulated": 35.966667,
+     "real_source": "DCGM_FI_DEV_FB_USED_BYTES",
+     "share_within_tolerance": 1.0,
+     "simulated": 0,
+     "tolerance": 2303.4,
+     "unit": "MiB"
+    },
+    "gcs_simulated_dcgm_fi_dev_gpu_util": {
+     "real": {
+      "max": 42.0,
+      "mean": 0.7,
+      "min": 0.0,
+      "n": 60,
+      "p50": 0.0,
+      "p95": 0.0
+     },
+     "real_minus_simulated": 0.7,
+     "real_source": "DCGM_FI_DEV_GPU_UTIL_RATIO",
+     "share_within_tolerance": 0.983333,
+     "simulated": 0,
+     "tolerance": 10,
+     "unit": "%"
+    }
+   },
+   "n_failed": 0,
+   "n_scrapes": 60,
+   "phases": [
+    "idle-gap"
+   ],
+   "start_wall_s": 1796893130.1975474,
+   "window": "idle-gap"
+  },
+  {
+   "end_wall_s": 1796893813.2452962,
+   "gpu_allocated": {
+    "real": "no DCGM counterpart: allocation is a scheduler fact, DCGM sees the device; the run's phase log says when a job held the GPU",
+    "simulated": 1
+   },
+   "holding": true,
+   "metrics": {
+    "gcs_simulated_dcgm_fi_dev_fb_free": {
+     "real": {
+      "max": 22614.1875,
+      "mean": 5649.852556,
+      "min": 2452.1875,
+      "n": 621,
+      "p50": 2452.1875,
+      "p95": 22614.1875
+     },
+     "real_minus_simulated": -5867.147444,
+     "real_source": "DCGM_FI_DEV_FB_FREE_BYTES",
+     "share_within_tolerance": 0.0,
+     "simulated": 11517,
+     "tolerance": 2303.4,
+     "unit": "MiB"
+    },
+    "gcs_simulated_dcgm_fi_dev_fb_used": {
+     "real": {
+      "max": 20162.0,
+      "mean": 16996.801932,
+      "min": 0.0,
+      "n": 621,
+      "p50": 20162.0,
+      "p95": 20162.0
+     },
+     "real_minus_simulated": 5479.801932,
+     "real_source": "DCGM_FI_DEV_FB_USED_BYTES",
+     "share_within_tolerance": 0.0,
+     "simulated": 11517,
+     "tolerance": 2303.4,
+     "unit": "MiB"
+    },
+    "gcs_simulated_dcgm_fi_dev_gpu_util": {
+     "real": {
+      "max": 100.0,
+      "mean": 77.004831,
+      "min": 0.0,
+      "n": 621,
+      "p50": 97.0,
+      "p95": 100.0
+     },
+     "real_minus_simulated": -12.995169,
+     "real_source": "DCGM_FI_DEV_GPU_UTIL_RATIO",
+     "share_within_tolerance": 0.750403,
+     "simulated": 90,
+     "tolerance": 10,
+     "unit": "%"
+    }
+   },
+   "n_failed": 0,
+   "n_scrapes": 621,
+   "phases": [
+    "infer-load",
+    "infer"
+   ],
+   "start_wall_s": 1796893190.2027748,
+   "window": "infer-whole"
+  },
+  {
+   "end_wall_s": 1796893813.2452962,
+   "gpu_allocated": {
+    "real": "no DCGM counterpart: allocation is a scheduler fact, DCGM sees the device; the run's phase log says when a job held the GPU",
+    "simulated": 1
+   },
+   "holding": true,
+   "metrics": {
+    "gcs_simulated_dcgm_fi_dev_fb_free": {
+     "real": {
+      "max": 22614.1875,
+      "mean": 2491.671996,
+      "min": 2452.1875,
+      "n": 516,
+      "p50": 2452.1875,
+      "p95": 2452.1875
+     },
+     "real_minus_simulated": -9025.328004,
+     "real_source": "DCGM_FI_DEV_FB_FREE_BYTES",
+     "share_within_tolerance": 0.0,
+     "simulated": 11517,
+     "tolerance": 2303.4,
+     "unit": "MiB"
+    },
+    "gcs_simulated_dcgm_fi_dev_fb_used": {
+     "real": {
+      "max": 20162.0,
+      "mean": 20161.589147,
+      "min": 20066.0,
+      "n": 516,
+      "p50": 20162.0,
+      "p95": 20162.0
+     },
+     "real_minus_simulated": 8644.589147,
+     "real_source": "DCGM_FI_DEV_FB_USED_BYTES",
+     "share_within_tolerance": 0.0,
+     "simulated": 11517,
+     "tolerance": 2303.4,
+     "unit": "MiB"
+    },
+    "gcs_simulated_dcgm_fi_dev_gpu_util": {
+     "real": {
+      "max": 100.0,
+      "mean": 92.48062,
+      "min": 0.0,
+      "n": 516,
+      "p50": 98.5,
+      "p95": 100.0
+     },
+     "real_minus_simulated": 2.48062,
+     "real_source": "DCGM_FI_DEV_GPU_UTIL_RATIO",
+     "share_within_tolerance": 0.903101,
+     "simulated": 90,
+     "tolerance": 10,
+     "unit": "%"
+    }
+   },
+   "n_failed": 0,
+   "n_scrapes": 516,
+   "phases": [
+    "infer"
+   ],
+   "start_wall_s": 1796893294.9116101,
+   "window": "infer-steady"
+  },
+  {
+   "end_wall_s": 1796893873.2507367,
+   "gpu_allocated": {
+    "real": "no DCGM counterpart: allocation is a scheduler fact, DCGM sees the device; the run's phase log says when a job held the GPU",
+    "simulated": 0
+   },
+   "holding": false,
+   "metrics": {
+    "gcs_simulated_dcgm_fi_dev_fb_free": {
+     "real": {
+      "max": 22614.1875,
+      "mean": 22614.1875,
+      "min": 22614.1875,
+      "n": 59,
+      "p50": 22614.1875,
+      "p95": 22614.1875
+     },
+     "real_minus_simulated": -419.8125,
+     "real_source": "DCGM_FI_DEV_FB_FREE_BYTES",
+     "share_within_tolerance": 1.0,
+     "simulated": 23034,
+     "tolerance": 2303.4,
+     "unit": "MiB"
+    },
+    "gcs_simulated_dcgm_fi_dev_fb_used": {
+     "real": {
+      "max": 0.0,
+      "mean": 0.0,
+      "min": 0.0,
+      "n": 59,
+      "p50": 0.0,
+      "p95": 0.0
+     },
+     "real_minus_simulated": 0.0,
+     "real_source": "DCGM_FI_DEV_FB_USED_BYTES",
+     "share_within_tolerance": 1.0,
+     "simulated": 0,
+     "tolerance": 2303.4,
+     "unit": "MiB"
+    },
+    "gcs_simulated_dcgm_fi_dev_gpu_util": {
+     "real": {
+      "max": 100.0,
+      "mean": 1.694915,
+      "min": 0.0,
+      "n": 59,
+      "p50": 0.0,
+      "p95": 0.0
+     },
+     "real_minus_simulated": 1.694915,
+     "real_source": "DCGM_FI_DEV_GPU_UTIL_RATIO",
+     "share_within_tolerance": 0.983051,
+     "simulated": 0,
+     "tolerance": 10,
+     "unit": "%"
+    }
+   },
+   "n_failed": 0,
+   "n_scrapes": 59,
+   "phases": [
+    "idle-end"
+   ],
+   "start_wall_s": 1796893813.2471943,
+   "window": "idle-end"
+  }
+ ]
+}

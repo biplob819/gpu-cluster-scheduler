@@ -1,0 +1,13 @@
+{
+ "automatic_restart": false,
+ "creation_timestamp": "2026-12-10T00:13:59.727-08:00",
+ "enable_secure_boot": false,
+ "instance_termination_action": "DELETE",
+ "machine_type": "g2-standard-4",
+ "max_run_duration_s": 14400,
+ "on_host_maintenance": "TERMINATE",
+ "provisioning_model": "STANDARD",
+ "status": "RUNNING",
+ "termination_timestamp": "2026-12-10T12:14:01.498604Z",
+ "zone": "us-central1-a"
+}
