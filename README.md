@@ -1,13 +1,113 @@
 # GPU Cluster Scheduler
 
-Compare GPU scheduling policies (gang, bin-packing, sharing, quotas with preemption) on a laptop Kubernetes cluster with simulated GPUs, replaying real inference and training traces, plus SLURM and a hand-built real GPU machine.
+Compare GPU scheduling policies (gang, bin-packing, spreading, time-slicing, team quotas with preemption) and SLURM
+on a laptop Kubernetes cluster, then check the monitoring path on one real rented GPU.
 
-**Status:** in build. Built node by node with [Build Harness](https://github.com/biplob819/build-harness); progress is in [docs/graph/graph.md](docs/graph/graph.md). Results, the dashboard and the walkthrough appear here as each node ships. No numbers are published until they come from committed results.
+Read this first: the cluster's GPUs are **SIMULATED** (a kind cluster on a laptop whose nodes advertise 16 GPUs
+that do not exist) and the workload is a **SYNTHETIC** trace of 40 generated jobs, replayed 30x faster than its own
+clock. One real GPU (1x NVIDIA L4 on Google Cloud, rented for about an hour) ran a SYNTHETIC training and inference
+load to compare real DCGM metrics with the simulated ones. Nothing here is production or large-cluster scale. Built
+node by node with [Build Harness](https://github.com/biplob819/build-harness); every number below comes from a
+committed file under `results/` or from [docs/compute-log.md](docs/compute-log.md), and the thresholds were
+committed in [docs/prereg.md](docs/prereg.md) before any measured run.
 
-- [PRD](GPU%20Cluster%20Scheduler%20PRD.md)
-- [Tech Spec](GPU%20Cluster%20Scheduler%20Tech%20Spec.md)
-- [Pre-registered thresholds](docs/prereg.md)
-- Dashboard (once live): https://biplob819.github.io/gpu-cluster-scheduler/
+- **Dashboard:** https://biplob819.github.io/gpu-cluster-scheduler/ (not live yet: GitHub Pages is not switched on).
+  The same page is [site/index.html](site/index.html) in this repo. `make site` builds it from committed results
+  only, and a test traces every number on it back to its file.
+- [PRD](GPU%20Cluster%20Scheduler%20PRD.md), [Tech Spec](GPU%20Cluster%20Scheduler%20Tech%20Spec.md),
+  [case study](docs/case-study.md), [walkthrough](docs/walkthrough.md), [changelog](changelog.md),
+  [decisions](docs/decisions.md), [lessons](docs/lessons.md), [build graph](docs/graph/graph.md).
+
+## Results at a glance
+
+The owner's three prereg thresholds, read as in `D-22`, published as they came out. Five policies and the default
+kube-scheduler each replayed the SYNTHETIC trace 3 times on a fresh SIMULATED cluster; medians from
+[results/comparisons/policies-synthetic-v1-seed42.json](results/comparisons/policies-synthetic-v1-seed42.json).
+
+- Prereg utilisation threshold: **fail**. The best policy, quota-preempt (Kueue team quotas with preemption),
+  allocated 0.699209 of the GPU time against the default scheduler's 0.653774: +4.54 points where +10 was needed.
+  Leaving out the work that preemption threw away and ran again, its useful share fell 1.85 points.
+- Prereg gang threshold: **fail**. Volcano gang scheduling cut the training p95 queue wait by 0.59% (5,509.7 s
+  against 5,542.604 s, trace seconds) where 30% was needed. It did remove the GPU time held by partly started gangs
+  (0.000225 GPU-hours against 4.719345).
+- Prereg inference threshold: **pass**. Under quota-preempt the inference p95 latency was 548.1 ms in each of the 3
+  repeats, under the 1000 ms bar. Gang, with no preemption, got the same 548.1 ms, so the pass shows that the
+  services stayed up under quota-preempt, not that preemption protected them.
+
+The prereg's 5% repeat rule passed for gang and timeslice and failed for the default scheduler, pack, spread and
+quota-preempt: their repeats differ (kube-scheduler breaks ties between equal nodes at random; Kueue evicted work 10,
+8 and 6 times in the quota-preempt repeats). Against SLURM on the 29 training and experiment jobs the comparison is
+descriptive (the prereg sets no SLURM threshold): in both sets SLURM had the lower training p95 wait (2,689.309 s
+against 4,129.105 s in set 1, 2,660.87 s against 3,134.03 s in set 2) and the shorter makespan. On the real L4, all
+1344 DCGM scrapes succeeded; GPU utilisation was close to the simulated exporter's prediction, framebuffer memory
+was not (below).
+
+## Run it
+
+Needs Docker (on macOS, colima), [kind](https://kind.sigs.k8s.io/), kubectl and [uv](https://docs.astral.sh/uv/).
+No GPU and no cloud account.
+
+```bash
+make cluster      # kind cluster "gcs": 3 workers with SIMULATED GPUs, the simulated exporter, Prometheus, Grafana
+make replay       # default scheduler, 3 repeats of the SYNTHETIC trace -> results/raw/ (refuses without the prereg)
+make policy P=gang && make replay POLICY=gang   # one policy on a fresh cluster (see N3.1 below)
+make report       # re-derive every summary, comparison and verdict from the committed events
+make site         # rebuild site/index.html from committed results; make site-check fails if it is stale
+make diagrams     # rebuild docs/assets/architecture.svg and dataflow.svg
+make test         # the unit suite (CI runs the same)
+```
+
+Each section below says more: the simulated cluster, the replay, the policies, SLURM, and the real-VM runbook in
+[runbook/README.md](runbook/README.md).
+
+## The real-VM run (N5.1)
+
+Run `realvm-gcp-g2-standard-4-20261210T084152Z` in
+[results/real-vm/](results/real-vm/realvm-gcp-g2-standard-4-20261210T084152Z/): Google Cloud `g2-standard-4`
+with 1x NVIDIA L4 (us-central1), Ubuntu 24.04, kernel `6.8.0-1077-gcp`, NVIDIA driver `620.70.10`, CUDA 13.5, DCGM
+exporter `4.10.0`, landed by `make land-vm` with PASS. The load was SYNTHETIC: a PyTorch MLP training job (8361
+steps in 480.8 s) and vLLM serving Qwen2.5-0.5B-Instruct under ibench's load generator at concurrency 16. The
+comparison with the simulated exporter is descriptive (the prereg sets no threshold for it). While a job held the
+GPU, real utilisation had a median of 100% in training and 97% in inference against the simulator's fixed 90% (within its 10-point tolerance for 98% of
+training scrapes and 75% of inference scrapes). Real
+framebuffer use was 2158 MiB in training and 20162 MiB in inference against the simulator's 11517 MiB for both: the
+simulated memory model is wrong for both kinds of job. The Grafana dashboard for these DCGM metrics is
+[runbook/dcgm/grafana-dcgm-real-vm.json](runbook/dcgm/grafana-dcgm-real-vm.json).
+
+Runbook status. In that session step 1 failed on the image's kernel `7.0.0-1021-gcp` (the pinned driver's DKMS
+build failed) and was fixed mid-session, without a review, by moving to `6.8.0-1077-gcp`. Since then `D-28` pins
+that kernel: a new step 1a (`runbook/01a-kernel.sh`) installs it and points GRUB at it, step 1's kernel check
+refuses any kernel outside the 6.8 series, and the latest minors (stricter GRUB parsing, a check that the pinned
+entry sits inside the submenu, a boot-id check after each reboot) followed the review. All of that is tested on the
+laptop against fakes; it has not run on a VM. Another paid session needs a fresh runbook review first, and the
+owner's go.
+
+## What it cost
+
+Paid GPU time so far: **$3.91** of the repo's $10 cap, in three Google Cloud sessions, all from
+[docs/compute-log.md](docs/compute-log.md):
+
+| Date | Session | Cost |
+| --- | --- | --- |
+| 2026-12-08 | VM created by an unattended retry; nobody acted on it and the 4 h cap deleted it. Nothing ran. | $2.90 |
+| 2026-12-09 | VM created; the idle guard deleted it unused after 21 min 52 s. Nothing ran. | $0.26 |
+| 2026-12-10 | The landed run above, about 1 hour. | $0.75 |
+
+The two lost sessions are lessons `L-19` and `L-24`. Every laptop run (the baseline, the policies, SLURM) cost
+$0.00 in cloud spend.
+
+## Architecture
+
+![Architecture: the SIMULATED laptop cluster, the policies, SLURM in containers, the collector and the real-VM path](docs/assets/architecture.svg)
+
+![Scheduling flow: a trace job through admission, placement, pending and eviction to the collector and the prereg verdicts](docs/assets/dataflow.svg)
+
+## Walkthrough
+
+![Walkthrough: make cluster, the SIMULATED GPU nodes, a SMOKE replay, make report and the dashboard](docs/assets/walkthrough.gif)
+
+Recorded on the laptop with no GPU and no cloud: SIMULATED GPUs, the SYNTHETIC trace. The third scene is a SMOKE
+replay into a scratch folder, not a result. How it was made: [docs/walkthrough.md](docs/walkthrough.md).
 
 ## Run the simulated cluster (laptop, no GPU)
 
