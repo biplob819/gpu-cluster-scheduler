@@ -22,10 +22,10 @@ headline:
   note: Quota-preempt (Kueue) on SIMULATED GPUs and a SYNTHETIC trace, 3 repeats; results/comparisons/policies-synthetic-v1-seed42.json.
 
 metrics:
-  - { value: "0.59%", label: fall in training p95 wait with gang scheduling, against 30% pre-registered (fail) }
-  - { value: "548.1 ms", label: inference p95 under quota-preempt in each of 3 repeats, under 1000 ms (pass) }
-  - { value: "1344 of 1344", label: DCGM scrapes captured on the real L4 }
-  - { value: "$3.91", label: paid GPU spend in total, of a $10 cap }
+  - { value: "0.59%", label: "fall in training p95 wait with gang scheduling, against 30% pre-registered (fail)" }
+  - { value: "548.1 ms", label: "inference p95 under quota-preempt in each of 3 repeats, under 1000 ms (pass)" }
+  - { value: "1344 of 1344", label: "DCGM scrapes captured on the real L4" }
+  - { value: "$3.91", label: "paid GPU spend in total, of a $10 cap" }
 
 links:
   repo: https://github.com/biplob819/gpu-cluster-scheduler
@@ -209,6 +209,6 @@ images:
   - { src: docs/assets/walkthrough.gif, alt: "Walkthrough: make cluster, the SIMULATED GPU nodes, a SMOKE replay, make report and the dashboard", kind: walkthrough }
 
 proof:
-  - { label: Policy comparison and prereg verdicts (JSON), url: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/results/comparisons/policies-synthetic-v1-seed42.json }
-  - { label: Real-VM run and DCGM comparison, url: https://github.com/biplob819/gpu-cluster-scheduler/tree/main/results/real-vm/realvm-gcp-g2-standard-4-20261210T084152Z }
-  - { label: Compute log, url: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/docs/compute-log.md }
+  - { label: "Policy comparison and prereg verdicts (JSON)", url: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/results/comparisons/policies-synthetic-v1-seed42.json }
+  - { label: "Real-VM run and DCGM comparison", url: https://github.com/biplob819/gpu-cluster-scheduler/tree/main/results/real-vm/realvm-gcp-g2-standard-4-20261210T084152Z }
+  - { label: "Compute log", url: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/docs/compute-log.md }
