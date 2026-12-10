@@ -1,0 +1,771 @@
+{
+ "uid": "gcs-dcgm-real-vm",
+ "title": "DCGM exporter on the real GPU VM (N5.1)",
+ "description": "REAL GPU metrics from NVIDIA DCGM exporter 4.10.0 (DCGM 4.8.0), the metric names and units the N5.1 run captured on one NVIDIA L4 (results/real-vm/*/dcgm-labels.json). Point the datasource variable at a Prometheus that scrapes the exporter (127.0.0.1:9400 on the VM). Not for the laptop cluster, whose GPUs are simulated (see cluster/monitoring/dashboards/simulated-gpus.json).",
+ "tags": [
+  "gcs",
+  "dcgm",
+  "real-vm"
+ ],
+ "timezone": "browser",
+ "schemaVersion": 39,
+ "version": 1,
+ "refresh": "15s",
+ "editable": true,
+ "time": {
+  "from": "now-1h",
+  "to": "now"
+ },
+ "annotations": {
+  "list": []
+ },
+ "templating": {
+  "list": [
+   {
+    "name": "datasource",
+    "label": "Prometheus",
+    "type": "datasource",
+    "query": "prometheus",
+    "current": {},
+    "hide": 0
+   },
+   {
+    "name": "gpu",
+    "label": "GPU",
+    "type": "query",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "${datasource}"
+    },
+    "query": {
+     "query": "label_values(DCGM_FI_DEV_GPU_UTIL_RATIO, gpu)",
+     "refId": "gpu"
+    },
+    "definition": "label_values(DCGM_FI_DEV_GPU_UTIL_RATIO, gpu)",
+    "includeAll": true,
+    "multi": true,
+    "refresh": 1,
+    "current": {},
+    "hide": 0
+   }
+  ]
+ },
+ "panels": [
+  {
+   "id": 1,
+   "type": "row",
+   "title": "Utilisation",
+   "collapsed": false,
+   "panels": [],
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 24,
+    "h": 1
+   }
+  },
+  {
+   "id": 2,
+   "type": "timeseries",
+   "title": "GPU utilisation",
+   "description": "DCGM_FI_DEV_GPU_UTIL as a 0-1 ratio (exporter 4.10.0). The simulated exporter's gcs_simulated_dcgm_fi_dev_gpu_util maps onto it (gcs.realvm.METRIC_MAP).",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${datasource}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 1,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "min": 0,
+     "max": 1
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${datasource}"
+     },
+     "expr": "DCGM_FI_DEV_GPU_UTIL_RATIO{gpu=~\"$gpu\"}",
+     "legendFormat": "{{gpu}} {{modelName}}"
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "type": "timeseries",
+   "title": "Engine activity (profiling)",
+   "description": "Graphics engine, tensor cores and DRAM active, 0-1 ratios.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${datasource}"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 1,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "min": 0,
+     "max": 1
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${datasource}"
+     },
+     "expr": "DCGM_FI_PROF_GR_ENGINE_UTIL_RATIO{gpu=~\"$gpu\"}",
+     "legendFormat": "graphics {{gpu}}"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${datasource}"
+     },
+     "expr": "DCGM_FI_PROF_TENSOR_UTIL_RATIO{gpu=~\"$gpu\"}",
+     "legendFormat": "tensor {{gpu}}"
+    },
+    {
+     "refId": "C",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${datasource}"
+     },
+     "expr": "DCGM_FI_PROF_DRAM_UTIL_RATIO{gpu=~\"$gpu\"}",
+     "legendFormat": "DRAM {{gpu}}"
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "type": "timeseries",
+   "title": "Memory copy utilisation",
+   "description": "Share of time the memory controller was busy, 0-1 ratio.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${datasource}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 9,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "min": 0,
+     "max": 1
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${datasource}"
+     },
+     "expr": "DCGM_FI_DEV_MEMORY_UTIL_RATIO{gpu=~\"$gpu\"}",
+     "legendFormat": "{{gpu}} {{modelName}}"
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "type": "timeseries",
+   "title": "Video engines",
+   "description": "Decoder and encoder utilisation, 0-1 ratios.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${datasource}"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 9,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "min": 0,
+     "max": 1
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${datasource}"
+     },
+     "expr": "DCGM_FI_DEV_DEC_UTIL_RATIO{gpu=~\"$gpu\"}",
+     "legendFormat": "decoder {{gpu}}"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${datasource}"
+     },
+     "expr": "DCGM_FI_DEV_ENC_UTIL_RATIO{gpu=~\"$gpu\"}",
+     "legendFormat": "encoder {{gpu}}"
+    }
+   ]
+  },
+  {
+   "id": 6,
+   "type": "row",
+   "title": "Framebuffer",
+   "collapsed": false,
+   "panels": [],
+   "gridPos": {
+    "x": 0,
+    "y": 17,
+    "w": 24,
+    "h": 1
+   }
+  },
+  {
+   "id": 7,
+   "type": "timeseries",
+   "title": "Framebuffer used, free and reserved",
+   "description": "Bytes (exporter 4.10.0). gcs_simulated_dcgm_fi_dev_fb_used and _fb_free map onto USED and FREE.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${datasource}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 18,
+    "w": 18,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "bytes"
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${datasource}"
+     },
+     "expr": "DCGM_FI_DEV_FB_USED_BYTES{gpu=~\"$gpu\"}",
+     "legendFormat": "used {{gpu}}"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${datasource}"
+     },
+     "expr": "DCGM_FI_DEV_FB_FREE_BYTES{gpu=~\"$gpu\"}",
+     "legendFormat": "free {{gpu}}"
+    },
+    {
+     "refId": "C",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${datasource}"
+     },
+     "expr": "DCGM_FI_DEV_FB_RESERVED_BYTES{gpu=~\"$gpu\"}",
+     "legendFormat": "reserved {{gpu}}"
+    }
+   ]
+  },
+  {
+   "id": 8,
+   "type": "stat",
+   "title": "Framebuffer capacity",
+   "description": "Total framebuffer per GPU, bytes.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${datasource}"
+   },
+   "gridPos": {
+    "x": 18,
+    "y": 18,
+    "w": 6,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "bytes"
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${datasource}"
+     },
+     "expr": "DCGM_FI_DEV_FB_CAPACITY_BYTES{gpu=~\"$gpu\"}",
+     "legendFormat": "{{gpu}} {{modelName}}"
+    }
+   ]
+  },
+  {
+   "id": 9,
+   "type": "row",
+   "title": "Power, energy and thermals",
+   "collapsed": false,
+   "panels": [],
+   "gridPos": {
+    "x": 0,
+    "y": 26,
+    "w": 24,
+    "h": 1
+   }
+  },
+  {
+   "id": 10,
+   "type": "timeseries",
+   "title": "Board power",
+   "description": "Watts.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${datasource}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 27,
+    "w": 8,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "watt"
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${datasource}"
+     },
+     "expr": "DCGM_FI_DEV_BOARD_POWER_WATTS{gpu=~\"$gpu\"}",
+     "legendFormat": "{{gpu}} {{modelName}}"
+    }
+   ]
+  },
+  {
+   "id": 11,
+   "type": "timeseries",
+   "title": "Power from the energy counter",
+   "description": "rate() of the energy counter over 1 min: joules per second, so watts.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${datasource}"
+   },
+   "gridPos": {
+    "x": 8,
+    "y": 27,
+    "w": 8,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "watt"
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${datasource}"
+     },
+     "expr": "rate(DCGM_FI_DEV_GPU_ENERGY_JOULES_TOTAL{gpu=~\"$gpu\"}[1m])",
+     "legendFormat": "{{gpu}} {{modelName}}"
+    }
+   ]
+  },
+  {
+   "id": 12,
+   "type": "timeseries",
+   "title": "GPU temperature",
+   "description": "Degrees Celsius.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${datasource}"
+   },
+   "gridPos": {
+    "x": 16,
+    "y": 27,
+    "w": 8,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "celsius"
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${datasource}"
+     },
+     "expr": "DCGM_FI_DEV_GPU_TEMP_CELSIUS{gpu=~\"$gpu\"}",
+     "legendFormat": "{{gpu}} {{modelName}}"
+    }
+   ]
+  },
+  {
+   "id": 13,
+   "type": "timeseries",
+   "title": "Clocks",
+   "description": "SM and memory clocks, hertz.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${datasource}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 35,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "hertz"
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${datasource}"
+     },
+     "expr": "DCGM_FI_DEV_SM_CLOCK_HERTZ{gpu=~\"$gpu\"}",
+     "legendFormat": "SM {{gpu}}"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${datasource}"
+     },
+     "expr": "DCGM_FI_DEV_MEMORY_CLOCK_HERTZ{gpu=~\"$gpu\"}",
+     "legendFormat": "memory {{gpu}}"
+    }
+   ]
+  },
+  {
+   "id": 14,
+   "type": "timeseries",
+   "title": "PCIe throughput",
+   "description": "Bytes per second received and sent over PCIe (profiling).",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${datasource}"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 35,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "Bps"
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${datasource}"
+     },
+     "expr": "DCGM_FI_PROF_PCIE_RX_BYTES_PER_SECOND{gpu=~\"$gpu\"}",
+     "legendFormat": "rx {{gpu}}"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${datasource}"
+     },
+     "expr": "DCGM_FI_PROF_PCIE_TX_BYTES_PER_SECOND{gpu=~\"$gpu\"}",
+     "legendFormat": "tx {{gpu}}"
+    }
+   ]
+  },
+  {
+   "id": 15,
+   "type": "row",
+   "title": "Health",
+   "collapsed": false,
+   "panels": [],
+   "gridPos": {
+    "x": 0,
+    "y": 43,
+    "w": 24,
+    "h": 1
+   }
+  },
+  {
+   "id": 16,
+   "type": "timeseries",
+   "title": "PCIe replays (last 5 min)",
+   "description": "increase() of the PCIe retry counter.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${datasource}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 44,
+    "w": 8,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${datasource}"
+     },
+     "expr": "increase(DCGM_FI_DEV_PCIE_REPLAY_TOTAL{gpu=~\"$gpu\"}[5m])",
+     "legendFormat": "{{gpu}} {{modelName}}"
+    }
+   ]
+  },
+  {
+   "id": 17,
+   "type": "timeseries",
+   "title": "Remapped rows",
+   "description": "Rows remapped for correctable and uncorrectable memory errors (counters).",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${datasource}"
+   },
+   "gridPos": {
+    "x": 8,
+    "y": 44,
+    "w": 8,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${datasource}"
+     },
+     "expr": "DCGM_FI_DEV_ROW_REMAP_CORRECTABLE_TOTAL{gpu=~\"$gpu\"}",
+     "legendFormat": "correctable {{gpu}}"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${datasource}"
+     },
+     "expr": "DCGM_FI_DEV_ROW_REMAP_UNCORRECTABLE_TOTAL{gpu=~\"$gpu\"}",
+     "legendFormat": "uncorrectable {{gpu}}"
+    }
+   ]
+  },
+  {
+   "id": 18,
+   "type": "stat",
+   "title": "Row remap failed",
+   "description": "1 if a row remap failed on the GPU.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${datasource}"
+   },
+   "gridPos": {
+    "x": 16,
+    "y": 44,
+    "w": 8,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${datasource}"
+     },
+     "expr": "DCGM_FI_DEV_ROW_REMAP_FAILED{gpu=~\"$gpu\"}",
+     "legendFormat": "{{gpu}} {{modelName}}"
+    }
+   ]
+  }
+ ]
+}

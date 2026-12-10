@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 872" width="880" height="872" role="img" aria-label="How one job flows through the scheduler and into the results">
+<title>How one job flows through the scheduler and into the results</title><style>
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-size:13px;fill:#191919}
+.t{font-weight:600}.small{font-size:11px;fill:#555555}.gt{font-weight:700;font-size:14px}
+.box{stroke-width:1.5;rx:6}.sim{fill:#eef5fd;stroke:#257de0}.real{fill:#fff1e8;stroke:#f47230}
+.data{fill:#e8f8f3;stroke:#00a888}.out{fill:#f4f4f4;stroke:#666666}
+.grp{fill:none;stroke-width:1.2;stroke-dasharray:6 4}.grp.sim{stroke:#257de0}.grp.real{stroke:#f47230}
+.arrow{stroke:#444444;stroke-width:1.5;fill:none;marker-end:url(#head)}
+</style>
+<defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#444444"/></marker></defs>
+<rect x="0" y="0" width="880" height="872" fill="#ffffff"/>
+<text class="gt" x="16" y="24">How one job flows through the scheduler and into the results</text>
+<path class="arrow" d="M260.0,127 V151"/>
+<path class="arrow" d="M260.0,224 V248"/>
+<path class="arrow" d="M260.0,321 V345"/>
+<path class="arrow" d="M260.0,418 V442"/>
+<path class="arrow" d="M260.0,515 V539"/>
+<path class="arrow" d="M260.0,612 V636"/>
+<path class="arrow" d="M260.0,709 V733"/>
+<path class="arrow" d="M480,382.5 H510.0 V382.5 H538"/>
+<text class="small" x="486" y="376.5">no fit</text>
+<path class="arrow" d="M480,285.5 H510.0 V285.5 H538"/>
+<text class="small" x="486" y="279.5">preempt</text>
+<path class="arrow" d="M690.0,250 V188.5 H482"/>
+<text class="small" x="696.0" y="219.25">re-run</text>
+<rect class="box data" x="40" y="56" width="440" height="71" rx="6"/>
+<text class="t" x="50" y="79">1. A trace job</text>
+<text x="50" y="96">job_id, team, kind (train | infer | exp), priority</text>
+<text x="50" y="113">gang size x GPUs per pod, submit_s, duration</text>
+<rect class="box sim" x="40" y="153" width="440" height="71" rx="6"/>
+<text class="t" x="50" y="176">2. The replayer submits it</text>
+<text x="50" y="193">at submit_s / speedup, via kubectl proxy</text>
+<text x="50" y="210">a batch Job (+ PodGroup or LocalQueue per policy)</text>
+<rect class="box sim" x="40" y="250" width="440" height="71" rx="6"/>
+<text class="t" x="50" y="273">3. Admission (quota-preempt only)</text>
+<text x="50" y="290">Kueue admits within the team&#x27;s quota</text>
+<text x="50" y="307">or evicts a lower-priority workload</text>
+<rect class="box sim" x="40" y="347" width="440" height="71" rx="6"/>
+<text class="t" x="50" y="370">4. Placement</text>
+<text x="50" y="387">default and spread: least allocated; pack: most</text>
+<text x="50" y="404">gang: all pods at once or none (Volcano)</text>
+<rect class="box sim" x="40" y="444" width="440" height="71" rx="6"/>
+<text class="t" x="50" y="467">5. The pods run</text>
+<text x="50" y="484">sleep for duration / speedup on SIMULATED GPUs</text>
+<text x="50" y="501">time-sliced experiments run slower (D-21)</text>
+<rect class="box data" x="40" y="541" width="440" height="71" rx="6"/>
+<text class="t" x="50" y="564">6. The collector records events</text>
+<text x="50" y="581">submit, created, pending (+ reason), scheduled</text>
+<text x="50" y="598">started, finished, preempted; node allocation</text>
+<rect class="box sim" x="40" y="638" width="440" height="71" rx="6"/>
+<text class="t" x="50" y="661">7. make report derives the metrics</text>
+<text x="50" y="678">wait p50/p95, completion time, utilisation</text>
+<text x="50" y="695">fragmentation, fairness, inference latency (D-19)</text>
+<rect class="box out" x="40" y="735" width="440" height="71" rx="6"/>
+<text class="t" x="50" y="758">8. Prereg verdicts, published pass or fail</text>
+<text x="50" y="775">utilisation, gang training wait, inference p95,</text>
+<text x="50" y="792">repeatability (docs/prereg.md)</text>
+<rect class="box out" x="540" y="347" width="300" height="71" rx="6"/>
+<text class="t" x="550" y="370">Not placed yet</text>
+<text x="550" y="387">pod stays Pending with the scheduler&#x27;s</text>
+<text x="550" y="404">reason until a later pass places it</text>
+<rect class="box out" x="540" y="250" width="300" height="71" rx="6"/>
+<text class="t" x="550" y="273">Evicted</text>
+<text x="550" y="290">victim&#x27;s pods deleted,</text>
+<text x="550" y="307">the job is re-run later</text>
+<rect class="box sim" x="16" y="846" width="14" height="14" rx="3"/>
+<text class="small" x="36" y="857">laptop, SIMULATED GPUs</text>
+<rect class="box real" x="200.0" y="846" width="14" height="14" rx="3"/>
+<text class="small" x="220.0" y="857">one rented GPU VM (real)</text>
+<rect class="box data" x="398.0" y="846" width="14" height="14" rx="3"/>
+<text class="small" x="418.0" y="857">committed data</text>
+<rect class="box out" x="526.0" y="846" width="14" height="14" rx="3"/>
+<text class="small" x="546.0" y="857">what readers see</text>
+</svg>

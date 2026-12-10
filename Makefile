@@ -129,3 +129,16 @@ realvm-compare:
 # make land-vm DIR=<incoming folder or .tgz/.zip> START=<launch, UTC ISO 8601> [END=<termination, UTC ISO 8601>]
 land-vm:
 	$(PY) -m gcs.landvm --input "$(DIR)" --start "$(START)" $(if $(END),--end "$(END)")
+
+# N6.1 dashboard: site/index.html from committed results only (gcs.site); site-check fails on a stale page.
+.PHONY: site site-check
+site:
+	$(PY) -m gcs.site build
+
+site-check:
+	$(PY) -m gcs.site check
+
+# N6.1 diagrams: docs/assets/architecture.svg and dataflow.svg from gcs.diagrams.
+.PHONY: diagrams
+diagrams:
+	$(PY) -m gcs.diagrams build

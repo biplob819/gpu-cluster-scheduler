@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 880" width="1060" height="880" role="img" aria-label="GPU Cluster Scheduler: architecture">
+<title>GPU Cluster Scheduler: architecture</title><style>
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-size:13px;fill:#191919}
+.t{font-weight:600}.small{font-size:11px;fill:#555555}.gt{font-weight:700;font-size:14px}
+.box{stroke-width:1.5;rx:6}.sim{fill:#eef5fd;stroke:#257de0}.real{fill:#fff1e8;stroke:#f47230}
+.data{fill:#e8f8f3;stroke:#00a888}.out{fill:#f4f4f4;stroke:#666666}
+.grp{fill:none;stroke-width:1.2;stroke-dasharray:6 4}.grp.sim{stroke:#257de0}.grp.real{stroke:#f47230}
+.arrow{stroke:#444444;stroke-width:1.5;fill:none;marker-end:url(#head)}
+</style>
+<defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#444444"/></marker></defs>
+<rect x="0" y="0" width="1060" height="880" fill="#ffffff"/>
+<text class="gt" x="16" y="24">GPU Cluster Scheduler: architecture</text>
+<rect class="grp sim" x="24" y="48" width="652" height="560" rx="10"/>
+<text class="gt" x="36" y="68">Laptop: kind or SLURM, SIMULATED GPUs</text>
+<rect class="grp real" x="704" y="48" width="332" height="470" rx="10"/>
+<text class="gt" x="716" y="68">Google Cloud g2-standard-4, one NVIDIA L4</text>
+<path class="arrow" d="M190.0,141 V178"/>
+<path class="arrow" d="M190.0,251 V288"/>
+<text class="small" x="196.0" y="274.5">Kubernetes API</text>
+<path class="arrow" d="M190.0,361 V398"/>
+<path class="arrow" d="M190.0,471 V508"/>
+<text class="small" x="196.0" y="494.5">bind, start, finish</text>
+<path class="arrow" d="M190.0,581 V638"/>
+<path class="arrow" d="M340,105.5 H360.0 V215.5 H378"/>
+<text class="small" x="346" y="99.5">subset</text>
+<path class="arrow" d="M520.0,251 V288"/>
+<path class="arrow" d="M380,325.5 H360.0 V675.5 H342"/>
+<path class="arrow" d="M340,675.5 H360.0 V675.5 H378"/>
+<path class="arrow" d="M520.0,711 V758"/>
+<path class="arrow" d="M870.0,141 V178"/>
+<path class="arrow" d="M870.0,251 V288"/>
+<text class="small" x="876.0" y="274.5">copied back</text>
+<path class="arrow" d="M870.0,361 V398"/>
+<path class="arrow" d="M870.0,471 V638"/>
+<text class="small" x="876.0" y="559.5">metric names</text>
+<path class="arrow" d="M660,795.5 H690.0 V795.5 H718"/>
+<path class="arrow" d="M720,435.5 H690.0 V675.5 H662"/>
+<rect class="box data" x="40" y="70" width="300" height="71" rx="6"/>
+<text class="t" x="50" y="93">Traces (traces/)</text>
+<text x="50" y="110">synthetic-v1-seed42 (SYNTHETIC jobs)</text>
+<text x="50" y="127">train-exp subset for SLURM</text>
+<rect class="box sim" x="40" y="180" width="300" height="71" rx="6"/>
+<text class="t" x="50" y="203">Replayer (gcs.replay)</text>
+<text x="50" y="220">submit at submit_s / speedup</text>
+<text x="50" y="237">Job per trace job, sleep pods</text>
+<rect class="box sim" x="40" y="290" width="300" height="71" rx="6"/>
+<text class="t" x="50" y="313">kind cluster (Kubernetes)</text>
+<text x="50" y="330">workers advertise nvidia.com/gpu</text>
+<text x="50" y="347">by node-status patch (D-2)</text>
+<rect class="box sim" x="40" y="400" width="300" height="71" rx="6"/>
+<text class="t" x="50" y="423">Scheduler under test</text>
+<text x="50" y="440">default | Volcano gang | pack, spread</text>
+<text x="50" y="457">time-slicing | Kueue quotas + preempt</text>
+<rect class="box sim" x="40" y="510" width="300" height="71" rx="6"/>
+<text class="t" x="50" y="533">Collector (gcs.collect)</text>
+<text x="50" y="550">pod and Workload watch events</text>
+<text x="50" y="567">GPU allocation per node</text>
+<rect class="box sim" x="380" y="180" width="280" height="71" rx="6"/>
+<text class="t" x="390" y="203">SLURM in containers</text>
+<text x="390" y="220">slurmctld + slurmd nodes (gcs.slurm)</text>
+<text x="390" y="237">gres over placeholder devices</text>
+<rect class="box sim" x="380" y="290" width="280" height="71" rx="6"/>
+<text class="t" x="390" y="313">Agent in the controller</text>
+<text x="390" y="330">sbatch at compressed times</text>
+<text x="390" y="347">polls squeue -&gt; the same events</text>
+<rect class="box sim" x="380" y="400" width="280" height="71" rx="6"/>
+<text class="t" x="390" y="423">Simulated exporter (gcs.simgpu)</text>
+<text x="390" y="440">gcs_simulated_* from the pods</text>
+<text x="390" y="457">Prometheus + Grafana (local)</text>
+<rect class="box data" x="40" y="640" width="300" height="71" rx="6"/>
+<text class="t" x="50" y="663">results/raw/&lt;run_id&gt;/</text>
+<text x="50" y="680">events, jobs, nodes, run, summary</text>
+<text x="50" y="697">simulated: true, synthetic: true</text>
+<rect class="box sim" x="380" y="640" width="280" height="71" rx="6"/>
+<text class="t" x="390" y="663">make report</text>
+<text x="390" y="680">gcs.metrics, gcs.latency (D-19)</text>
+<text x="390" y="697">gcs.verdicts, gcs.compare</text>
+<rect class="box real" x="720" y="70" width="300" height="71" rx="6"/>
+<text class="t" x="730" y="93">Runbook (runbook/)</text>
+<text x="730" y="110">0 safeguard, 1a kernel, 1 driver</text>
+<text x="730" y="127">2 CUDA, 3 toolkit, 4 DCGM, 5 jobs</text>
+<rect class="box real" x="720" y="180" width="300" height="71" rx="6"/>
+<text class="t" x="730" y="203">DCGM exporter 4.10.0</text>
+<text x="730" y="220">scraped once a second (gcs.realvm)</text>
+<text x="730" y="237">PyTorch training + vLLM service</text>
+<rect class="box real" x="720" y="290" width="300" height="71" rx="6"/>
+<text class="t" x="730" y="313">make land-vm (gcs.landvm)</text>
+<text x="730" y="330">checks the copied-back folder</text>
+<text x="730" y="347">against pins and launch record</text>
+<rect class="box data" x="720" y="400" width="300" height="71" rx="6"/>
+<text class="t" x="730" y="423">results/real-vm/&lt;run_id&gt;/</text>
+<text x="730" y="440">dcgm.jsonl, phases, run.json</text>
+<text x="730" y="457">comparison vs gcs.simgpu</text>
+<rect class="box data" x="380" y="760" width="280" height="71" rx="6"/>
+<text class="t" x="390" y="783">results/summaries, comparisons</text>
+<text x="390" y="800">set medians, prereg verdicts</text>
+<text x="390" y="817">SLURM vs kube, policies</text>
+<rect class="box out" x="720" y="760" width="300" height="71" rx="6"/>
+<text class="t" x="730" y="783">Dashboard (make site)</text>
+<text x="730" y="800">site/index.html, every number</text>
+<text x="730" y="817">traced to a committed file</text>
+<rect class="box out" x="720" y="640" width="300" height="71" rx="6"/>
+<text class="t" x="730" y="663">Grafana JSON</text>
+<text x="730" y="680">simulated-gpus.json (laptop)</text>
+<text x="730" y="697">grafana-dcgm-real-vm.json (VM)</text>
+<rect class="box sim" x="16" y="854" width="14" height="14" rx="3"/>
+<text class="small" x="36" y="865">laptop, SIMULATED GPUs</text>
+<rect class="box real" x="200.0" y="854" width="14" height="14" rx="3"/>
+<text class="small" x="220.0" y="865">one rented GPU VM (real)</text>
+<rect class="box data" x="398.0" y="854" width="14" height="14" rx="3"/>
+<text class="small" x="418.0" y="865">committed data</text>
+<rect class="box out" x="526.0" y="854" width="14" height="14" rx="3"/>
+<text class="small" x="546.0" y="865">what readers see</text>
+</svg>
