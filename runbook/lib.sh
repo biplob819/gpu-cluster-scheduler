@@ -16,6 +16,8 @@ GCS_OS_RELEASE="${GCS_OS_RELEASE:-/etc/os-release}"
 GCS_SHUTDOWN_SCHEDULED_FILE="${GCS_SHUTDOWN_SCHEDULED_FILE:-/run/systemd/shutdown/scheduled}"
 GCS_APT_CONF_DIR="${GCS_APT_CONF_DIR:-/etc/apt/apt.conf.d}"
 GCS_EFIVARS_DIR="${GCS_EFIVARS_DIR:-/sys/firmware/efi/efivars}"
+GCS_GRUB_D_DIR="${GCS_GRUB_D_DIR:-/etc/default/grub.d}"
+GCS_GRUB_CFG="${GCS_GRUB_CFG:-/boot/grub/grub.cfg}"
 
 load_versions() {
   # versions.env holds every pin. A variable already set in the environment wins (tests, deliberate overrides);
@@ -132,6 +134,40 @@ guards() {
 # installed_version PKG: the installed dpkg version, or empty.
 installed_version() {
   dpkg-query -W -f='${Version}' "$1" 2>/dev/null || true
+}
+
+# pkg_present PKG: dpkg has PKG in any state that leaves files (installed, unpacked, half-configured, ...), not
+# "not-installed" and not "config-files". Read-only. A purge names only packages this reports (L-25: apt refuses a
+# whole purge line that names a package it cannot find).
+pkg_present() {
+  local st
+  st="$(dpkg-query -W -f='${db:Status-Status}' "$1" 2> /dev/null || true)"
+  [ -n "$st" ] && [ "$st" != "not-installed" ] && [ "$st" != "config-files" ]
+}
+
+# installed_kernel_headers: every kernel headers package dpkg has with files, one per line: the flavour packages
+# (linux-headers-<kernel>, and the linux-headers-<flavour> meta) and the common ones (linux-<flavour>[-<series>]-headers-<abi>,
+# e.g. linux-gcp-headers-6.8.0-1077, linux-gcp-7.0-headers-7.0.0-1021). Read-only; empty off Ubuntu.
+installed_kernel_headers() {
+  { dpkg-query -W -f='${db:Status-Status} ${Package}\n' 'linux-headers-*' 'linux-*-headers-*' 2> /dev/null || true; } \
+    | awk '$1 != "not-installed" && $1 != "config-files" && NF == 2 { print $2 }' | LC_ALL=C sort -u
+}
+
+# headers_of_kernel PKG K: PKG is one of kernel K's own headers packages (K = 6.8.0-1077-gcp: linux-headers-6.8.0-1077-gcp
+# or linux-gcp-headers-6.8.0-1077).
+headers_of_kernel() {
+  local flavour="${2##*-}"
+  [ "$1" = "linux-headers-$2" ] || [ "$1" = "linux-$flavour-headers-${2%-"$flavour"}" ]
+}
+
+# headers_outside_series PKG SERIES: PKG holds headers of a kernel outside SERIES (e.g. 6.8). A meta package such as
+# linux-headers-gcp names no kernel and is not counted here (step 1a purges it).
+headers_outside_series() {
+  local v="${1##*-headers-}"
+  case "$v" in
+    [0-9]*) case "$v" in "$2".*) return 1 ;; *) return 0 ;; esac ;;
+    *) return 1 ;;
+  esac
 }
 
 load_versions

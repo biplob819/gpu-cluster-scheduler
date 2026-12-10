@@ -15,7 +15,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 RB = ROOT / "runbook"
-STEPS = ["00-safeguard.sh", "01-driver.sh", "02-cuda.sh", "03-container-toolkit.sh", "04-dcgm-exporter.sh",
+STEPS = ["00-safeguard.sh", "01a-kernel.sh", "01-driver.sh", "02-cuda.sh", "03-container-toolkit.sh", "04-dcgm-exporter.sh",
          "05-workloads.sh"]
 SCRIPTS = STEPS + ["runbook-check.sh"]
 MUTATING = ["sudo", "apt-get", "apt", "apt-mark", "dpkg", "curl", "wget", "docker", "systemctl", "shutdown", "reboot", "git",
@@ -50,6 +50,8 @@ def sandbox(tmp_path):
     log = tmp_path / "calls.log"
     for name in MUTATING:
         _stub(bindir, name, f'echo "{name} $*" >> "{log}"; exit 0')
+    # read-only, and answers nothing: a CI runner's own kernel headers must never reach step 1's kernel check (L-25)
+    _stub(bindir, "dpkg-query", "exit 1")
     os_release = tmp_path / "os-release"
     os_release.write_text('ID=ubuntu\nVERSION_ID="24.04"\n')
     env = {"PATH": f"{bindir}:/usr/bin:/bin", "HOME": str(tmp_path), "GCS_OS_RELEASE": str(os_release),
@@ -103,6 +105,10 @@ def test_shellcheck_is_clean_when_installed():
 
 EXPECT = {
     "00-safeguard.sh": [f"shutdown -h +{V['GCS_AUTOSHUTDOWN_MIN']}"],
+    "01a-kernel.sh": [(f"apt-get install -y --no-install-recommends linux-image-{V['GCS_KERNEL_VERSION']} "
+                       f"linux-modules-{V['GCS_KERNEL_VERSION']} linux-headers-{V['GCS_KERNEL_VERSION']}"),
+                      "apt-mark hold linux-image-gcp", "99-gcs-kernel.cfg", "update-grub",
+                      f"menuentry 'Ubuntu, with Linux {V['GCS_KERNEL_VERSION']}'"],
     "01-driver.sh": [V["GCS_CUDA_KEYRING_DEB"], V["GCS_CUDA_KEYRING_SHA256"], V["GCS_DRIVER_PINNING_PKG"],
                      f"apt-get install -y --no-install-recommends {V['GCS_DRIVER_PKG']}",
                      f"apt-get install -y --no-install-recommends {V['GCS_DRIVER_PINNING_PKG']}",
@@ -381,7 +387,7 @@ def test_step_1_and_the_readme_say_to_rerun_step_0_after_the_reboot(sandbox):
     tail = r.stdout[r.stdout.index("REBOOT REQUIRED"):]
     assert "00-safeguard.sh" in tail
     readme = (RB / "README.md").read_text()
-    step1 = readme[readme.index("## Step 1"):readme.index("## Step 2")]
+    step1 = readme[readme.index("## Step 1:"):readme.index("## Step 2")]  # step 1 itself, not step 1a before it
     assert "sudo bash runbook/00-safeguard.sh" in step1.split("sudo reboot", 1)[1]
 
 
@@ -404,13 +410,15 @@ def _keyring_env(sandbox, content: bytes) -> dict:
 
 def test_driver_step_dies_on_a_keyring_with_the_wrong_hash(sandbox):
     (sandbox["tmp"] / "state").mkdir()
-    r = run("01-driver.sh", env=_keyring_env(sandbox, b"not the keyring"))
+    env = _keyring_env(sandbox, b"not the keyring")
+    _stub(sandbox["bin"], "uname", f'if [ "$1" = -r ]; then echo {KVER}; else /usr/bin/uname "$@"; fi')  # a tested kernel
+    r = run("01-driver.sh", env=env)
     assert r.returncode != 0
     assert "sha256" in r.stderr and "refusing to install" in r.stderr
     assert "dpkg -i" not in calls(sandbox) and "nvidia-open" not in calls(sandbox)
 
 
-KVER = "6.14.0-1021-gcp"  # a Google Cloud Ubuntu kernel name, for the stub uname
+KVER = V["GCS_KERNEL_VERSION"]  # the pinned Google Cloud Ubuntu kernel (D-28), for the stub uname
 
 
 def _dkms(sandbox, status: str) -> None:
@@ -699,3 +707,294 @@ def test_make_runbook_check_runs_the_script():
     mk = (ROOT / "Makefile").read_text()
     m = re.search(r"^runbook-check:.*\n((?:\t.*\n)+)", mk, re.MULTILINE)
     assert m and "bash runbook/runbook-check.sh" in m.group(1)
+
+
+# ---- L-25: the kernel is pinned (D-28); step 1 checks it, step 1a sets it ----------------------------------------
+
+PINNED_K = V["GCS_KERNEL_VERSION"]
+IMAGE_K = "7.0.0-1021-gcp"  # what ubuntu-2404-lts-amd64 booted on 2026-12-10
+GRUB_LINE = f'GRUB_DEFAULT="Advanced options for Ubuntu>Ubuntu, with Linux {PINNED_K}"'
+
+
+def _dpkg_state(sandbox, packages: dict[str, str]) -> None:
+    """Stub `dpkg-query -W`: PACKAGES maps a name to its dpkg status (installed, half-configured, ...). It answers
+    the ${Version} query for a package it knows, and the ${db:Status-Status} [${Package}] queries with globs."""
+    table = "\n".join(f"{name} {status}" for name, status in packages.items())
+    _stub(sandbox["bin"], "dpkg-query", f'''table="{table}"
+fmt=""; pats=()
+while [ $# -gt 0 ]; do case "$1" in -W) ;; -f) fmt="$2"; shift ;; -f*) fmt="${{1#-f}}" ;; *) pats+=("$1") ;; esac; shift; done
+found=0
+for pat in "${{pats[@]}}"; do
+  while read -r name status; do
+    [ -n "$name" ] || continue
+    case "$name" in $pat)
+      found=1
+      case "$fmt" in
+        *Package*) printf '%s %s\\n' "$status" "$name" ;;
+        *Status*) printf '%s' "$status" ;;
+        *Version*) printf '1.0' ;;
+      esac ;;
+    esac
+  done <<< "$table"
+done
+[ "$found" -eq 1 ]''')
+
+
+def _uname(sandbox, kver: str) -> None:
+    _stub(sandbox["bin"], "uname", f'if [ "$1" = -r ]; then echo {kver}; else /usr/bin/uname "$@"; fi')
+
+
+THE_DAY = {  # the third session's package state after the failed step 1 (step1.log, fix-kernel.log)
+    "nvidia-open": "half-configured", "nvidia-driver-open": "half-configured", "nvidia-dkms-open": "half-configured",
+    "linux-gcp": "installed", "linux-image-gcp": "installed", "linux-headers-gcp": "installed",
+    "linux-headers-7.0.0-1021-gcp": "installed", "linux-gcp-7.0-headers-7.0.0-1021": "installed",
+}
+
+
+def test_the_kernel_is_pinned_in_versions_env():
+    assert V["GCS_KERNEL_VERSION"] == "6.8.0-1077-gcp" and V["GCS_KERNEL_SERIES"] == "6.8"
+    assert V["GCS_KERNEL_VERSION"].startswith(V["GCS_KERNEL_SERIES"] + ".")
+    env = (RB / "versions.env").read_text()
+    assert "D-28" in env and "L-25" in env
+    assert "and the kernel (both come from" not in env  # the old "not pinned" note is gone
+
+
+@pytest.mark.parametrize("kver", [IMAGE_K, "6.14.0-1021-gcp", "6.80.0-1-gcp", "6.9.0-1001-gcp"])
+def test_driver_step_refuses_a_kernel_outside_the_tested_series(kver, sandbox):
+    """L-25: a real run of step 1 on the day's image kernel stops before it installs anything, and names step 1a."""
+    env = _keyring_env(sandbox, b"fake keyring")
+    _uname(sandbox, kver)
+    r = run("01-driver.sh", env=env)
+    assert r.returncode != 0
+    assert f"running kernel is {kver}" in r.stderr and f"outside the {V['GCS_KERNEL_SERIES']} series" in r.stderr
+    assert "runbook/01a-kernel.sh" in r.stderr, r.stderr
+    assert calls(sandbox) == "", calls(sandbox)  # no apt-get, no curl, no dpkg
+
+
+@pytest.mark.parametrize("pkg", ["linux-headers-7.0.0-1021-gcp", "linux-gcp-7.0-headers-7.0.0-1021",
+                                 "linux-headers-6.80.0-1-gcp"])  # 6.80 is not the 6.8 series
+def test_driver_step_refuses_headers_of_a_kernel_outside_the_series(pkg, sandbox):
+    """DKMS builds the module for every kernel that has headers; one failed build fails the whole driver install."""
+    env = _keyring_env(sandbox, b"fake keyring")
+    _uname(sandbox, PINNED_K)
+    _dpkg_state(sandbox, {pkg: "installed", f"linux-headers-{PINNED_K}": "installed", "linux-headers-gcp": "installed"})
+    r = run("01-driver.sh", env=env)
+    assert r.returncode != 0
+    assert "headers outside the 6.8 series" in r.stderr and pkg in r.stderr and "01a-kernel.sh" in r.stderr, r.stderr
+    assert "linux-headers-gcp" not in r.stderr  # a meta package carries no kernel of its own
+    assert calls(sandbox) == ""
+
+
+def test_driver_step_goes_on_with_only_headers_of_the_tested_series(sandbox):
+    """Step 1 after step 1a: the pinned kernel's headers (and another 6.8 kernel's, and the meta) do not stop it."""
+    import hashlib
+    (sandbox["tmp"] / "state").mkdir()
+    env = dict(_keyring_env(sandbox, b"fake keyring"), GCS_CUDA_KEYRING_SHA256=hashlib.sha256(b"fake keyring").hexdigest())
+    _dkms(sandbox, f"nvidia/{V['GCS_DRIVER_VERSION']}, {KVER}, x86_64: installed\\n")
+    _dpkg_state(sandbox, {f"linux-headers-{KVER}": "installed", "linux-gcp-headers-6.8.0-1077": "installed",
+                          "linux-headers-6.8.0-1080-gcp": "installed", "linux-headers-gcp": "installed"})
+    r = run("01-driver.sh", env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert f"kernel {KVER} is in the tested {V['GCS_KERNEL_SERIES']} series" in r.stdout and "REBOOT REQUIRED" in r.stdout
+
+
+def test_driver_step_dry_run_says_a_real_run_would_stop_on_the_image_kernel(sandbox):
+    _uname(sandbox, IMAGE_K)
+    r = run("01-driver.sh", "--dry-run", env=sandbox["env"])
+    assert r.returncode == 0, r.stderr
+    assert f"running kernel is {IMAGE_K}" in r.stdout and "A real run stops here" in r.stdout
+    assert "01a-kernel.sh" in r.stdout and mutating_calls(sandbox) == []
+
+
+def test_driver_step_does_not_take_an_nvidia_smi_error_for_a_driver_version(sandbox):
+    """The third session's step 1b printed 'found NVIDIA driver NVIDIA-SMI has failed ...': nvidia-smi writes that
+    error to stdout. Only a version-shaped answer is a driver."""
+    _stub(sandbox["bin"], "nvidia-smi", 'echo "NVIDIA-SMI has failed because it couldn\'t communicate with the NVIDIA '
+                                        'driver. Make sure that the latest NVIDIA driver is installed and running."; exit 9')
+    r = run("01-driver.sh", "--dry-run", env=sandbox["env"])
+    assert r.returncode == 0
+    assert "no NVIDIA driver loaded" in r.stdout and "found NVIDIA driver NVIDIA-SMI" not in r.stdout
+
+
+def _kernel_env(sandbox, kver: str, packages: dict[str, str], grub_cfg: str | None = None) -> dict:
+    env = _fake_root(sandbox)
+    _uname(sandbox, kver)
+    _dpkg_state(sandbox, packages)
+    _stub(sandbox["bin"], "apt-cache", f'echo "apt-cache $*" >> "{sandbox["log"]}"; exit 0')
+    _stub(sandbox["bin"], "update-grub", f'echo "update-grub $*" >> "{sandbox["log"]}"')
+    (sandbox["tmp"] / "apt.conf.d").mkdir(exist_ok=True)
+    grub_d = sandbox["tmp"] / "grub.d"
+    grub_d.mkdir(exist_ok=True)
+    cfg = sandbox["tmp"] / "grub.cfg"
+    cfg.write_text(grub_cfg if grub_cfg is not None else
+                   f"\tmenuentry 'Ubuntu, with Linux {PINNED_K}' --class ubuntu {{\n"
+                   f"\tmenuentry 'Ubuntu, with Linux {IMAGE_K}' --class ubuntu {{\n")
+    return dict(env, GCS_GRUB_D_DIR=str(grub_d), GCS_GRUB_CFG=str(cfg))
+
+
+def _apt_lines(sandbox) -> list[str]:
+    return [ln for ln in calls(sandbox).splitlines() if ln.startswith(("apt-get", "apt-mark", "update-grub"))]
+
+
+def test_kernel_step_on_the_days_package_state_runs_the_commands_that_worked(sandbox):
+    """The third session's fix, as a script: purge the half-installed driver, install the pinned kernel, hold only
+    linux-image-gcp, purge the metas and the 7.0 headers by the names dpkg reports, point GRUB at the pinned kernel."""
+    env = _kernel_env(sandbox, IMAGE_K, THE_DAY)
+    r = run("01a-kernel.sh", env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert _apt_lines(sandbox) == [
+        "apt-get update",
+        "apt-get -y purge nvidia-open nvidia-driver-open nvidia-dkms-open",
+        f"apt-get install -y --no-install-recommends linux-image-{PINNED_K} linux-modules-{PINNED_K} linux-headers-{PINNED_K}",
+        "apt-mark hold linux-image-gcp",
+        "apt-get -y purge linux-gcp linux-gcp-7.0-headers-7.0.0-1021 linux-headers-7.0.0-1021-gcp linux-headers-gcp",
+        "update-grub ",
+    ], calls(sandbox)
+    assert f"apt-cache show linux-image-{PINNED_K}" in calls(sandbox)
+    assert (sandbox["tmp"] / "grub.d" / "99-gcs-kernel.cfg").read_text() == GRUB_LINE + "\n"
+    assert "REBOOT REQUIRED" in r.stdout and "00-safeguard.sh" in r.stdout and f"uname -r prints {PINNED_K}" in r.stdout
+
+
+def test_kernel_step_never_names_a_package_dpkg_does_not_report(sandbox):
+    """The hand fix's purge named linux-gcp-headers-7.0.0-1021, which does not exist: apt refused the whole line."""
+    env = _kernel_env(sandbox, IMAGE_K, THE_DAY)
+    run("01a-kernel.sh", env=env)
+    named = set()
+    for ln in _apt_lines(sandbox):
+        if ln.startswith("apt-get -y purge "):
+            named |= set(ln.split()[3:])
+    assert named and named <= set(THE_DAY), named - set(THE_DAY)
+    assert "linux-gcp-headers-7.0.0-1021" not in calls(sandbox)
+
+
+def test_kernel_step_holds_only_the_image_kernel_meta_package(sandbox):
+    """The hand fix held linux-headers-gcp and linux-gcp too, and had to unhold them to purge them."""
+    run("01a-kernel.sh", env=_kernel_env(sandbox, IMAGE_K, THE_DAY))
+    holds = [ln for ln in calls(sandbox).splitlines() if ln.startswith("apt-mark")]
+    assert holds == ["apt-mark hold linux-image-gcp"], holds
+    lines = _apt_lines(sandbox)
+    assert lines.index("apt-mark hold linux-image-gcp") < next(i for i, x in enumerate(lines) if "linux-headers-gcp" in x)
+
+
+def test_kernel_step_installs_before_it_purges_any_kernel_package(sandbox):
+    run("01a-kernel.sh", env=_kernel_env(sandbox, IMAGE_K, THE_DAY))
+    lines = _apt_lines(sandbox)
+    install = next(i for i, x in enumerate(lines) if x.startswith("apt-get install"))
+    assert all(i > install for i, x in enumerate(lines) if x.startswith("apt-get -y purge") and "linux-" in x)
+
+
+def test_kernel_step_purges_nothing_that_is_not_there(sandbox):
+    """A fresh image after a step 1 that never ran: no driver to purge, only the image's metas and headers."""
+    fresh = {k: v for k, v in THE_DAY.items() if not k.startswith("nvidia-")}
+    fresh["nvidia-open"] = "not-installed"
+    fresh["nvidia-driver-open"] = "config-files"  # removed, only its config left: nothing to build, not named
+    run("01a-kernel.sh", env=_kernel_env(sandbox, IMAGE_K, fresh))
+    assert not any("nvidia" in ln for ln in _apt_lines(sandbox)), _apt_lines(sandbox)
+
+
+def test_kernel_step_keeps_the_pinned_kernels_own_headers(sandbox):
+    state = dict(THE_DAY, **{f"linux-headers-{PINNED_K}": "installed", "linux-gcp-headers-6.8.0-1077": "installed",
+                             "linux-headers-6.8.0-1080-gcp": "installed"})
+    run("01a-kernel.sh", env=_kernel_env(sandbox, IMAGE_K, state))
+    purge = next(ln for ln in _apt_lines(sandbox) if ln.startswith("apt-get -y purge linux-")).split()
+    assert f"linux-headers-{PINNED_K}" not in purge and "linux-gcp-headers-6.8.0-1077" not in purge
+    assert "linux-headers-6.8.0-1080-gcp" in purge  # another 6.8 kernel's headers go too: one kernel, one build
+
+
+def test_kernel_step_is_idempotent_once_the_pinned_kernel_runs(sandbox):
+    done = {f"linux-headers-{PINNED_K}": "installed", "linux-gcp-headers-6.8.0-1077": "installed",
+            "linux-image-gcp": "installed", "linux-headers-7.0.0-1021-gcp": "config-files"}
+    env = _kernel_env(sandbox, PINNED_K, done)
+    (sandbox["tmp"] / "grub.d" / "99-gcs-kernel.cfg").write_text(GRUB_LINE + "\n")
+    r = run("01a-kernel.sh", env=env)
+    assert r.returncode == 0 and "nothing to do" in r.stdout, r.stdout + r.stderr
+    assert calls(sandbox) == ""
+
+
+@pytest.mark.parametrize("why", ["other headers", "no grub drop-in", "another kernel"])
+def test_kernel_step_is_not_skipped_while_anything_is_left_to_do(why, sandbox):
+    done = {f"linux-headers-{PINNED_K}": "installed"}
+    kver = PINNED_K
+    if why == "other headers":
+        done["linux-headers-7.0.0-1021-gcp"] = "installed"
+    if why == "another kernel":
+        kver = "6.8.0-1080-gcp"
+    env = _kernel_env(sandbox, kver, done)
+    if why != "no grub drop-in":
+        (sandbox["tmp"] / "grub.d" / "99-gcs-kernel.cfg").write_text(GRUB_LINE + "\n")
+    r = run("01a-kernel.sh", env=env)
+    assert r.returncode == 0 and "nothing to do" not in r.stdout, why
+    assert "update-grub" in calls(sandbox), why
+
+
+def test_kernel_step_stops_before_the_reboot_without_a_grub_entry(sandbox):
+    env = _kernel_env(sandbox, IMAGE_K, THE_DAY, grub_cfg=f"\tmenuentry 'Ubuntu, with Linux {IMAGE_K}' {{\n")
+    r = run("01a-kernel.sh", env=env)
+    assert r.returncode != 0
+    assert f"no menu entry for {PINNED_K}" in r.stderr and "do not reboot" in r.stderr
+    assert "REBOOT REQUIRED" not in r.stdout
+
+
+def test_kernel_step_stops_when_the_archive_no_longer_has_the_pinned_kernel(sandbox):
+    env = _kernel_env(sandbox, IMAGE_K, THE_DAY)
+    _stub(sandbox["bin"], "apt-cache", f'echo "apt-cache $*" >> "{sandbox["log"]}"; exit 100')
+    r = run("01a-kernel.sh", env=env)
+    assert r.returncode != 0
+    assert f"linux-image-{PINNED_K} is not in the Ubuntu archive" in r.stderr and "D-28" in r.stderr
+    assert not any(ln.startswith(("apt-get install", "apt-get -y purge", "apt-mark")) for ln in _apt_lines(sandbox))
+
+
+def test_kernel_step_dry_run_prints_the_install_hold_purge_and_grub(sandbox):
+    _uname(sandbox, IMAGE_K)
+    _dpkg_state(sandbox, THE_DAY)
+    env = dict(sandbox["env"], GCS_GRUB_D_DIR=str(sandbox["tmp"] / "grub.d"))
+    r = run("01a-kernel.sh", "--dry-run", env=env)
+    assert r.returncode == 0, r.stderr
+    out = r.stdout
+    for want in ((f"+ apt-get install -y --no-install-recommends linux-image-{PINNED_K} linux-modules-{PINNED_K} "
+                  f"linux-headers-{PINNED_K}"), "+ apt-mark hold linux-image-gcp",
+                 ("+ apt-get -y purge linux-gcp linux-gcp-7.0-headers-7.0.0-1021 linux-headers-7.0.0-1021-gcp "
+                  "linux-headers-gcp"), f"99-gcs-kernel.cfg (mode 0644): {GRUB_LINE}", "+ update-grub"):
+        assert want in out, want
+    assert mutating_calls(sandbox) == [] and not (sandbox["tmp"] / "grub.d" / "99-gcs-kernel.cfg").exists()
+
+
+def test_the_readme_runs_step_1a_before_step_1_with_a_reboot_and_step_0():
+    readme = (RB / "README.md").read_text()
+    a = readme.index("## Step 1a")
+    one = readme.index("## Step 1:")
+    assert readme.index("## Step 0") < a < one
+    step1a = readme[a:one]
+    assert "sudo bash runbook/01a-kernel.sh" in step1a
+    after = step1a.split("sudo reboot", 1)[1]
+    assert "sudo bash runbook/00-safeguard.sh" in after
+    assert f"`uname -r`. Expected: `{PINNED_K}`" in step1a
+    assert "D-28" in step1a and "L-25" in step1a and "7.0.0-1021-gcp" in step1a
+    step1 = readme[one:readme.index("## Step 2")]
+    assert "01a-kernel.sh" in step1 and f"{V['GCS_KERNEL_SERIES']} series" in step1
+    budget = readme[readme.index("**Session time budget"):readme.index("**Cost:**")]
+    assert "Step 1a" in budget
+
+
+def test_make_runbook_dry_run_runs_step_1a_before_step_1(sandbox):
+    mk = (ROOT / "Makefile").read_text()
+    m = re.search(r"^runbook-dry-run:.*\n((?:\t.*\n)+)", mk, re.MULTILINE)
+    body = m.group(1)
+    assert "runbook/01a-kernel.sh" in body and body.index("01a-kernel.sh") < body.index("01-driver.sh")
+    # the real make, every other tool a stub (the sandbox PATH); the dry run must call none of them
+    r = subprocess.run(["/usr/bin/make", "-s", "runbook-dry-run"], cwd=ROOT, capture_output=True, text=True,
+                       timeout=180, check=False,
+                       env=dict(sandbox["env"], **{k: os.environ[k] for k in ("DEVELOPER_DIR",) if k in os.environ}))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert r.stdout.index("running kernel") < r.stdout.index("no NVIDIA driver loaded")  # 1a's output, then 1's
+    assert mutating_calls(sandbox) == []
+
+
+def test_the_kernel_change_is_a_lesson_and_a_decision():
+    lessons = " ".join((ROOT / "docs" / "lessons.md").read_text().split("## L-25")[1].split("\n## ")[0].split())
+    for text in ("7.0.0-1021-gcp", "6.8.0-1077-gcp", "dma_buf_move_notify", "linux-gcp-headers-7.0.0-1021",
+                 "linux-headers-gcp", "without a review", "01a-kernel.sh"):
+        assert text in lessons, text
+    decisions = (ROOT / "docs" / "decisions.md").read_text()
+    d28 = decisions.split("## D-28")[1].split("\n## ")[0]
+    assert "6.8.0-1077-gcp" in d28 and "Strongest argument against" in d28 and "Reopen if" in d28

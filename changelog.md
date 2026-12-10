@@ -135,6 +135,8 @@
   key push waits up to 3 min for RUNNING with an external IP. README: an empty GUARD_LOG is never GUARD-ABORTED, the
   firewall update cites the owner's approval and limits, "was not found" after the watch or the cap. The owner's four
   answers of 2026-12-09 are recorded in RUN-STATE.
+- 2026-12-10: third paid session (owner's go of 2026-12-10T03:30Z) landed: `results/real-vm/realvm-gcp-g2-standard-4-20261210T084152Z`, `make land-vm` PASS, $0.75 (repo total $3.91 of $10). Step 1 failed on the image's 7.0.0-1021-gcp kernel and was fixed mid-session, without a review, by moving to 6.8.0-1077-gcp (README Failures and fixes).
+- 2026-12-10: the kernel is pinned (D-28, L-25): `GCS_KERNEL_VERSION=6.8.0-1077-gcp`; new step 1a `runbook/01a-kernel.sh` installs it, purges other kernels' headers by the names dpkg reports, holds only `linux-image-gcp` and points GRUB at it; step 1 refuses a kernel outside the 6.8 series or headers of one. Needs a fresh review before another session.
 
 ## [N3.1] Scheduling policies
 

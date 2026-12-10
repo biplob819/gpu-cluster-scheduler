@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Step 1: the NVIDIA driver, by hand, from NVIDIA's CUDA apt repository.
 # Pins the driver with nvidia-driver-pinning-<version>, installs the open kernel modules (nvidia-open), then asks
-# for a reboot. Idempotent: does nothing when the pinned driver is already loaded.
+# for a reboot. Idempotent: does nothing when the pinned driver is already loaded. Runs after step 1a
+# (01a-kernel.sh): it refuses a kernel outside the tested GCS_KERNEL_SERIES, or headers of one (D-28, L-25).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/lib.sh"
@@ -9,6 +10,8 @@ parse_args "$@"
 guards
 
 current="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -n 1 || true)"
+# Only a version is a driver: with no driver loaded, nvidia-smi prints its "has failed" message on stdout (L-25).
+case "$current" in *[!0-9.]*) current="" ;; esac
 if [ "$current" = "$GCS_DRIVER_VERSION" ]; then
   say "NVIDIA driver $current already loaded; nothing to do"
   exit 0
@@ -16,6 +19,30 @@ elif [ -n "$current" ]; then
   say "found NVIDIA driver $current; installing the pinned $GCS_DRIVER_VERSION"
 else
   say "no NVIDIA driver loaded; installing $GCS_DRIVER_VERSION"
+fi
+
+# The kernel, before anything is installed (D-28, L-25): the DKMS module is built for the running kernel and for every
+# kernel with headers installed, and the pinned driver is tested on the GCS_KERNEL_SERIES series only (on 2026-12-10
+# its build failed on the image's 7.0.0-1021-gcp). A dry run says what a real run would refuse, and goes on.
+KVER="$(uname -r)"
+kernel_problem=""
+case "$KVER" in
+  "$GCS_KERNEL_SERIES".*) ;;
+  *) kernel_problem="the running kernel is $KVER, outside the $GCS_KERNEL_SERIES series the pinned driver $GCS_DRIVER_VERSION is tested on" ;;
+esac
+if [ -z "$kernel_problem" ]; then
+  others=""
+  while IFS= read -r pkg; do
+    if [ -n "$pkg" ] && headers_outside_series "$pkg" "$GCS_KERNEL_SERIES"; then others="$others $pkg"; fi
+  done <<< "$(installed_kernel_headers)"
+  [ -z "$others" ] || kernel_problem="kernel headers outside the $GCS_KERNEL_SERIES series are installed:$others (DKMS would build the driver for them too, and one failed build fails the install)"
+fi
+if [ -z "$kernel_problem" ]; then
+  say "kernel $KVER is in the tested $GCS_KERNEL_SERIES series"
+elif [ "$DRY_RUN" -eq 1 ]; then
+  say "WARNING: $kernel_problem. A real run stops here: run step 1a first (sudo bash runbook/01a-kernel.sh), reboot, step 0 (runbook/README.md, step 1a)"
+else
+  die "$kernel_problem. Run step 1a first: sudo bash runbook/01a-kernel.sh, reboot, re-run step 0, then this step (runbook/README.md, step 1a)"
 fi
 
 # Secure Boot would refuse the unsigned DKMS module; stop early rather than after a reboot. mokutil if it answers,
@@ -36,7 +63,6 @@ case "$sb" in
     ;;
 esac
 
-KVER="$(uname -r)"
 write_file "$GCS_APT_CONF_DIR/99gcs-lock-timeout" 0644 'DPkg::Lock::Timeout "600";'
 run apt-get update
 # gcc and make by name: NVIDIA's dkms only Recommends a C compiler, --no-install-recommends skips Recommends, and the

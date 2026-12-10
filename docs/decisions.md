@@ -378,6 +378,20 @@ Inference p95 latency is reported as not evaluable at N2.1. A latency model (ibe
 **Why it loses:** waiting has no bound, and the fallback costs nothing until used: every listed region has the same 4 h cap and a worst case of $2.90, the checks stay exact (each region's own price and zones), and switching is a variable change in one shell, reviewed now rather than improvised on the day. us-west4 ($0.79610514/h, $0.11 disk) and the non-US regions are left out: dearer, or further from the plan, and the owner's go was for a US session.
 **Reopen if:** prices change by more than 20%, a listed region loses G2 or the L4 quota there is refused, or the owner wants a region outside the list (that needs a new decision and the owner's go).
 
+## D-28: The kernel is pinned: 6.8.0-1077-gcp, installed by step 1a, and step 1 refuses any kernel outside the 6.8 series
+
+**Date:** 2026-12-10 · **Decided by:** builder (N5.1), for engineering-manager review, after the third session's step 1 failed on the image's kernel (L-25). No VM, network or credential was used to decide it; the evidence is the session's own logs.
+
+**Context:** D-17 pins every NVIDIA package and every image by digest, and left the kernel to the image family `ubuntu-2404-lts-amd64` on the day. On 2026-12-10 that image booted 7.0.0-1021-gcp (`linux-image-gcp` 7.0.0-1021.23~24.04.1), and the DKMS build of the pinned driver 620.70.10, the newest `nvidia-open` in NVIDIA's ubuntu2404 repository, failed for it (`uvm_dmabuf_test.c:291`, `dma_buf_move_notify` undeclared, `-Werror`). The same driver built and loaded on 6.8.0-1077-gcp (linux-image 6.8.0-1077.85, noble-updates/main) the same day, and steps 2 to 5 ran on it (run `realvm-gcp-g2-standard-4-20261210T084152Z`, run.json `kernel`).
+**Decision:**
+- `runbook/versions.env` pins `GCS_KERNEL_VERSION=6.8.0-1077-gcp` (the kernel the measured session ran on) and `GCS_KERNEL_SERIES=6.8` (the series step 1 accepts).
+- New step 1a, `runbook/01a-kernel.sh`, before step 1: it purges a half-installed driver if a failed step 1 left one; installs `linux-image-`, `linux-modules-` and `linux-headers-6.8.0-1077-gcp` with `--no-install-recommends`; holds `linux-image-gcp` only; purges the `linux-gcp` and `linux-headers-gcp` metas and every headers package that is not the pinned kernel's own, naming only packages dpkg reports as present; writes `GRUB_DEFAULT="Advanced options for Ubuntu>Ubuntu, with Linux 6.8.0-1077-gcp"` to `/etc/default/grub.d/99-gcs-kernel.cfg`; runs `update-grub` and checks the entry is in `/boot/grub/grub.cfg`; then asks for the reboot and step 0. These are the commands that worked in the third session, with its two faults removed (L-25).
+- Step 1 refuses, before any install, a running kernel outside the 6.8 series and installed headers of a kernel outside it, and names step 1a.
+- The image's own kernel (7.0.0-1021-gcp on the day) stays installed as a GRUB entry; only its headers go, so DKMS builds for the pinned kernel alone.
+**Strongest argument against:** pin the image instead (`--image=ubuntu-2404-noble-amd64-v2026...` with a 6.8 kernel), which needs no extra step and no extra reboot.
+**Why it loses:** an image version in `ubuntu-os-cloud` can be deprecated and removed after newer ones arrive (not checked for this image), so a pinned image may be gone by the next session; and the launch line is shared with the retry, the guard and four rounds of review; changing it reopens all of them. A pinned kernel package is installed on the reviewed image, costs one extra reboot and is checked by step 1 whatever the image does next. A newer driver is not an option: 620.70.10 is the newest in NVIDIA's repository.
+**Reopen if:** `linux-image-6.8.0-1077-gcp` leaves the Ubuntu archive (step 1a then stops with that message), NVIDIA publishes a driver that builds on the 7.0 GCP kernel, the CUDA pins move, or the owner wants the session on the image's own kernel.
+
 ## Owner-written decisions
 
 The owner writes these entries in the owner's own words, once the evidence exists. Build sessions leave them alone and never draft them.

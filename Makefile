@@ -118,7 +118,9 @@ runbook-check:
 	bash runbook/runbook-check.sh
 
 runbook-dry-run:
-	for s in runbook/0*.sh runbook/runbook-check.sh; do bash $$s --dry-run || exit 1; done
+	for s in runbook/00-safeguard.sh runbook/01a-kernel.sh runbook/01-driver.sh runbook/02-cuda.sh \
+	  runbook/03-container-toolkit.sh runbook/04-dcgm-exporter.sh runbook/05-workloads.sh runbook/runbook-check.sh; do \
+	  bash $$s --dry-run || exit 1; done
 
 realvm-compare:
 	$(PY) -m gcs.realvm compare --run $(RUN)

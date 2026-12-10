@@ -42,6 +42,7 @@ Iowa (us-central1) as the region it shows first.
 | Step | Minutes |
 | --- | --- |
 | Launch, log in, copy the repo, step 0 | 10 |
+| Step 1a pinned kernel + reboot + step 0 | 10 |
 | Step 1 driver + reboot + verify | 20 |
 | Step 2 CUDA toolkit + samples | 20 |
 | Step 3 Docker + container toolkit | 10 |
@@ -49,7 +50,7 @@ Iowa (us-central1) as the region it shows first.
 | Step 5 prepare (uv, image pulls: vLLM is the big one, model) | 20 |
 | Step 5 measured session (2 + 8 + 1 + about 2 + 8 + 1 min) | 22 |
 | Step 6 copy back, step 7 teardown | 10 |
-| Total | about 2 h, budget 2.5 h |
+| Total | about 2 h 10 min, budget 2.5 h |
 
 **Cost:** $0.7068 + $0.0137 + $0.005 = **$0.7255/h** all in. About 2.5 h x $0.7255 = **about $1.81**. Google Cloud
 itself deletes the VM, and its auto-delete boot disk with it, 4 h after the VM started running (`--max-run-duration=4h`
@@ -634,6 +635,45 @@ Verify:
   at or before the deadline, and `MODE=poweroff`. Re-running prints "auto-shutdown already scheduled ... not
   extended".
 
+## Step 1a: the pinned kernel 6.8.0-1077-gcp (before step 1)
+
+```
+sudo bash runbook/01a-kernel.sh
+sudo reboot
+```
+After reconnecting, **re-run step 0 first**, with the same evidence command as in step 0 (the reboot cleared the
+scheduled power-off; the deadline does not move):
+```
+cd gcs && sudo bash runbook/00-safeguard.sh
+```
+Why (D-28, L-25): the image family boots whatever kernel Canonical last published. On 2026-12-10 that was
+`7.0.0-1021-gcp`, and the pinned driver's DKMS module does not build for it (`nvidia-uvm/uvm_dmabuf_test.c:291`,
+`dma_buf_move_notify` undeclared); 620.70.10 is the newest `nvidia-open` in NVIDIA's repository. The driver built and
+ran on `6.8.0-1077-gcp` the same day, so that kernel is pinned in `versions.env` (`GCS_KERNEL_VERSION`,
+`GCS_KERNEL_SERIES=6.8`). The script:
+- purges a half-installed driver (`nvidia-open`, `nvidia-driver-open`, `nvidia-dkms-open`) if a failed step 1 left
+  one, naming only the packages dpkg reports;
+- installs `linux-image-6.8.0-1077-gcp`, `linux-modules-6.8.0-1077-gcp` and `linux-headers-6.8.0-1077-gcp` with
+  `--no-install-recommends` (it stops first if the archive no longer has the image package);
+- holds `linux-image-gcp` (`apt-mark hold`), so no newer image kernel arrives mid-session, and nothing else;
+- purges the `linux-gcp` and `linux-headers-gcp` meta packages and every other kernel's headers (on the day
+  `linux-headers-7.0.0-1021-gcp` and `linux-gcp-7.0-headers-7.0.0-1021`), so DKMS builds for the pinned kernel only;
+  the image's own kernel stays installed as a second GRUB entry;
+- writes `GRUB_DEFAULT="Advanced options for Ubuntu>Ubuntu, with Linux 6.8.0-1077-gcp"` to
+  `/etc/default/grub.d/99-gcs-kernel.cfg`, runs `update-grub` and checks `/boot/grub/grub.cfg` has that entry before
+  it says REBOOT REQUIRED.
+Re-run on the pinned kernel with nothing left to change, it says "nothing to do". If the VM already boots a 6.8
+kernel, run it anyway: the pin is the kernel the session was measured on.
+
+Verify (after the reboot and step 0):
+- `uname -r`. Expected: `6.8.0-1077-gcp`.
+- `cat /etc/default/grub.d/99-gcs-kernel.cfg`. Expected:
+  `GRUB_DEFAULT="Advanced options for Ubuntu>Ubuntu, with Linux 6.8.0-1077-gcp"`.
+- `dpkg-query -W -f='${db:Status-Status} ${Package}\n' 'linux-headers-*' 'linux-*-headers-*' | grep '^installed'`.
+  Expected: exactly `installed linux-gcp-headers-6.8.0-1077` and `installed linux-headers-6.8.0-1077-gcp` (the
+  package names apt installed on 2026-12-10; this line itself has not been run on a VM yet, L-18).
+- `apt-mark showhold`. Expected: `linux-image-gcp`.
+
 ## Step 1: NVIDIA driver 620.70.10 (open kernel modules)
 
 ```
@@ -647,6 +687,11 @@ cd gcs && sudo bash runbook/00-safeguard.sh
 Run it with the same evidence command as in step 0, so the second run is appended to `~/step0-safeguard.txt` too.
 Expected: "deadline from /var/lib/gcs-runbook/deadline: ... not moved" and "auto-shutdown in N min", N being the
 time left, not 240.
+
+Before it installs anything, the script checks the kernel (D-28): it stops if the running kernel is outside the
+6.8 series (`uname -r`), or if headers of a kernel outside it are installed (DKMS builds the module for every kernel
+that has headers, and one failed build fails the install). Then run step 1a first
+(`sudo bash runbook/01a-kernel.sh`). A dry run prints the same warning and goes on.
 
 If the script stops on "Secure Boot is enabled", the VM was created with Secure Boot on: delete it (step 7) and launch
 again without `--shielded-secure-boot` (Launch).
@@ -854,7 +899,7 @@ The third ran every step and landed.
 | --- | --- | --- |
 | Launch and retry (2026-12-08, us-central1-b) | A hand-made retry loop created `gcs-n51` at 21:54:34Z while the orchestrating session was blocked on an open question to the owner. Nobody ran step 0; the 4 h cap deleted the VM at 01:54:29Z. About $2.90, `realvm-gcp-g2-standard-4-20261208T215434Z-nolanding`. | `runbook/retry-create.sh` with the 20-minute idle guard `runbook/idle-guard.sh`, reviewed four times before use; the no-question rule (L-19 to L-23). |
 | Retry, then the idle guard (2026-12-09, us-west1-c) | `retry-create.sh` worked as designed: capacity in round 11, `CREATED` at 18:32:48Z (creationTimestamp), `LAUNCH-CHECK-OK`, `KEY-PUSH`, `GUARD-START` at 18:33:34Z. The orchestrating session had itself opened a question widget about another repo at about 17:50Z, against the owner's condition, and was blocked until about 03:20Z on 2026-12-10. Nobody copied the repo or ran step 0. The guard found no marker after 20 min and deleted the VM with its disk (delete 18:53:46Z to 18:54:41Z, `IDLE-DELETED`, `GUARD-EXIT code=4`). $0.26, `realvm-gcp-g2-standard-4-20261209T183248Z-nolanding`. | The guard bounded the loss ($0.26, not $2.90). New `runbook/question-check.sh`: the orchestrator runs it before any question widget and asks in plain text while it says `QUESTION-FREE` (L-24). No change to the create, guard or delete logic. |
-| Step 1, driver (2026-12-10, us-central1-a) | The `ubuntu-2404-lts-amd64` image of the day booted kernel `7.0.0-1021-gcp` (`linux-image-gcp` 7.0.0-1021.23~24.04.1). `01-driver.sh` installed the pinned driver, and the DKMS build of nvidia 620.70.10 for that kernel failed: `nvidia-uvm/uvm_dmabuf_test.c:291`, implicit declaration of `dma_buf_move_notify` (`-Werror`); dpkg left `nvidia-dkms-open`, `nvidia-driver-open` and `nvidia-open` unconfigured. 620.70.10 is the newest `nvidia-open` in NVIDIA's ubuntu2404 repository, so no newer pinned driver was there to try. The step's own dkms check stopped it before the reboot, as designed (L-17). | **Fixed mid-session by the orchestrating session, without a review**, a deviation from the runbook as reviewed: a script on the VM (purge the three half-installed nvidia packages; install `linux-image-6.8.0-1077-gcp`, `linux-modules-6.8.0-1077-gcp` and `linux-headers-6.8.0-1077-gcp` with `--no-install-recommends`; `apt-mark hold linux-image-gcp linux-headers-gcp linux-gcp`; a GRUB drop-in `/etc/default/grub.d/99-gcs-kernel.cfg` with `GRUB_DEFAULT="Advanced options for Ubuntu>Ubuntu, with Linux 6.8.0-1077-gcp"`; `update-grub`). Its line that purged the 7.0 headers named a package that does not exist (`linux-gcp-headers-7.0.0-1021`; the real one is `linux-gcp-7.0-headers-7.0.0-1021`), so apt purged nothing; by hand the session then unheld and purged `linux-gcp`, `linux-headers-gcp`, `linux-headers-7.0.0-1021-gcp` and `linux-gcp-7.0-headers-7.0.0-1021`, so DKMS would build for 6.8 only. Reboot into 6.8.0-1077-gcp, step 0 again (deadline not moved), step 1 OK (module installed for 6.8.0-1077-gcp), reboot, step 0 again, verify: `NVIDIA L4, 620.70.10, 23034 MiB`, Open Kernel Module 620.70.10. Steps 2 to 5 then ran unchanged. run.json records `kernel: 6.8.0-1077-gcp`. About 20 min of the session (08:16Z to 08:35Z). Follow-up: the runbook itself is changed so the next session needs no hand fix (a separate commit, tests first; it needs a fresh review before any further session). |
+| Step 1, driver (2026-12-10, us-central1-a) | The `ubuntu-2404-lts-amd64` image of the day booted kernel `7.0.0-1021-gcp` (`linux-image-gcp` 7.0.0-1021.23~24.04.1). `01-driver.sh` installed the pinned driver, and the DKMS build of nvidia 620.70.10 for that kernel failed: `nvidia-uvm/uvm_dmabuf_test.c:291`, implicit declaration of `dma_buf_move_notify` (`-Werror`); dpkg left `nvidia-dkms-open`, `nvidia-driver-open` and `nvidia-open` unconfigured. 620.70.10 is the newest `nvidia-open` in NVIDIA's ubuntu2404 repository, so no newer pinned driver was there to try. The step's own dkms check stopped it before the reboot, as designed (L-17). | **Fixed mid-session by the orchestrating session, without a review**, a deviation from the runbook as reviewed: a script on the VM (purge the three half-installed nvidia packages; install `linux-image-6.8.0-1077-gcp`, `linux-modules-6.8.0-1077-gcp` and `linux-headers-6.8.0-1077-gcp` with `--no-install-recommends`; `apt-mark hold linux-image-gcp linux-headers-gcp linux-gcp`; a GRUB drop-in `/etc/default/grub.d/99-gcs-kernel.cfg` with `GRUB_DEFAULT="Advanced options for Ubuntu>Ubuntu, with Linux 6.8.0-1077-gcp"`; `update-grub`). Its line that purged the 7.0 headers named a package that does not exist (`linux-gcp-headers-7.0.0-1021`; the real one is `linux-gcp-7.0-headers-7.0.0-1021`), so apt purged nothing; by hand the session then unheld and purged `linux-gcp`, `linux-headers-gcp`, `linux-headers-7.0.0-1021-gcp` and `linux-gcp-7.0-headers-7.0.0-1021`, so DKMS would build for 6.8 only. Reboot into 6.8.0-1077-gcp, step 0 again (deadline not moved), step 1 OK (module installed for 6.8.0-1077-gcp), reboot, step 0 again, verify: `NVIDIA L4, 620.70.10, 23034 MiB`, Open Kernel Module 620.70.10. Steps 2 to 5 then ran unchanged. run.json records `kernel: 6.8.0-1077-gcp`. About 20 min of the session (08:16Z to 08:35Z). Runbook change after the session (tests first; not yet reviewed, and a fresh review is needed before any further session): the kernel is pinned (`GCS_KERNEL_VERSION=6.8.0-1077-gcp`, D-28); step 1 refuses a kernel outside the 6.8 series or headers of one; the new step 1a (`runbook/01a-kernel.sh`) runs the commands that worked, with the two faults removed (it purges only packages dpkg reports, and holds only `linux-image-gcp`) (L-25). |
 
 ## What the comparison says, and what it cannot
 
