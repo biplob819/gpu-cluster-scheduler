@@ -148,7 +148,7 @@ story:
     - metric: Inference p95 latency (median, simulated GPUs, synthetic service times)
       before: "29738.175 ms (default kube-scheduler)"
       after: "548.1 ms (quota-preempt)"
-      change: Kueue team quotas with priorities and preemption kept the inference services placed; no inference job was evicted.
+      change: Kueue team quotas with priorities and preemption kept the inference services placed; no inference job was evicted. Gang, without preemption, got the same p95.
       url: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/results/comparisons/policies-synthetic-v1-seed42.json
     - metric: Cost of a paid session lost unused
       before: "$2.90 (VM left to the 4 h cloud cap)"
@@ -184,7 +184,7 @@ story:
       now: Every expected vendor string is read from the vendor's source at the pinned version and cited with file and line.
       url: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/docs/lessons.md
     - lesson: "Two paid sessions were lost unused: each time the VM came up while no one was attending it, so nothing ran on it. The cloud's 4 h cap deleted the first ($2.90); an idle guard deleted the second ($0.26)."
-      now: An idle guard deletes a VM that has not started the runbook's first step within 20 minutes, and nothing that would leave the VM unattended is started while a paid retry runs; a read-only check runs first.
+      now: An idle guard deletes a VM that has not started the runbook's first step within 20 minutes, and nothing that would leave the VM unattended is started while a paid retry runs; first, a read-only check looks at whether a paid retry or the idle guard is running.
       url: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/docs/lessons.md
     - lesson: Every NVIDIA package was pinned but the kernel was not, and the image's newer kernel broke the pinned driver's build mid-session.
       now: The kernel is a pin too, installed by its own step and checked before the driver step.

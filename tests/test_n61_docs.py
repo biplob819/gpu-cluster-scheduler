@@ -40,11 +40,12 @@ def test_each_diagram_is_committed_valid_svg_and_a_fresh_build(name):
 
 def test_the_diagrams_name_every_part_of_the_system():
     arch = (ROOT / "docs" / "assets" / "architecture.svg").read_text()
-    for part in ("gcs.replay", "gcs.collect", "Volcano", "Kueue", "SLURM", "gcs.simgpu", "DCGM exporter", "make site",
-                 "SIMULATED", "gcs.landvm", "results/real-vm"):
+    # plain words, no module names or paths (tests/test_n61_page.py scans the visible text of every diagram)
+    for part in ("Replayer", "Collector", "Volcano", "Kueue", "SLURM", "Simulated exporter", "DCGM exporter",
+                 "Dashboard", "SIMULATED", "Landing check", "Real-VM results", "Report"):
         assert part in arch, part
     flow = (ROOT / "docs" / "assets" / "dataflow.svg").read_text()
-    for part in ("Admission", "Placement", "Pending", "Evicted", "collector", "make report", "Prereg verdicts"):
+    for part in ("Admission", "Placement", "Pending", "Evicted", "collector", "report step", "Prereg verdicts"):
         assert part in flow, part
 
 

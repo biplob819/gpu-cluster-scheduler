@@ -267,3 +267,45 @@ def test_the_page_and_readme_show_the_system_design_first():
     readme = (ROOT / "README.md").read_text()
     arch = readme[readme.index("## Architecture"):readme.index("## Walkthrough")]
     assert arch.index("docs/assets/system-design.svg") < arch.index("docs/assets/architecture.svg")
+
+
+# ---- review of 2026-12-11: the diagrams' visible text, and the minors ------------------------------------------------
+
+SVG_INTERNAL = re.compile(r"\b[DL]-\d+\b|\bmake |results/|traces/|docs/|runbook/|site/|\bgcs\.")
+
+
+def test_no_diagram_shows_an_id_a_command_a_module_or_a_repo_path():
+    from gcs import diagrams
+
+    assert set(diagrams.BUILDERS) == {"system-design.svg", "architecture.svg", "dataflow.svg"}
+    found = {name: [t for t in svg_texts((ROOT / "docs" / "assets" / name).read_text()) if SVG_INTERNAL.search(t)]
+             for name in diagrams.BUILDERS}
+    assert found == {name: [] for name in diagrams.BUILDERS}
+
+
+def test_the_svg_scan_catches_what_it_is_for():
+    for bad in ("by node-status patch (D-2)", "make report", "results/raw/<run_id>/", "Collector (gcs.collect)",
+                "Traces (traces/)", "Dashboard (make site)", "repeatability (docs/prereg.md)", "Runbook (runbook/)"):
+        assert SVG_INTERNAL.search(bad), bad
+    for ok in ("Report", "nvidia.com/gpu", "Landing check", "gcs_simulated metrics"):
+        assert not SVG_INTERNAL.search(ok), ok
+
+
+def test_the_slurm_box_sits_under_a_column_title_that_names_it():
+    texts = svg_texts(SYSTEM.read_text())
+    assert "Observability, results and SLURM" in texts and "Observability and results" not in texts
+
+
+def test_the_inference_improvement_carries_the_gang_caveat():
+    (inf,) = [i for i in portfolio()["story"]["improvements"] if i["metric"].startswith("Inference p95")]
+    assert "gang, without preemption, got the same p95" in inf["change"].lower()
+
+
+def test_the_review_minors_read_plainly():
+    assert "minors" not in case_study_prose()
+    assert [s for _, s in rendered_strings(portfolio()) if "minors" in s] == []
+    (lost,) = [x for x in portfolio()["story"]["learnings"] if "lost unused" in x["lesson"]]
+    assert "a read-only check runs first" not in lost["now"]
+    assert "idle guard is running" in lost["now"]  # says which check
+    log = (ROOT / "changelog.md").read_text()
+    assert "page's first image" not in log and "first in the Architecture section" in log

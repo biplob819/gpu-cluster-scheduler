@@ -75,4 +75,4 @@ make test                                    # the unit suite
 ```
 
 The real-VM run follows the [runbook](https://github.com/biplob819/gpu-cluster-scheduler/blob/main/runbook/README.md) step by step. Its newest parts (step 1a, step 1's kernel check and the
-last minors) have not run on a VM and need a fresh review before another paid session.
+latest fixes) have not run on a VM and need a fresh review before another paid session.

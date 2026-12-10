@@ -137,31 +137,31 @@ LEGEND = [("sim", "laptop, SIMULATED GPUs"), ("real", "one rented GPU VM (real)"
 
 def architecture() -> tuple[str, list[Box]]:
     boxes = [
-        Box("trace", 40, 70, 300, "Traces (traces/)", ["synthetic-v1-seed42 (SYNTHETIC jobs)", "train-exp subset for SLURM"],
+        Box("trace", 40, 70, 300, "Trace of jobs", ["one seeded SYNTHETIC trace", "a training and experiment subset"],
             "data"),
-        Box("replay", 40, 180, 300, "Replayer (gcs.replay)", ["submit at submit_s / speedup", "Job per trace job, sleep pods"]),
-        Box("kind", 40, 290, 300, "kind cluster (Kubernetes)", ["workers advertise nvidia.com/gpu", "by node-status patch (D-2)"]),
+        Box("replay", 40, 180, 300, "Replayer", ["submits each job at its arrival time", "one Job per trace job, sleeping pods"]),
+        Box("kind", 40, 290, 300, "kind cluster (Kubernetes)", ["workers advertise nvidia.com/gpu", "by a node-status patch"]),
         Box("sched", 40, 400, 300, "Scheduler under test", ["default | Volcano gang | pack, spread", "time-slicing | Kueue quotas + preempt"]),
-        Box("collect", 40, 510, 300, "Collector (gcs.collect)", ["pod and Workload watch events", "GPU allocation per node"]),
-        Box("slurm", 380, 180, 280, "SLURM in containers", ["slurmctld + slurmd nodes (gcs.slurm)", "gres over placeholder devices"]),
+        Box("collect", 40, 510, 300, "Collector", ["pod and workload events", "GPU allocation per node"]),
+        Box("slurm", 380, 180, 280, "SLURM in containers", ["slurmctld and slurmd nodes", "gres over placeholder devices"]),
         Box("agent", 380, 290, 280, "Agent in the controller", ["sbatch at compressed times", "polls squeue -> the same events"]),
-        Box("simgpu", 380, 400, 280, "Simulated exporter (gcs.simgpu)", ["gcs_simulated_* from the pods", "Prometheus + Grafana (local)"]),
-        Box("raw", 40, 640, 300, "results/raw/<run_id>/", ["events, jobs, nodes, run, summary", "simulated: true, synthetic: true"],
+        Box("simgpu", 380, 400, 280, "Simulated exporter", ["simulated metrics from the pods", "Prometheus + Grafana (local)"]),
+        Box("raw", 40, 640, 300, "Raw results, one folder per run", ["events, jobs, nodes, run, summary", "simulated: true, synthetic: true"],
             "data"),
-        Box("report", 380, 640, 280, "make report", ["gcs.metrics, gcs.latency (D-19)", "gcs.verdicts, gcs.compare"]),
-        Box("vm", 720, 70, 300, "Runbook (runbook/)", ["0 safeguard, 1a kernel, 1 driver", "2 CUDA, 3 toolkit, 4 DCGM, 5 jobs"],
+        Box("report", 380, 640, 280, "Report", ["metrics and the latency model,", "verdicts and comparisons"]),
+        Box("vm", 720, 70, 300, "Runbook, step by step", ["0 safeguard, 1a kernel, 1 driver", "2 CUDA, 3 toolkit, 4 DCGM, 5 jobs"],
             "real"),
-        Box("dcgm", 720, 180, 300, "DCGM exporter 4.10.0", ["scraped once a second (gcs.realvm)", "PyTorch training + vLLM service"],
+        Box("dcgm", 720, 180, 300, "DCGM exporter 4.10.0", ["scraped once a second", "PyTorch training + vLLM service"],
             "real"),
-        Box("land", 720, 290, 300, "make land-vm (gcs.landvm)", ["checks the copied-back folder", "against pins and launch record"],
+        Box("land", 720, 290, 300, "Landing check", ["checks the copied-back folder", "against pins and launch record"],
             "real"),
-        Box("realres", 720, 400, 300, "results/real-vm/<run_id>/", ["dcgm.jsonl, phases, run.json", "comparison vs gcs.simgpu"],
+        Box("realres", 720, 400, 300, "Real-VM results", ["DCGM scrapes, phases, run record", "comparison with the simulated exporter"],
             "data"),
-        Box("sum", 380, 760, 280, "results/summaries, comparisons", ["set medians, prereg verdicts", "SLURM vs kube, policies"],
+        Box("sum", 380, 760, 280, "Summaries and comparisons", ["set medians, prereg verdicts", "SLURM vs kube, policies"],
             "data"),
-        Box("site", 720, 760, 300, "Dashboard (make site)", ["site/index.html, every number", "traced to a committed file"],
+        Box("site", 720, 760, 300, "Dashboard", ["built from committed results, every", "number traced to its file"],
             "out"),
-        Box("grafana", 720, 640, 300, "Grafana JSON", ["simulated-gpus.json (laptop)", "grafana-dcgm-real-vm.json (VM)"],
+        Box("grafana", 720, 640, 300, "Grafana JSON", ["simulated GPUs dashboard (laptop)", "real-VM DCGM dashboard"],
             "out"),
     ]
     groups = [Group(24, 48, 652, 560, "Laptop: kind or SLURM, SIMULATED GPUs", "sim"),
@@ -173,7 +173,7 @@ def architecture() -> tuple[str, list[Box]]:
               Arrow("report", "sum"), Arrow("vm", "dcgm"), Arrow("dcgm", "land", "copied back"),
               Arrow("land", "realres"), Arrow("realres", "grafana", "metric names"),
               Arrow("sum", "site", "", "right"), Arrow("realres", "report", "", "left")]
-    svg = render("GPU Cluster Scheduler: architecture", 1060, 880, groups, boxes, arrows, LEGEND)
+    svg = render("GPU Cluster Scheduler: how the experiment is built", 1060, 880, groups, boxes, arrows, LEGEND)
     return svg, boxes
 
 
@@ -181,13 +181,13 @@ def dataflow() -> tuple[str, list[Box]]:
     x, w = 40, 440
     rows = [
         ("job", "1. A trace job", ["job_id, team, kind (train | infer | exp), priority", "gang size x GPUs per pod, submit_s, duration"], "data"),
-        ("submit", "2. The replayer submits it", ["at submit_s / speedup, via kubectl proxy", "a batch Job (+ PodGroup or LocalQueue per policy)"], "sim"),
+        ("submit", "2. The replayer submits it", ["at its arrival time, compressed, via kubectl proxy", "a batch Job (+ PodGroup or LocalQueue per policy)"], "sim"),
         ("admit", "3. Admission (quota-preempt only)", ["Kueue admits within the team's quota", "or evicts a lower-priority workload"], "sim"),
         ("place", "4. Placement", ["default and spread: least allocated; pack: most", "gang: all pods at once or none (Volcano)"], "sim"),
-        ("run", "5. The pods run", ["sleep for duration / speedup on SIMULATED GPUs", "time-sliced experiments run slower (D-21)"], "sim"),
+        ("run", "5. The pods run", ["sleep for duration / speedup on SIMULATED GPUs", "time-sliced experiments run slower"], "sim"),
         ("events", "6. The collector records events", ["submit, created, pending (+ reason), scheduled", "started, finished, preempted; node allocation"], "data"),
-        ("metrics", "7. make report derives the metrics", ["wait p50/p95, completion time, utilisation", "fragmentation, fairness, inference latency (D-19)"], "sim"),
-        ("verdict", "8. Prereg verdicts, published pass or fail", ["utilisation, gang training wait, inference p95,", "repeatability (docs/prereg.md)"], "out"),
+        ("metrics", "7. The report step derives the metrics", ["wait p50/p95, completion time, utilisation", "fragmentation, fairness, inference latency"], "sim"),
+        ("verdict", "8. Prereg verdicts, published pass or fail", ["utilisation, gang training wait, inference p95,", "repeatability (the pre-registration)"], "out"),
     ]
     boxes = []
     y = 56
@@ -268,7 +268,7 @@ def system_design() -> tuple[str, list[Box]]:
     bottom = max(b.y + b.h for b in boxes)
     height = int(bottom + 60)
     groups = [Group(24, 66, 412, bottom - 52, "Built here: the scheduling stack", "lane"),
-              Group(mid - 16, 66, 352, bottom - 52, "Observability and results", "lane"),
+              Group(mid - 16, 66, 352, bottom - 52, "Observability, results and SLURM", "lane"),
               Group(right - 16, 66, 372, bottom - 52, "Not built here, and the one real VM", "lane")]
     arrows = [Arrow("teams", "queues", "submit"), Arrow("queues", "kueue", "admit"), Arrow("kueue", "volcano"),
               Arrow("volcano", "kube", "place"), Arrow("kube", "pools", "bind"), Arrow("pools", "device"),

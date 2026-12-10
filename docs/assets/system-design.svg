@@ -18,7 +18,7 @@ text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 <rect class="grp lane" x="24" y="66" width="412" height="688" rx="10"/>
 <text class="gt" x="36" y="86">Built here: the scheduling stack</text>
 <rect class="grp lane" x="444" y="66" width="352" height="688" rx="10"/>
-<text class="gt" x="456" y="86">Observability and results</text>
+<text class="gt" x="456" y="86">Observability, results and SLURM</text>
 <rect class="grp lane" x="804" y="66" width="372" height="688" rx="10"/>
 <text class="gt" x="816" y="86">Not built here, and the one real VM</text>
 <path class="arrow" d="M230.0,175 V199"/>

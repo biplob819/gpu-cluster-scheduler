@@ -29,7 +29,7 @@ text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 <text x="50" y="113">gang size x GPUs per pod, submit_s, duration</text>
 <rect class="box sim" x="40" y="153" width="440" height="71" rx="6"/>
 <text class="t" x="50" y="176">2. The replayer submits it</text>
-<text x="50" y="193">at submit_s / speedup, via kubectl proxy</text>
+<text x="50" y="193">at its arrival time, compressed, via kubectl proxy</text>
 <text x="50" y="210">a batch Job (+ PodGroup or LocalQueue per policy)</text>
 <rect class="box sim" x="40" y="250" width="440" height="71" rx="6"/>
 <text class="t" x="50" y="273">3. Admission (quota-preempt only)</text>
@@ -42,19 +42,19 @@ text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 <rect class="box sim" x="40" y="444" width="440" height="71" rx="6"/>
 <text class="t" x="50" y="467">5. The pods run</text>
 <text x="50" y="484">sleep for duration / speedup on SIMULATED GPUs</text>
-<text x="50" y="501">time-sliced experiments run slower (D-21)</text>
+<text x="50" y="501">time-sliced experiments run slower</text>
 <rect class="box data" x="40" y="541" width="440" height="71" rx="6"/>
 <text class="t" x="50" y="564">6. The collector records events</text>
 <text x="50" y="581">submit, created, pending (+ reason), scheduled</text>
 <text x="50" y="598">started, finished, preempted; node allocation</text>
 <rect class="box sim" x="40" y="638" width="440" height="71" rx="6"/>
-<text class="t" x="50" y="661">7. make report derives the metrics</text>
+<text class="t" x="50" y="661">7. The report step derives the metrics</text>
 <text x="50" y="678">wait p50/p95, completion time, utilisation</text>
-<text x="50" y="695">fragmentation, fairness, inference latency (D-19)</text>
+<text x="50" y="695">fragmentation, fairness, inference latency</text>
 <rect class="box out" x="40" y="735" width="440" height="71" rx="6"/>
 <text class="t" x="50" y="758">8. Prereg verdicts, published pass or fail</text>
 <text x="50" y="775">utilisation, gang training wait, inference p95,</text>
-<text x="50" y="792">repeatability (docs/prereg.md)</text>
+<text x="50" y="792">repeatability (the pre-registration)</text>
 <rect class="box out" x="540" y="347" width="300" height="71" rx="6"/>
 <text class="t" x="550" y="370">Not placed yet</text>
 <text x="550" y="387">pod stays Pending with the scheduler&#x27;s</text>
