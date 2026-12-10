@@ -7,6 +7,7 @@ portfolio.yml is read with a YAML loader, as the site's CLI reads it, so a comma
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import yaml
@@ -63,3 +64,49 @@ def test_the_two_failures_stay_prominent():
     assert sum("(fail)" in x for x in labels) == 2
     assert sorted(e["status"] for e in p["story"]["evals"] if "threshold" in e["name"]) == ["fail", "fail", "pass"]
     assert any(x.startswith("Two of three pre-registered thresholds failed") for x in p["story"]["impact"])
+
+
+# ---- what the page renders reads in plain words ---------------------------------------------------------------------
+
+ID = re.compile(r"\b[DL]-\d+\b")
+# Internal commands and repo paths in prose; links stay links (URLs are not prose).
+INTERNAL = re.compile(r"\bmake [a-z][\w-]*|\b(?:results|docs|runbook|site|specs|src|tests)/[\w./<>*-]*|\b[\w-]+\.(?:md|json|py)\b")
+NOT_RENDERED = {"slug", "case_study", "links", "src", "url"}  # identifiers and link targets
+
+
+def rendered_strings(node, path=()):
+    """Every string of portfolio.yml the page shows, with where it is. priorities[].source is not rendered."""
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k in NOT_RENDERED or (k == "source" and "priorities" in path):
+                continue
+            yield from rendered_strings(v, (*path, k))
+    elif isinstance(node, list):
+        for i, v in enumerate(node):
+            yield from rendered_strings(v, (*path, i))
+    elif isinstance(node, str):
+        yield path, node
+
+
+def case_study_prose() -> str:
+    cs = (ROOT / "docs" / "case-study.md").read_text()
+    cs = re.sub(r"```.*?```", " ", cs, flags=re.DOTALL)  # the reproduce commands are a code block, not prose
+    return re.sub(r"\]\([^)]*\)", "]", cs)  # link targets
+
+
+def test_the_page_carries_no_decision_or_lesson_ids_and_no_internal_paths():
+    found = [(p, s) for p, s in rendered_strings(portfolio()) if ID.search(s) or INTERNAL.search(s)]
+    assert found == []
+    prose = case_study_prose()
+    assert ID.findall(prose) == [] and [m.group(0) for m in INTERNAL.finditer(prose)] == []
+    # priorities[].source may keep its ids: the site does not render it
+    assert any(ID.search(x["source"]) for x in portfolio()["story"]["priorities"])
+
+
+def test_the_id_and_path_checks_catch_what_they_are_for():
+    bad = {"story": {"evals": [{"method": "read as in D-22"}], "learnings": [{"lesson": "see L-16"}],
+                     "monitoring": [{"how": "make report into results/comparisons/x.json"}]},
+           "images": [{"src": "docs/assets/a.svg", "alt": "fine"}], "links": {"repo": "https://x/docs/y.md"}}
+    hits = [p for p, s in rendered_strings(bad) if ID.search(s) or INTERNAL.search(s)]
+    assert hits == [("story", "evals", 0, "method"), ("story", "learnings", 0, "lesson"),
+                    ("story", "monitoring", 0, "how")]

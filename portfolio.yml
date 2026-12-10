@@ -60,7 +60,7 @@ story:
       their effect on utilisation, wait time and fairness, with evidence.
     evidence:
       - text: "Under the default kube-scheduler, partly started training gangs held 4.719345 GPU-hours in the median repeat of the SYNTHETIC trace."
-        source: "Baseline run set, SIMULATED GPUs (results/comparisons/policies-synthetic-v1-seed42.json)"
+        source: "Baseline run set, SIMULATED GPUs (policy comparison)"
         url: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/results/comparisons/policies-synthetic-v1-seed42.json
       - text: "The baseline's median training p95 queue wait was 5542.604 trace seconds, and its GPU allocation share 0.653774."
         source: "Baseline run set, SIMULATED GPUs"
@@ -109,7 +109,7 @@ story:
   evals:
     - name: Utilisation threshold
       data: SYNTHETIC trace of 40 jobs, SIMULATED GPUs, 6 policies x 3 repeats
-      method: Best policy's median GPU allocation share against the default scheduler's, read as in D-22
+      method: Best policy's median GPU allocation share against the default scheduler's median
       result: "+4.54 points (0.699209 against 0.653774); +10 needed"
       status: fail
       url: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/results/comparisons/policies-synthetic-v1-seed42.json
@@ -121,7 +121,7 @@ story:
       url: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/results/comparisons/policies-synthetic-v1-seed42.json
     - name: Inference latency threshold
       data: SYNTHETIC trace and SYNTHETIC service times, quota-preempt set, 3 repeats
-      method: Inference p95 per repeat under the D-19 latency model
+      method: Inference p95 per repeat under the approved latency model (one request per trace second, waiting while its service is down)
       result: "548.1 ms in each repeat; under 1000 ms. Gang, without preemption, got the same."
       status: pass
       url: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/results/comparisons/policies-synthetic-v1-seed42.json
@@ -158,22 +158,22 @@ story:
       kind: north-star
       target: "+10 points"
       current: "+4.54 points (quota-preempt)"
-      how: Re-derived from pod events by make report into results/comparisons/policies-synthetic-v1-seed42.json; the prereg verdict is computed there.
+      how: Re-derived from the raw pod events by the report step, which also computes the pre-registered verdict.
     - metric: Inference p95 latency under quota-preempt
       kind: guardrail
       target: "< 1000 ms"
       current: "548.1 ms"
-      how: The approved latency model over the replay's events, per repeat (D-19).
+      how: The approved latency model over the replay's events, per repeat.
     - metric: Spread between repeats
       kind: quality
       target: "within 5%"
       current: "pass for gang and timeslice; fail for default, pack, spread and quota-preempt"
-      how: The prereg 5% rule in each set summary under results/summaries/.
+      how: The pre-registered 5% rule, in each set's summary.
     - metric: Paid GPU spend
       kind: cost
       target: "<= $10"
       current: "$3.91"
-      how: One row per session in docs/compute-log.md, summed by the landing tool and a test.
+      how: One row per session in the compute log, summed by the landing tool and checked by a test.
   learnings:
     - lesson: A per-job metric stopped counting at a gang's first full placement, so re-admitted gangs under quota-preempt were undercounted (median 0.34669 GPU-hours, corrected to 0.81453).
       now: Every per-job metric states what it does for retried, preempted and re-admitted jobs, and a test re-admits a gang.
@@ -195,9 +195,9 @@ story:
 case_study: docs/case-study.md
 
 methodology:
-  - Thresholds committed in docs/prereg.md before any measured run
+  - Thresholds committed in the pre-registration before any measured run
   - Same SYNTHETIC trace, fresh cluster and 3 repeats per policy
-  - Every number re-derived from raw pod events by make report
+  - Every number re-derived from the raw pod events
   - Descriptive comparisons where the prereg sets no threshold
 
 images:
@@ -206,7 +206,7 @@ images:
   - { src: docs/assets/dashboard.png, alt: "The static dashboard: the three prereg thresholds as published, two fail and one pass", kind: screenshot }
   - { src: docs/assets/result-policies.png, alt: "Policy comparison table and median allocated share per policy", kind: result, caption: "Medians of 3 repeats per policy on SIMULATED GPUs and a SYNTHETIC trace; no policy reached the +10 point utilisation bar." }
   - { src: docs/assets/result-real-vm.png, alt: "Real DCGM metrics from one L4 beside the simulated exporter, with time series per phase", kind: result, caption: "Utilisation was close to the simulated 90%; framebuffer use was far from the simulated half of capacity." }
-  - { src: docs/assets/walkthrough.gif, alt: "Walkthrough: make cluster, the SIMULATED GPU nodes, a SMOKE replay, make report and the dashboard", kind: walkthrough }
+  - { src: docs/assets/walkthrough.gif, alt: "Walkthrough: building the cluster, its SIMULATED GPU nodes, a smoke replay, the report step and the dashboard", kind: walkthrough }
 
 proof:
   - { label: "Policy comparison and prereg verdicts (JSON)", url: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/results/comparisons/policies-synthetic-v1-seed42.json }
