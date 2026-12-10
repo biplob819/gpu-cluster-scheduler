@@ -137,3 +137,23 @@ def test_every_simulated_number_stays_identifiable_as_simulated():
     for im in portfolio()["images"]:
         if im["kind"] == "result" and "policies" in im["src"]:
             assert "simulated" in im["caption"] and "synthetic" in im["caption"]
+
+
+# ---- what the results show a platform owner ------------------------------------------------------------------------
+
+RECOMMENDATION_START = "What the results show a platform owner, on this synthetic trace:"
+
+
+def test_the_recommendation_is_on_the_page_and_in_the_case_study_and_quotes_the_committed_results():
+    comp = json.loads((ROOT / "results" / "comparisons" / "policies-synthetic-v1-seed42.json").read_text())
+    pol, th = comp["policies"], comp["thresholds"]
+    (rec,) = [x for x in portfolio()["story"]["impact"] if x.startswith(RECOMMENDATION_START)]
+    want = [f"{pol['quota-preempt']['inference_p95_ms']} ms", f"{pol['default']['inference_p95_ms']:,} ms",
+            f"{pol['gang']['inference_p95_ms']} ms", f"{pol['default']['partial_gang_gpu_h']} to "
+            f"{pol['gang']['partial_gang_gpu_h']} GPU-hours", f"{th['gang']['fall_pct']:.2f}%",
+            f"+{th['utilisation']['gain_points']:.2f}"]
+    for w in want:
+        assert w in rec, w
+    assert "on this synthetic trace" in rec and "pre-registered 10 points" in rec
+    cs = " ".join((ROOT / "docs" / "case-study.md").read_text().split())
+    assert rec in cs

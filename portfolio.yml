@@ -51,6 +51,7 @@ story:
     were committed before any run, and every result is published pass or fail.
   impact:
     - Two of three pre-registered thresholds failed (utilisation and gang training wait) and are published as failures; one passed (inference p95).
+    - "What the results show a platform owner, on this synthetic trace: quotas with preemption kept the inference services placed (p95 548.1 ms, against 29,738.175 ms under the default scheduler; gang scheduling without preemption also got 548.1 ms); gang scheduling removed the GPU time held by half-started training jobs (4.719345 to 0.000225 GPU-hours) but barely moved training waits (0.59% shorter); and neither moved utilisation the pre-registered 10 points (best +4.54)."
     - A static dashboard built only from committed results, with a test that traces each number to its file.
     - A real-VM run showed the simulator's GPU memory model is wrong (2158 MiB real in training, 20162 MiB in inference, against a simulated 11517 MiB for both).
   pain:

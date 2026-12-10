@@ -1,8 +1,16 @@
 # Case study: GPU Cluster Scheduler
 
-Every number here comes from a committed results file or from the [compute log](https://github.com/biplob819/gpu-cluster-scheduler/blob/main/docs/compute-log.md); the run ids
-are in the [README](https://github.com/biplob819/gpu-cluster-scheduler/blob/main/README.md). The GPUs of the laptop cluster are simulated (they do not exist) and its trace is synthetic (40 generated jobs). One real GPU checked the
-monitoring path.
+Every number here comes from a committed results file or from the
+[compute log](https://github.com/biplob819/gpu-cluster-scheduler/blob/main/docs/compute-log.md); the run ids are in
+the [README](https://github.com/biplob819/gpu-cluster-scheduler/blob/main/README.md). The GPUs of the laptop cluster
+are simulated (they do not exist) and its trace is synthetic (40 generated jobs). One real GPU checked the monitoring
+path.
+
+What the results show a platform owner, on this synthetic trace: quotas with preemption kept the inference services
+placed (p95 548.1 ms, against 29,738.175 ms under the default scheduler; gang scheduling without preemption also got
+548.1 ms); gang scheduling removed the GPU time held by half-started training jobs (4.719345 to 0.000225 GPU-hours)
+but barely moved training waits (0.59% shorter); and neither moved utilisation the pre-registered 10 points (best
++4.54).
 
 ## What I built
 
