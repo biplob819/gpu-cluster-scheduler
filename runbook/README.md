@@ -603,6 +603,8 @@ rule lets only your IP in).
 
 ## Step 0: the auto-shutdown (first thing, and again after every reboot)
 
+After a reboot, run it only once the boot-id check of step 1a or step 1 says `REBOOTED`.
+
 ```
 sudo bash runbook/00-safeguard.sh
 ```
@@ -640,11 +642,20 @@ Verify:
 ## Step 1a: the pinned kernel 6.8.0-1077-gcp (before step 1)
 
 ```
+cat /proc/sys/kernel/random/boot_id > ~/boot-id-before
 sudo bash runbook/01a-kernel.sh
 sudo reboot
 ```
-After reconnecting, **re-run step 0 first**, with the same evidence command as in step 0 (the reboot cleared the
-scheduled power-off; the deadline does not move):
+After reconnecting, first check the reconnect reached the rebooted system: a retried ssh can reach the old one for a
+few seconds after `sudo reboot` (third session: `systemctl reboot` at 08:22:08Z, and the step-0 re-run at 08:22:36Z
+ran on the old kernel):
+```
+[ "$(cat /proc/sys/kernel/random/boot_id)" != "$(cat ~/boot-id-before)" ] && echo REBOOTED; uname -r
+```
+Expected: `REBOOTED` and `6.8.0-1077-gcp`. Without `REBOOTED`, wait, reconnect and check again; run nothing else yet.
+Driven from the laptop, run the same line over `gcloud compute ssh ... --command` before step 0's laptop line.
+Then **re-run step 0 first**, with the same evidence command as in step 0 (the reboot cleared the scheduled
+power-off; the deadline does not move):
 ```
 cd gcs && sudo bash runbook/00-safeguard.sh
 ```
@@ -653,8 +664,12 @@ Why (D-28, L-25): the image family boots whatever kernel Canonical last publishe
 `dma_buf_move_notify` undeclared); 620.70.10 is the newest `nvidia-open` in NVIDIA's repository. The driver built and
 ran on `6.8.0-1077-gcp` the same day, so that kernel is pinned in `versions.env` (`GCS_KERNEL_VERSION`,
 `GCS_KERNEL_SERIES=6.8`). The script:
+- stops before it installs anything if `GRUB_DISABLE_SUBMENU` is `y` or `true` in `/etc/default/grub` or a
+  `/etc/default/grub.d/*.cfg` drop-in (the last assignment wins, as in GRUB): without the submenu the `GRUB_DEFAULT`
+  below names no entry, and GRUB would boot its first entry, not the pinned kernel;
 - purges a half-installed driver (`nvidia-open`, `nvidia-driver-open`, `nvidia-dkms-open`) if a failed step 1 left
-  one, naming only the packages dpkg reports;
+  one: only the packages dpkg reports in a state other than `installed` (half-configured, unpacked, half-installed,
+  triggers-awaited and the like), so a driver that installed cleanly stays;
 - installs `linux-image-6.8.0-1077-gcp`, `linux-modules-6.8.0-1077-gcp` and `linux-headers-6.8.0-1077-gcp` with
   `--no-install-recommends` (it stops first if the archive no longer has the image package);
 - holds `linux-image-gcp` (`apt-mark hold`), so no newer image kernel arrives mid-session, and nothing else;
@@ -662,8 +677,8 @@ ran on `6.8.0-1077-gcp` the same day, so that kernel is pinned in `versions.env`
   `linux-headers-7.0.0-1021-gcp` and `linux-gcp-7.0-headers-7.0.0-1021`), so DKMS builds for the pinned kernel only;
   the image's own kernel stays installed as a second GRUB entry;
 - writes `GRUB_DEFAULT="Advanced options for Ubuntu>Ubuntu, with Linux 6.8.0-1077-gcp"` to
-  `/etc/default/grub.d/99-gcs-kernel.cfg`, runs `update-grub` and checks `/boot/grub/grub.cfg` has that entry before
-  it says REBOOT REQUIRED.
+  `/etc/default/grub.d/99-gcs-kernel.cfg`, runs `update-grub` and checks `/boot/grub/grub.cfg` has that entry and
+  the `submenu 'Advanced options for Ubuntu'` it sits in before it says REBOOT REQUIRED.
 Re-run on the pinned kernel with nothing left to change, it says "nothing to do". If the VM already boots a 6.8
 kernel, run it anyway: the pin is the kernel the session was measured on.
 
@@ -679,10 +694,19 @@ Verify (after the reboot and step 0):
 ## Step 1: NVIDIA driver 620.70.10 (open kernel modules)
 
 ```
+cat /proc/sys/kernel/random/boot_id > ~/boot-id-before
 sudo bash runbook/01-driver.sh
 sudo reboot
 ```
-After reconnecting, **re-run step 0 first**: the reboot cleared the scheduled power-off.
+After reconnecting, first check the reconnect reached the rebooted system: a retried ssh can reach the old one for a
+few seconds after `sudo reboot` (third session: `systemctl reboot` at 08:22:08Z, and the step-0 re-run at 08:22:36Z
+ran on the old kernel):
+```
+[ "$(cat /proc/sys/kernel/random/boot_id)" != "$(cat ~/boot-id-before)" ] && echo REBOOTED; uname -r
+```
+Expected: `REBOOTED` and `6.8.0-1077-gcp`. Without `REBOOTED`, wait, reconnect and check again; run nothing else yet.
+Driven from the laptop, run the same line over `gcloud compute ssh ... --command` before step 0's laptop line.
+Then **re-run step 0 first**: the reboot cleared the scheduled power-off.
 ```
 cd gcs && sudo bash runbook/00-safeguard.sh
 ```

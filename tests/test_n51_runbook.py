@@ -57,7 +57,9 @@ def sandbox(tmp_path):
     env = {"PATH": f"{bindir}:/usr/bin:/bin", "HOME": str(tmp_path), "GCS_OS_RELEASE": str(os_release),
            "GCS_SHUTDOWN_SCHEDULED_FILE": str(tmp_path / "no-schedule"), "GCS_STATE_DIR": str(tmp_path / "state"),
            "GCS_NVIDIA_PROC_VERSION": str(tmp_path / "no-proc"), "GCS_DEADLINE_FILE": str(tmp_path / "deadline"),
-           "GCS_APT_CONF_DIR": str(tmp_path / "apt.conf.d"), "GCS_EFIVARS_DIR": str(tmp_path / "no-efivars"), **FAKE_SECRETS}
+           "GCS_APT_CONF_DIR": str(tmp_path / "apt.conf.d"), "GCS_EFIVARS_DIR": str(tmp_path / "no-efivars"),
+           "GCS_GRUB_DEFAULT_FILE": str(tmp_path / "no-default-grub"), "GCS_GRUB_D_DIR": str(tmp_path / "no-grub.d"),
+           **FAKE_SECRETS}
     return {"bin": bindir, "log": log, "env": env, "tmp": tmp_path}
 
 
@@ -827,6 +829,7 @@ def _kernel_env(sandbox, kver: str, packages: dict[str, str], grub_cfg: str | No
     grub_d.mkdir(exist_ok=True)
     cfg = sandbox["tmp"] / "grub.cfg"
     cfg.write_text(grub_cfg if grub_cfg is not None else
+                   "submenu 'Advanced options for Ubuntu' $menuentry_id_option 'gnulinux-advanced-x' {\n"
                    f"\tmenuentry 'Ubuntu, with Linux {PINNED_K}' --class ubuntu {{\n"
                    f"\tmenuentry 'Ubuntu, with Linux {IMAGE_K}' --class ubuntu {{\n")
     return dict(env, GCS_GRUB_D_DIR=str(grub_d), GCS_GRUB_CFG=str(cfg))
@@ -890,6 +893,14 @@ def test_kernel_step_purges_nothing_that_is_not_there(sandbox):
     fresh["nvidia-driver-open"] = "config-files"  # removed, only its config left: nothing to build, not named
     run("01a-kernel.sh", env=_kernel_env(sandbox, IMAGE_K, fresh))
     assert not any("nvidia" in ln for ln in _apt_lines(sandbox)), _apt_lines(sandbox)
+
+
+@pytest.mark.parametrize("status", ["not-installed", "config-files"])
+def test_kernel_step_does_not_purge_a_linux_gcp_meta_that_is_gone(status, sandbox):
+    """pkg_present: a meta dpkg reports as not-installed or config-files only is not named in the purge."""
+    run("01a-kernel.sh", env=_kernel_env(sandbox, IMAGE_K, dict(THE_DAY, **{"linux-gcp": status})))
+    purges = [ln.split()[3:] for ln in _apt_lines(sandbox) if ln.startswith("apt-get -y purge ")]
+    assert purges and not any("linux-gcp" in p for p in purges), purges
 
 
 def test_kernel_step_keeps_the_pinned_kernels_own_headers(sandbox):
@@ -998,3 +1009,82 @@ def test_the_kernel_change_is_a_lesson_and_a_decision():
     decisions = (ROOT / "docs" / "decisions.md").read_text()
     d28 = decisions.split("## D-28")[1].split("\n## ")[0]
     assert "6.8.0-1077-gcp" in d28 and "Strongest argument against" in d28 and "Reopen if" in d28
+
+
+# ---- verifier minors on d9425d3 (2026-12-10) ---------------------------------------------------------------------
+
+def test_kernel_step_leaves_a_fully_installed_driver_alone(sandbox):
+    """Step 1a purges a driver a failed step 1 left half-installed, never one dpkg has as `installed`."""
+    state = dict(THE_DAY, **{"nvidia-open": "installed", "nvidia-driver-open": "installed",
+                             "nvidia-dkms-open": "installed"})
+    r = run("01a-kernel.sh", env=_kernel_env(sandbox, IMAGE_K, state))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not any("nvidia" in ln for ln in _apt_lines(sandbox)), _apt_lines(sandbox)
+
+
+@pytest.mark.parametrize("status", ["half-configured", "unpacked", "half-installed", "triggers-awaited"])
+def test_kernel_step_purges_each_half_installed_driver_package(status, sandbox):
+    state = dict(THE_DAY, **{"nvidia-open": "installed", "nvidia-driver-open": "installed",
+                             "nvidia-dkms-open": status})
+    run("01a-kernel.sh", env=_kernel_env(sandbox, IMAGE_K, state))
+    assert "apt-get -y purge nvidia-dkms-open" in _apt_lines(sandbox), _apt_lines(sandbox)
+
+
+
+
+def test_kernel_step_stops_before_the_reboot_without_the_advanced_options_submenu(sandbox):
+    """GRUB_DEFAULT names "Advanced options for Ubuntu>...": without that submenu GRUB falls back to its first entry,
+    the image's kernel."""
+    env = _kernel_env(sandbox, IMAGE_K, THE_DAY, grub_cfg=f"\tmenuentry 'Ubuntu, with Linux {PINNED_K}' {{\n")
+    r = run("01a-kernel.sh", env=env)
+    assert r.returncode != 0
+    assert "no 'Advanced options for Ubuntu' submenu" in r.stderr and "do not reboot" in r.stderr, r.stderr
+    assert "REBOOT REQUIRED" not in r.stdout
+
+
+@pytest.mark.parametrize("where,line", [("default", "GRUB_DISABLE_SUBMENU=y"), ("default", 'GRUB_DISABLE_SUBMENU="y"'),
+                                        ("drop-in", "GRUB_DISABLE_SUBMENU=true"), ("drop-in", "GRUB_DISABLE_SUBMENU=y")])
+def test_kernel_step_refuses_grub_with_submenus_disabled(where, line, sandbox):
+    env = _kernel_env(sandbox, IMAGE_K, THE_DAY)
+    default = sandbox["tmp"] / "default-grub"
+    default.write_text('GRUB_DEFAULT=0\n' + (line + "\n" if where == "default" else ""))
+    if where == "drop-in":
+        (sandbox["tmp"] / "grub.d" / "50-cloudimg-settings.cfg").write_text(line + "\n")
+    r = run("01a-kernel.sh", env=dict(env, GCS_GRUB_DEFAULT_FILE=str(default)))
+    assert r.returncode != 0
+    assert "GRUB_DISABLE_SUBMENU" in r.stderr and "step 1a" in r.stderr, r.stderr
+    assert not any(ln.startswith(("apt-get install", "apt-get -y purge", "apt-mark")) for ln in _apt_lines(sandbox))
+
+
+def test_kernel_step_accepts_grub_with_submenus_enabled(sandbox):
+    env = _kernel_env(sandbox, IMAGE_K, THE_DAY)
+    default = sandbox["tmp"] / "default-grub"
+    default.write_text("GRUB_DEFAULT=0\nGRUB_DISABLE_SUBMENU=y\nGRUB_DISABLE_SUBMENU=n\n# GRUB_DISABLE_SUBMENU=y\n")
+    (sandbox["tmp"] / "grub.d" / "40-force-partuuid.cfg").write_text("GRUB_FORCE_PARTUUID=x\n")  # last one wins
+    r = run("01a-kernel.sh", env=dict(env, GCS_GRUB_DEFAULT_FILE=str(default)))
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize("script", ["01a-kernel.sh", "01-driver.sh"])
+def test_each_reboot_step_says_to_check_the_reconnect_reached_the_rebooted_system(script, sandbox):
+    """Third session, 08:22Z: an `until ssh true` loop connected to the old system after the reboot command, and
+    step 0 ran there. Before step 0, the boot id must have changed."""
+    r = run(script, "--dry-run", env=sandbox["env"])
+    tail = r.stdout[r.stdout.index("REBOOT REQUIRED"):]
+    assert "boot_id" in tail and tail.index("boot_id") < tail.index("00-safeguard.sh"), tail
+
+
+def test_the_readme_checks_the_reboot_took_effect_before_every_step_0_rerun():
+    readme = (RB / "README.md").read_text()
+    reboots = [m.start() for m in re.finditer(r"^sudo reboot$", readme, re.MULTILINE)]
+    assert len(reboots) == 2  # step 1a and step 1
+    for at in reboots:
+        before = readme[:at]
+        after = readme[at:]
+        rerun = after.index("sudo bash runbook/00-safeguard.sh")
+        assert "cat /proc/sys/kernel/random/boot_id > ~/boot-id-before" in before[before.rindex("```"):], before[-300:]
+        check = after[:rerun]
+        assert 'boot_id)" != "$(cat ~/boot-id-before)"' in check and "REBOOTED" in check, check
+    step1a = readme[readme.index("## Step 1a"):readme.index("## Step 1:")]
+    first = step1a.split("sudo reboot", 1)[1]
+    assert first.index("uname -r") < first.index("sudo bash runbook/00-safeguard.sh")

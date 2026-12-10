@@ -95,5 +95,6 @@ if [ "$DRY_RUN" -eq 0 ]; then
     || die "the nvidia DKMS module is not installed for kernel $KVER (dkms status said: ${dkms_out:-nothing}). Do not reboot. See the build log: ls /var/lib/dkms/nvidia/*/build/make.log (runbook/README.md, step 1)"
   say "nvidia DKMS module installed for kernel $KVER"
 fi
-say "REBOOT REQUIRED: sudo reboot, reconnect, re-arm the auto-shutdown first (the reboot cleared it):"
-say "  sudo bash runbook/00-safeguard.sh   then verify: nvidia-smi (runbook/README.md, step 1)"
+say "REBOOT REQUIRED: note the boot id (cat /proc/sys/kernel/random/boot_id > ~/boot-id-before), sudo reboot, reconnect,"
+say "  check the boot id changed (a retried ssh can reach the old system for a few seconds), then re-arm the"
+say "  auto-shutdown first (the reboot cleared it): sudo bash runbook/00-safeguard.sh   then verify: nvidia-smi (runbook/README.md, step 1)"

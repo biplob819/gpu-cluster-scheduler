@@ -18,6 +18,7 @@ GCS_APT_CONF_DIR="${GCS_APT_CONF_DIR:-/etc/apt/apt.conf.d}"
 GCS_EFIVARS_DIR="${GCS_EFIVARS_DIR:-/sys/firmware/efi/efivars}"
 GCS_GRUB_D_DIR="${GCS_GRUB_D_DIR:-/etc/default/grub.d}"
 GCS_GRUB_CFG="${GCS_GRUB_CFG:-/boot/grub/grub.cfg}"
+GCS_GRUB_DEFAULT_FILE="${GCS_GRUB_DEFAULT_FILE:-/etc/default/grub}"
 
 load_versions() {
   # versions.env holds every pin. A variable already set in the environment wins (tests, deliberate overrides);
@@ -143,6 +144,30 @@ pkg_present() {
   local st
   st="$(dpkg-query -W -f='${db:Status-Status}' "$1" 2> /dev/null || true)"
   [ -n "$st" ] && [ "$st" != "not-installed" ] && [ "$st" != "config-files" ]
+}
+
+# pkg_half_installed PKG: dpkg has PKG with files but not configured (unpacked, half-configured, half-installed,
+# triggers-awaited, ...): what a failed install leaves. Not "installed", not "not-installed", not "config-files".
+pkg_half_installed() {
+  local st
+  st="$(dpkg-query -W -f='${db:Status-Status}' "$1" 2> /dev/null || true)"
+  [ -n "$st" ] && [ "$st" != "installed" ] && [ "$st" != "not-installed" ] && [ "$st" != "config-files" ]
+}
+
+# grub_submenu_disabled: GRUB_DISABLE_SUBMENU is y or true where grub-mkconfig reads it (/etc/default/grub, then
+# /etc/default/grub.d/*.cfg in order; the last assignment wins; comments do not count). Prints the value it found.
+grub_submenu_disabled() {
+  local f line v=""
+  for f in "$GCS_GRUB_DEFAULT_FILE" "$GCS_GRUB_D_DIR"/*.cfg; do
+    [ -r "$f" ] || continue
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in GRUB_DISABLE_SUBMENU=*) v="${line#GRUB_DISABLE_SUBMENU=}" ;; esac
+    done < "$f"
+  done
+  v="${v//\"/}"
+  v="${v//\'/}"
+  [ "$v" = y ] || [ "$v" = true ] || return 1
+  echo "$v"
 }
 
 # installed_kernel_headers: every kernel headers package dpkg has with files, one per line: the flavour packages
