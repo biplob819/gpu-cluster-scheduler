@@ -46,6 +46,13 @@
   (`PORTFOLIO_SITE` pointed there): validate ok, story 22/23 (missing only "Datasets (real, linked)": the trace is
   synthetic). Nothing was pushed or published.
 
+- 2026-12-11: page review NOT READY (one blocker): `architecture.svg` and `dataflow.svg` showed decision ids,
+  commands, module names and repo paths as visible text. Fixed with plain-word labels, tests first (the new SVG scan
+  in `tests/test_n61_page.py` failed on the old diagrams; the diagram-parts test in `tests/test_n61_docs.py` now
+  names the plain labels). Minors fixed in the same commit (gang caveat on the inference improvement, "the latest
+  fixes", the lost-session learning names its check, the system design's middle column names SLURM, the changelog's
+  "first in the Architecture section"). The case study's reproduce commands stay as they are.
+
 ## Verification (2026-12-10)
 - Fresh verifier, 2026-12-10: PASS, no blockers. Its minors were fixed on 2026-12-11 (56fdd0e, 6388fa6), and the
   owner's go for GitHub Pages through an Actions workflow (2026-12-10) is in cfe7af7.
