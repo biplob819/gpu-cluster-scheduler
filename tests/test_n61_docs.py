@@ -261,7 +261,7 @@ def test_portfolio_and_case_study_carry_no_hiring_or_job_context():
                  "GPU Cluster Scheduler PRD.md", "GPU Cluster Scheduler Tech Spec.md"):
         text = (ROOT / path).read_text().lower()
         for word in ("hiring manager", "recruiter", "job application", "interview", "employer",
-                     "systems administration\""):  # the PRD once echoed a job requirement in quotes
+                     "systems administration\""):  # the PRD's old goal-6 wording
             assert word not in text, (path, word)
 
 
