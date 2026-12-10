@@ -16,7 +16,7 @@ committed in [docs/prereg.md](docs/prereg.md) before any measured run.
   The same page is [site/index.html](site/index.html) in this repo. `make site` builds it from committed results
   only, and a test traces every number on it back to its file.
 - [PRD](GPU%20Cluster%20Scheduler%20PRD.md), [Tech Spec](GPU%20Cluster%20Scheduler%20Tech%20Spec.md),
-  [case study](docs/case-study.md), [walkthrough](docs/walkthrough.md), [changelog](changelog.md),
+  [case study](docs/case-study.md), [how I built it](docs/how-i-built-it.md), [walkthrough](docs/walkthrough.md), [changelog](changelog.md),
   [decisions](docs/decisions.md), [lessons](docs/lessons.md), [build graph](docs/graph/graph.md).
 
 ## Results at a glance

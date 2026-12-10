@@ -172,3 +172,23 @@ def test_lessons_are_plain_operational_lessons_not_agent_workflow():
     lost = [x for x in p["story"]["learnings"] if "lost unused" in x["lesson"]]
     assert len(lost) == 1 and "no one was attending" in lost[0]["lesson"]
     assert "idle guard" in lost[0]["now"] and "20 minutes" in lost[0]["now"]
+
+
+# ---- docs/how-i-built-it.md ------------------------------------------------------------------------------------------
+
+def test_how_i_built_it_exists_is_linked_and_quotes_only_sourced_numbers():
+    import test_n61_docs as docs  # the number lookup the README and case study use
+
+    path = ROOT / "docs" / "how-i-built-it.md"
+    text = path.read_text()
+    assert portfolio()["links"]["howBuilt"] == (
+        "https://github.com/biplob819/gpu-cluster-scheduler/blob/main/docs/how-i-built-it.md")
+    for part in ("Tests first", "Thresholds before measurements", "Independent verification", "The real-VM session"):
+        assert part in text, part
+    assert ID.findall(text) == []
+    assert not WORKFLOW.search(text)
+    lower = text.lower()
+    for word in ("hiring manager", "recruiter", "job application", "interview", "employer"):
+        assert word not in lower, word
+    found = docs.numbers_in(text)
+    assert len(found) > 10 and docs.unsourced(found, docs.source_corpus()) == []

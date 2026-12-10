@@ -36,7 +36,7 @@ links:
   architecture: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/docs/assets/architecture.svg
   dataflow: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/docs/assets/dataflow.svg
   methodology: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/docs/prereg.md
-  howBuilt: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/changelog.md
+  howBuilt: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/docs/how-i-built-it.md
 
 stack: [Kubernetes, kind, Volcano, Kueue, SLURM, Prometheus, Grafana, DCGM exporter, Python, Google Cloud]
 cost: "$3.91 paid GPU time in total (three sessions); every laptop run $0.00"
