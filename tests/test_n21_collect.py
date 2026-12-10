@@ -93,7 +93,7 @@ def test_written_rows_follow_the_ibench_conventions(tmp_path):
                                                    "summary.json"]
     run = json.loads((d / "run.json").read_text())
     check_raw_row(run, collect.RUN_FIELDS, "run.json")
-    assert run["schema_version"] == collect.RESULTS_SCHEMA and run["ibench_version"] == "0.2.0"
+    assert run["schema_version"] == collect.RESULTS_SCHEMA and run["ibench_version"] == "0.3.0"  # the ibench pin
     check_raw_row(json.loads((d / "summary.json").read_text()), collect.SUMMARY_FIELDS, "summary.json")
     for name, fields in (("events", collect.EVENT_FIELDS), ("jobs", collect.JOB_FIELDS),
                          ("nodes", collect.NODE_FIELDS)):

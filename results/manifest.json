@@ -171,7 +171,7 @@
     "summaries/spread-synthetic-v1-seed42-20261206T143020Z.json": "fb4a1a5798032b1587c6707200c4546d3b5b5b69aa6f195cf9d884c44edee30a",
     "summaries/timeslice-synthetic-v1-seed42-20261206T145730Z.json": "68a6cf49b0ca448f0ca3544a334e21c338ba3fdf6a11d62f22f40c48b30b1f25"
   },
-  "ibench_version": "0.2.0",
+  "ibench_version": "0.3.0",
   "runs": [
     "default-synthetic-v1-seed42-20261205T190829Z-r0",
     "default-synthetic-v1-seed42-20261205T190829Z-r1",

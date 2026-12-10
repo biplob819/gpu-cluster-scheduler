@@ -365,7 +365,7 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "ibench", git = "https://github.com/biplob819/inference-bench?rev=v0.2.0" }]
+requires-dist = [{ name = "ibench", git = "https://github.com/biplob819/inference-bench?rev=v0.3.0" }]
 
 [package.metadata.requires-dev]
 dev = [
@@ -413,8 +413,8 @@ wheels = [
 
 [[package]]
 name = "ibench"
-version = "0.2.0"
-source = { git = "https://github.com/biplob819/inference-bench?rev=v0.2.0#0b5b9cd02d2704ef7525c46b436f654a007efb70" }
+version = "0.3.0"
+source = { git = "https://github.com/biplob819/inference-bench?rev=v0.3.0#ace837ece41dc947295adc3d9e3177d6c8c39176" }
 dependencies = [
     { name = "aiohttp" },
     { name = "httpx" },
