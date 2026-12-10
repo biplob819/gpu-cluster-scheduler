@@ -157,3 +157,18 @@ def test_the_recommendation_is_on_the_page_and_in_the_case_study_and_quotes_the_
     assert "on this synthetic trace" in rec and "pre-registered 10 points" in rec
     cs = " ".join((ROOT / "docs" / "case-study.md").read_text().split())
     assert rec in cs
+
+
+# ---- lessons as plain operational lessons ---------------------------------------------------------------------------
+
+WORKFLOW = re.compile(r"orchestrat|blocked on|open question|question widget|opened? a question|the session that started",
+                      re.IGNORECASE)
+
+
+def test_lessons_are_plain_operational_lessons_not_agent_workflow():
+    p = portfolio()
+    assert [s for _, s in rendered_strings(p) if WORKFLOW.search(s)] == []
+    assert not WORKFLOW.search(case_study_prose())
+    lost = [x for x in p["story"]["learnings"] if "lost unused" in x["lesson"]]
+    assert len(lost) == 1 and "no one was attending" in lost[0]["lesson"]
+    assert "idle guard" in lost[0]["now"] and "20 minutes" in lost[0]["now"]

@@ -57,9 +57,10 @@ results, with a test that traces each number to its file.
 - **Published numbers were corrected.** A baseline verdict changed from pass to fail once the latency model was
   approved, and partial-gang GPU time for quota-preempt was undercounted (median 0.34669 to 0.81453 GPU-hours) because
   re-admitted gangs were not counted again. Both corrections are dated in the README and changelog.
-- **Two paid sessions were lost unused.** A VM created by an unattended retry sat idle until the 4 h cap deleted it
-  ($2.90), and a second was deleted by the new idle guard after the orchestrating session blocked on a
-  question ($0.26). The third session landed, but step 1 failed on the image's kernel `7.0.0-1021-gcp` and was
+- **Two paid sessions were lost unused.** Each time the VM came up while no one was attending it, so nothing ran on
+  it. The first sat idle until the cloud's 4 h cap deleted it ($2.90); the second was deleted by the new idle guard
+  ($0.26). Now the idle guard deletes a VM that has not started the runbook's first step within 20 minutes, and
+  nothing that would leave the VM unattended is started while a paid retry runs. The third session landed, but step 1 failed on the image's kernel `7.0.0-1021-gcp` and was
   fixed mid-session without a review.
 
 ## Cost and how to reproduce

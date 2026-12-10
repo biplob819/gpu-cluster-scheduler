@@ -183,8 +183,8 @@ story:
     - lesson: Expected vendor output came from memory; the pinned CUDA sample prints a different success line, which would have failed a working install on the paid VM.
       now: Every expected vendor string is read from the vendor's source at the pinned version and cited with file and line.
       url: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/docs/lessons.md
-    - lesson: Two paid sessions were lost because the session that started the VM was blocked on an open question when the VM came up.
-      now: An idle guard deletes an unused VM, and no question is opened while a paid retry or guard runs.
+    - lesson: "Two paid sessions were lost unused: each time the VM came up while no one was attending it, so nothing ran on it. The cloud's 4 h cap deleted the first ($2.90); an idle guard deleted the second ($0.26)."
+      now: An idle guard deletes a VM that has not started the runbook's first step within 20 minutes, and nothing that would leave the VM unattended is started while a paid retry runs; a read-only check runs first.
       url: https://github.com/biplob819/gpu-cluster-scheduler/blob/main/docs/lessons.md
     - lesson: Every NVIDIA package was pinned but the kernel was not, and the image's newer kernel broke the pinned driver's build mid-session.
       now: The kernel is a pin too, installed by its own step and checked before the driver step.
