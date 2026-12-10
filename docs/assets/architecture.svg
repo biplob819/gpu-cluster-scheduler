@@ -11,7 +11,7 @@ text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 <rect x="0" y="0" width="1060" height="880" fill="#ffffff"/>
 <text class="gt" x="16" y="24">GPU Cluster Scheduler: how the experiment is built</text>
 <rect class="grp sim" x="24" y="48" width="652" height="560" rx="10"/>
-<text class="gt" x="36" y="68">Laptop: kind or SLURM, SIMULATED GPUs</text>
+<text class="gt" x="36" y="68">Laptop: kind or SLURM, simulated GPUs</text>
 <rect class="grp real" x="704" y="48" width="332" height="470" rx="10"/>
 <text class="gt" x="716" y="68">Google Cloud g2-standard-4, one NVIDIA L4</text>
 <path class="arrow" d="M190.0,141 V178"/>
@@ -37,7 +37,7 @@ text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 <path class="arrow" d="M720,435.5 H690.0 V675.5 H662"/>
 <rect class="box data" x="40" y="70" width="300" height="71" rx="6"/>
 <text class="t" x="50" y="93">Trace of jobs</text>
-<text x="50" y="110">one seeded SYNTHETIC trace</text>
+<text x="50" y="110">one seeded synthetic trace</text>
 <text x="50" y="127">a training and experiment subset</text>
 <rect class="box sim" x="40" y="180" width="300" height="71" rx="6"/>
 <text class="t" x="50" y="203">Replayer</text>
@@ -104,7 +104,7 @@ text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 <text x="730" y="680">simulated GPUs dashboard (laptop)</text>
 <text x="730" y="697">real-VM DCGM dashboard</text>
 <rect class="box sim" x="16" y="854" width="14" height="14" rx="3"/>
-<text class="small" x="36" y="865">laptop, SIMULATED GPUs</text>
+<text class="small" x="36" y="865">laptop, simulated GPUs</text>
 <rect class="box real" x="200.0" y="854" width="14" height="14" rx="3"/>
 <text class="small" x="220.0" y="865">one rented GPU VM (real)</text>
 <rect class="box data" x="398.0" y="854" width="14" height="14" rx="3"/>

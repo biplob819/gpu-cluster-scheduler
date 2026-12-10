@@ -52,6 +52,8 @@
   names the plain labels). Minors fixed in the same commit (gang caveat on the inference improvement, "the latest
   fixes", the lost-session learning names its check, the system design's middle column names SLURM, the changelog's
   "first in the Architecture section"). The case study's reproduce commands stay as they are.
+- 2026-12-11: diagrams lowercased to "simulated" and "synthetic" (calmer labels), tests first; the new SVG check
+  failed on the capitals before the change.
 
 ## Verification (2026-12-10)
 - Fresh verifier, 2026-12-10: PASS, no blockers. Its minors were fixed on 2026-12-11 (56fdd0e, 6388fa6), and the

@@ -42,7 +42,7 @@ def test_the_diagrams_name_every_part_of_the_system():
     arch = (ROOT / "docs" / "assets" / "architecture.svg").read_text()
     # plain words, no module names or paths (tests/test_n61_page.py scans the visible text of every diagram)
     for part in ("Replayer", "Collector", "Volcano", "Kueue", "SLURM", "Simulated exporter", "DCGM exporter",
-                 "Dashboard", "SIMULATED", "Landing check", "Real-VM results", "Report"):
+                 "Dashboard", "simulated GPUs", "Landing check", "Real-VM results", "Report"):
         assert part in arch, part
     flow = (ROOT / "docs" / "assets" / "dataflow.svg").read_text()
     for part in ("Admission", "Placement", "Pending", "Evicted", "collector", "report step", "Prereg verdicts"):

@@ -131,13 +131,13 @@ def render(title: str, width: int, height: int, groups: list[Group], boxes: list
     return "\n".join(out) + "\n"
 
 
-LEGEND = [("sim", "laptop, SIMULATED GPUs"), ("real", "one rented GPU VM (real)"), ("data", "committed data"),
+LEGEND = [("sim", "laptop, simulated GPUs"), ("real", "one rented GPU VM (real)"), ("data", "committed data"),
           ("out", "what readers see")]
 
 
 def architecture() -> tuple[str, list[Box]]:
     boxes = [
-        Box("trace", 40, 70, 300, "Trace of jobs", ["one seeded SYNTHETIC trace", "a training and experiment subset"],
+        Box("trace", 40, 70, 300, "Trace of jobs", ["one seeded synthetic trace", "a training and experiment subset"],
             "data"),
         Box("replay", 40, 180, 300, "Replayer", ["submits each job at its arrival time", "one Job per trace job, sleeping pods"]),
         Box("kind", 40, 290, 300, "kind cluster (Kubernetes)", ["workers advertise nvidia.com/gpu", "by a node-status patch"]),
@@ -164,7 +164,7 @@ def architecture() -> tuple[str, list[Box]]:
         Box("grafana", 720, 640, 300, "Grafana JSON", ["simulated GPUs dashboard (laptop)", "real-VM DCGM dashboard"],
             "out"),
     ]
-    groups = [Group(24, 48, 652, 560, "Laptop: kind or SLURM, SIMULATED GPUs", "sim"),
+    groups = [Group(24, 48, 652, 560, "Laptop: kind or SLURM, simulated GPUs", "sim"),
               Group(704, 48, 332, 470, "Google Cloud g2-standard-4, one NVIDIA L4", "real")]
     arrows = [Arrow("trace", "replay"), Arrow("replay", "kind", "Kubernetes API"), Arrow("kind", "sched"),
               Arrow("sched", "collect", "bind, start, finish"), Arrow("collect", "raw"),
@@ -184,7 +184,7 @@ def dataflow() -> tuple[str, list[Box]]:
         ("submit", "2. The replayer submits it", ["at its arrival time, compressed, via kubectl proxy", "a batch Job (+ PodGroup or LocalQueue per policy)"], "sim"),
         ("admit", "3. Admission (quota-preempt only)", ["Kueue admits within the team's quota", "or evicts a lower-priority workload"], "sim"),
         ("place", "4. Placement", ["default and spread: least allocated; pack: most", "gang: all pods at once or none (Volcano)"], "sim"),
-        ("run", "5. The pods run", ["sleep for duration / speedup on SIMULATED GPUs", "time-sliced experiments run slower"], "sim"),
+        ("run", "5. The pods run", ["sleep for duration / speedup on simulated GPUs", "time-sliced experiments run slower"], "sim"),
         ("events", "6. The collector records events", ["submit, created, pending (+ reason), scheduled", "started, finished, preempted; node allocation"], "data"),
         ("metrics", "7. The report step derives the metrics", ["wait p50/p95, completion time, utilisation", "fragmentation, fairness, inference latency"], "sim"),
         ("verdict", "8. Prereg verdicts, published pass or fail", ["utilisation, gang training wait, inference p95,", "repeatability (the pre-registration)"], "out"),

@@ -41,7 +41,7 @@ text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 <text x="50" y="404">gang: all pods at once or none (Volcano)</text>
 <rect class="box sim" x="40" y="444" width="440" height="71" rx="6"/>
 <text class="t" x="50" y="467">5. The pods run</text>
-<text x="50" y="484">sleep for duration / speedup on SIMULATED GPUs</text>
+<text x="50" y="484">sleep for duration / speedup on simulated GPUs</text>
 <text x="50" y="501">time-sliced experiments run slower</text>
 <rect class="box data" x="40" y="541" width="440" height="71" rx="6"/>
 <text class="t" x="50" y="564">6. The collector records events</text>
@@ -64,7 +64,7 @@ text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 <text x="550" y="290">victim&#x27;s pods deleted,</text>
 <text x="550" y="307">the job is re-run later</text>
 <rect class="box sim" x="16" y="846" width="14" height="14" rx="3"/>
-<text class="small" x="36" y="857">laptop, SIMULATED GPUs</text>
+<text class="small" x="36" y="857">laptop, simulated GPUs</text>
 <rect class="box real" x="200.0" y="846" width="14" height="14" rx="3"/>
 <text class="small" x="220.0" y="857">one rented GPU VM (real)</text>
 <rect class="box data" x="398.0" y="846" width="14" height="14" rx="3"/>

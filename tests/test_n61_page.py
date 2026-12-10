@@ -309,3 +309,12 @@ def test_the_review_minors_read_plainly():
     assert "idle guard is running" in lost["now"]  # says which check
     log = (ROOT / "changelog.md").read_text()
     assert "page's first image" not in log and "first in the Architecture section" in log
+
+
+def test_the_diagrams_say_simulated_calmly_and_still_say_it():
+    from gcs import diagrams
+
+    for name in diagrams.BUILDERS:
+        texts = svg_texts((ROOT / "docs" / "assets" / name).read_text())
+        assert [t for t in texts if re.search(r"SIMULATED|SYNTHETIC", t)] == [], name
+        assert any("simulated" in t for t in texts), name  # the repo rule: anything simulated says simulated
