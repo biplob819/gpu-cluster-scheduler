@@ -7,9 +7,11 @@ while the exporter is scraped once a second, and the captured metrics are compar
 (`gcs.simgpu`) predicts for the same two jobs.
 
 - **Status:** written and tested on a laptop with no GPU (every script's `--dry-run`, the checks against fake tools),
-  then run once on real hardware: the third paid session (2026-12-10, us-central1-a, owner's go of 2026-12-10T03:30Z)
-  landed `results/real-vm/realvm-gcp-g2-standard-4-20261210T084152Z` (`make land-vm`: PASS). Step 1 failed on the
-  day's image kernel and was fixed in the session without a review (Failures and fixes, below).
+  then run once on real hardware: the runbook as it was at 27a9580, plus the hand fix disclosed below, ran in the
+  third paid session (2026-12-10, us-central1-a, owner's go of 2026-12-10T03:30Z) and landed
+  `results/real-vm/realvm-gcp-g2-standard-4-20261210T084152Z` (`make land-vm`: PASS). Step 1 failed on the day's image
+  kernel and was fixed in the session without a review (Failures and fixes, below). Step 1a and step 1's kernel check
+  (d9425d3, D-28) came after that session and have not yet run on a VM.
 - **Provider:** Google Cloud (D-25, the owner's call of 2026-12-08: "Now - I want to use GCP instead of AWS, guide step
   by step"). The earlier AWS plan (D-16) is kept below as history and a fallback only.
 - **Budget:** at most $10 for this repo. The plan below costs about $1.81 and Google Cloud deletes the VM by $2.90.
