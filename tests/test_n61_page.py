@@ -258,7 +258,7 @@ def test_the_page_and_readme_show_the_system_design_first():
     url = "https://github.com/biplob819/gpu-cluster-scheduler/blob/main/docs/assets/system-design.svg"
     assert p["links"]["architecture"] == url
     first = p["images"][0]
-    assert first["src"] == "docs/assets/system-design.svg" and first["kind"] == "architecture"
+    assert first["src"] == "docs/assets/system-design.svg" and first["kind"] == "system"  # labelled "System design" on the page
     for words in ("simulated", "real", "not built"):
         assert words in first["alt"] + " " + first["caption"], words
     (exp,) = [im for im in p["images"] if im["src"] == "docs/assets/architecture.svg"]
