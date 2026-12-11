@@ -55,6 +55,20 @@
 - 2026-12-11: diagrams lowercased to "simulated" and "synthetic" (calmer labels), tests first; the new SVG check
   failed on the capitals before the change.
 
+- 2026-12-11: owner's review of the live page: the system design and the architecture diagram looked alike; the
+  architecture is for engineers, the system design for a PM or AI architect; the page should be an AI builds card.
+  Tests first in `tests/test_n61_views.py` (each failed before its change), one commit per step: system design
+  redrawn as the decision view (3c75365), architecture redrawn as the build view "How it is built" (3c7b91b), data
+  flow unchanged, kind `case-study` (9bd1b1b; the site's schema and CLI ask nothing more of it than of
+  open-source), captions naming the two views (69290cf), the overlap and internals tests (c053382). Overlap of the
+  two views' visible content words (Jaccard): 0.124, bound 0.18; the pair before the change scored 0.265. Full suite
+  1115 passed, ruff clean, `make site-check` 0, diagrams check 0. Both SVGs rasterised with headless Chrome and
+  looked at: no overlap or clipping (one arrow pair crossed the data-store band's title on the first render; the
+  title moved). `portfolio add`, `validate` and `story` ran against a scratch copy of the Portfolio Site only:
+  add "case-study, shipped", validate ok (14 projects), story 22/23 (missing only "Datasets (real, linked)"), and
+  the scratch build lists the page under "AI builds, scored" as an "AI build" card with the Apache-2.0 chip. The
+  real site was not edited. Nothing was pushed or published.
+
 ## Verification (2026-12-10)
 - Fresh verifier, 2026-12-10: PASS, no blockers. Its minors were fixed on 2026-12-11 (56fdd0e, 6388fa6), and the
   owner's go for GitHub Pages through an Actions workflow (2026-12-10) is in cfe7af7.
