@@ -94,3 +94,76 @@ def test_the_system_design_is_decision_level_no_versions_ports_or_implementation
     for word in ("Kueue", "Volcano", "kube-scheduler", "Prometheus", "Grafana", "kind cluster", "nvidia.com", "DCGM",
                  "kubectl", "Kubernetes API", "PodGroup", "SLURM", ".py", ".json", ".yaml"):
         assert word not in text, word
+
+
+# ---- step 2: the architecture diagram is the build view -------------------------------------------------------------
+
+def env(key: str) -> str:
+    (line,) = [ln for ln in (ROOT / "runbook" / "versions.env").read_text().splitlines() if ln.startswith(f"{key}=")]
+    return line.split("=", 1)[1]
+
+
+def pinned_versions() -> dict[str, str]:
+    """Each technology the build view names, with its version read from where the repo pins or records it."""
+    from gcs import policies, slurm
+
+    vendor = {p.name for p in (ROOT / "cluster" / "policies" / "vendor").iterdir()}
+    image = {name: re.search(rf"image: [\w./-]*{name}:(v?[\d.]+)", (ROOT / "cluster" / "monitoring" / f"{name}.yaml")
+                             .read_text()).group(1) for name in ("prometheus", "grafana")}
+    kind = set(re.findall(r"kind (v\d+\.\d+\.\d+)", (ROOT / "docs" / "compute-log.md").read_text()))
+    assert len(kind) == 1  # every laptop session ran the same kind
+    (volcano,) = [re.search(r"v[\d.]+(?=\.yaml)", n).group(0) for n in vendor if n.startswith("volcano")]
+    (kueue,) = [re.search(r"v[\d.]+(?=\.yaml)", n).group(0) for n in vendor if n.startswith("kueue")]
+    dcgm, exporter = env("GCS_DCGM_EXPORTER_IMAGE").rsplit(":", 1)[1].split("-")
+    return {
+        "kind": f"kind {kind.pop()}", "kubernetes": f"Kubernetes {policies.KUBE_VERSION}",
+        "volcano": f"Volcano {volcano}", "kueue": f"Kueue {kueue}",
+        "prometheus": f"Prometheus {image['prometheus']}", "grafana": f"Grafana {image['grafana']}",
+        "slurm": f"SLURM {slurm.SLURM_VERSION}",
+        "driver": f"NVIDIA driver {env('GCS_DRIVER_VERSION')}", "cuda": f"CUDA {env('GCS_CUDA_RELEASE')}",
+        "toolkit": f"NVIDIA Container Toolkit {env('GCS_NCT_VERSION').split('-')[0]}",
+        "dcgm": f"DCGM exporter {exporter} (DCGM {dcgm})",
+        "pytorch": f"PyTorch {env('GCS_PYTORCH_IMAGE').split(':')[1].split('-')[0]}",
+        "vllm": f"vLLM {env('GCS_VLLM_VERSION')}", "model": env("GCS_VLLM_MODEL").split("/")[1],
+        "kernel": f"kernel {env('GCS_KERNEL_VERSION')}", "os": f"Ubuntu {env('GCS_OS_VERSION_ID')}",
+    }
+
+
+def test_the_architecture_names_its_key_technologies_at_their_pinned_versions():
+    _, _, text = built("architecture.svg")
+    for key, want in pinned_versions().items():
+        assert want in text, (key, want)
+    for part in ("kube-scheduler", "nvidia.com/gpu", "node-status patch", "Second kube-scheduler", "pack and spread",
+                 "Trace replayer", "Event collector", "Simulated GPU exporter", "SLURM", "NVIDIA L4", "Landing check"):
+        assert part in text, part
+
+
+def test_the_architecture_is_drawn_by_deployment_boundary():
+    svg, boxes, _ = built("architecture.svg")
+    groups = [t for t in svg_texts(svg) if t.startswith(("Laptop", "kind ", "Google Cloud", "Data stores"))]
+    assert any(g.startswith("Laptop") and "no GPU" in g for g in groups), groups
+    assert any(g.startswith("Google Cloud g2-standard-4") and "NVIDIA L4" in g for g in groups), groups
+    assert any(g.startswith("kind ") for g in groups) and any(g.startswith("Data stores") for g in groups), groups
+    laptop = {"Trace replayer", "Event collector", "Kubernetes API", "Worker nodes", "Simulated GPU exporter",
+              "SLURM", "Landing check"}
+    for b in boxes:
+        if any(b.title.startswith(t) for t in laptop):
+            assert b.kind == "sim", b.title
+    real = [b for b in boxes if b.kind == "real"]
+    assert {b.title.split(" ")[0] for b in real} >= {"NVIDIA", "CUDA", "DCGM", "Ubuntu", "Load"}
+
+
+def test_the_architecture_names_its_interfaces_and_data_stores():
+    _, boxes, text = built("architecture.svg")
+    for interface in ("Kubernetes API", "Prometheus scrape", "results folder, copied back"):
+        assert interface in text, interface
+    stores = {b.title for b in boxes if b.kind == "data"}
+    assert {"Raw events, a folder per run", "Summaries and comparisons", "Real-VM results"} <= stores, stores
+    (dash,) = [b for b in boxes if b.kind == "out"]
+    assert dash.title == "Static dashboard" and "GitHub Pages" in " ".join(dash.lines)
+
+
+def test_the_architecture_is_titled_as_the_build_view():
+    svg, _, _ = built("architecture.svg")
+    title = svg_texts(svg)[-1]
+    assert title.startswith("How it is built") and "engineers" in " ".join(svg_texts(svg)).lower()

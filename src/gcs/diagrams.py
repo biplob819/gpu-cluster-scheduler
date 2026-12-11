@@ -152,45 +152,112 @@ LEGEND = [("sim", "laptop, simulated GPUs"), ("real", "one rented GPU VM (real)"
           ("out", "what readers see")]
 
 
+# The architecture diagram is the build view, for engineers: the components by deployment boundary (the laptop and
+# its kind cluster, the one Google Cloud VM), the interfaces between them (the Kubernetes API, the Prometheus scrape,
+# the copied-back results folder), the data stores and the dashboard, with the versions the repo pins
+# (tests/test_n61_views.py reads each one from its pin). No ids, commands, repo paths or module names.
+ARCH_STYLE = ".grp.data{stroke:#00a888}"
+ARCH_LEGEND = [("sim", "runs on the laptop (simulated GPUs)"), ("real", "the one real GPU VM"),
+               ("data", "data store (committed results)"), ("out", "what readers see")]
+
+
 def architecture() -> tuple[str, list[Box]]:
     boxes = [
-        Box("trace", 40, 70, 300, "Trace of jobs", ["one seeded synthetic trace", "a training and experiment subset"],
-            "data"),
-        Box("replay", 40, 180, 300, "Replayer", ["submits each job at its arrival time", "one Job per trace job, sleeping pods"]),
-        Box("kind", 40, 290, 300, "kind cluster (Kubernetes)", ["workers advertise nvidia.com/gpu", "by a node-status patch"]),
-        Box("sched", 40, 400, 300, "Scheduler under test", ["default | Volcano gang | pack, spread", "time-slicing | Kueue quotas + preempt"]),
-        Box("collect", 40, 510, 300, "Collector", ["pod and workload events", "GPU allocation per node"]),
-        Box("slurm", 380, 180, 280, "SLURM in containers", ["slurmctld and slurmd nodes", "gres over placeholder devices"]),
-        Box("agent", 380, 290, 280, "Agent in the controller", ["sbatch at compressed times", "polls squeue -> the same events"]),
-        Box("simgpu", 380, 400, 280, "Simulated exporter", ["simulated metrics from the pods", "Prometheus + Grafana (local)"]),
-        Box("raw", 40, 640, 300, "Raw results, one folder per run", ["events, jobs, nodes, run, summary", "simulated: true, synthetic: true"],
-            "data"),
-        Box("report", 380, 640, 280, "Report", ["metrics and the latency model,", "verdicts and comparisons"]),
-        Box("vm", 720, 70, 300, "Runbook, step by step", ["0 safeguard, 1a kernel, 1 driver", "2 CUDA, 3 toolkit, 4 DCGM, 5 jobs"],
+        # laptop, outside the cluster
+        Box("trace", 40, 112, 260, "Trace (seeded, synthetic)", ["training gangs, inference services",
+                                                                 "and experiments: team, GPUs, gang",
+                                                                 "size, arrival time, duration"], "data"),
+        Box("replay", 40, 236, 260, "Trace replayer", ["creates one batch Job per trace", "job through the Kubernetes API",
+                                                       "at its arrival time (sped up)"]),
+        Box("collect", 40, 360, 260, "Event collector", ["watches pods and workloads on", "the Kubernetes API: pending and",
+                                                         "why, bound, started, finished,",
+                                                         "preempted; GPUs held per node"]),
+        # the kind cluster
+        Box("api", 350, 148, 140, "Kubernetes API", ["server v1.37.0", "", "Jobs, Pods,", "Nodes", "PodGroups",
+                                                     "(Volcano)", "Workloads,", "ClusterQueues", "(Kueue)"], hh=450),
+        Box("s-default", 530, 180, 230, "Default kube-scheduler", ["v1.37.0: the baseline,", "no policy"], fill=2),
+        Box("s-volcano", 772, 180, 230, "Volcano v1.16.1", ["gang: a PodGroup's pods bind", "together or not at all"],
+            fill=2),
+        Box("s-kueue", 530, 263, 230, "Kueue v0.20.9", ["team ClusterQueues: quotas,", "priority and preemption"],
+            fill=2),
+        Box("s-second", 772, 263, 230, "Second kube-scheduler", ["profiles pack and spread:",
+                                                                  "Most/LeastAllocated, GPUs only"], fill=2),
+        Box("workers", 530, 372, 230, "Worker nodes", ["3 kind workers with 4, 4, 8", "simulated GPUs: nvidia.com/gpu",
+                                                       "set by a node-status patch,", "no device plugin; time-slicing",
+                                                       "adds nvidia.com/gpu.shared"]),
+        Box("simexp", 772, 372, 230, "Simulated GPU exporter", ["DCGM-style utilisation and",
+                                                                "memory per GPU, from the pods",
+                                                                "bound to it; every series",
+                                                                'labelled simulated="true"'], fill=5),
+        Box("grafana", 530, 518, 212, "Grafana 12.1.0", ["simulated-GPU dashboard;", "real-VM DCGM one as JSON"]),
+        Box("prom", 772, 518, 230, "Prometheus v3.5.0", ["scrapes the simulated", "exporter"]),
+        # laptop, beside the cluster
+        Box("slurm", 350, 640, 330, "SLURM 24.11.5 in containers", ["slurmctld, 3 slurmd and munge;",
+                                                                    "gres on placeholder devices",
+                                                                    "(simulated GPUs); an agent runs",
+                                                                    "sbatch at each arrival, polls squeue"]),
+        Box("landing", 730, 640, 300, "Landing check", ["checks the copied-back folder",
+                                                        "against the pins and the launch",
+                                                        "record before it is committed"]),
+        # the one Google Cloud VM, top of the stack first
+        Box("load", 1096, 112, 368, "Load (containers, synthetic)", ["PyTorch 2.15.0 training loop; vLLM 0.34.0",
+                                                                     "serving Qwen2.5-0.5B-Instruct"], "real"),
+        Box("docker", 1096, 191, 368, "Docker + NVIDIA Container Toolkit 1.20.2", ["gives the containers the GPU"],
             "real"),
-        Box("dcgm", 720, 180, 300, "DCGM exporter 4.10.0", ["scraped once a second", "PyTorch training + vLLM service"],
+        Box("cuda", 1096, 253, 368, "CUDA 13.5", ["toolkit 13.5.1, checked with the CUDA samples"], "real"),
+        Box("driver", 1096, 315, 368, "NVIDIA driver 620.70.10", ["open kernel modules, built for the pinned kernel"],
             "real"),
-        Box("land", 720, 290, 300, "Landing check", ["checks the copied-back folder", "against pins and launch record"],
+        Box("os", 1096, 377, 368, "Ubuntu 24.04, kernel 6.8.0-1077-gcp", ["kernel pinned; installed and checked first"],
             "real"),
-        Box("realres", 720, 400, 300, "Real-VM results", ["DCGM scrapes, phases, run record", "comparison with the simulated exporter"],
+        Box("gpu", 1096, 439, 368, "NVIDIA L4 (real GPU)", ["23034 MiB framebuffer"], "real"),
+        Box("dcgm", 1096, 523, 368, "DCGM exporter 4.10.0 (DCGM 4.8.0)", ["reads the L4; scraped once a second",
+                                                                          "into a results folder on the VM"], "real"),
+        # data stores and the dashboard
+        Box("raw", 40, 820, 260, "Raw events, a folder per run", ["pod events, jobs, nodes, run",
+                                                                  "record (JSONL and JSON),",
+                                                                  "labelled simulated, synthetic"], "data"),
+        Box("report", 330, 820, 230, "Report", ["re-derives every metric from", "the raw events; computes the",
+                                                "pre-registered verdicts"]),
+        Box("sums", 590, 820, 290, "Summaries and comparisons", ["set medians and verdicts, the",
+                                                                 "policy comparison, SLURM vs", "Kubernetes (JSON)"],
             "data"),
-        Box("sum", 380, 760, 280, "Summaries and comparisons", ["set medians, prereg verdicts", "SLURM vs kube, policies"],
-            "data"),
-        Box("site", 720, 760, 300, "Dashboard", ["built from committed results, every", "number traced to its file"],
-            "out"),
-        Box("grafana", 720, 640, 300, "Grafana JSON", ["simulated GPUs dashboard (laptop)", "real-VM DCGM dashboard"],
-            "out"),
+        Box("realres", 910, 820, 280, "Real-VM results", ["DCGM scrapes, phases, run", "record, comparison with the",
+                                                          "simulated exporter"], "data"),
+        Box("site", 1240, 820, 240, "Static dashboard", ["on GitHub Pages: one HTML", "page built only from the",
+                                                         "committed results, each", "number naming its file"], "out"),
     ]
-    groups = [Group(24, 48, 652, 560, "Laptop: kind or SLURM, simulated GPUs", "sim"),
-              Group(704, 48, 332, 470, "Google Cloud g2-standard-4, one NVIDIA L4", "real")]
-    arrows = [Arrow("trace", "replay"), Arrow("replay", "kind", "Kubernetes API"), Arrow("kind", "sched"),
-              Arrow("sched", "collect", "bind, start, finish"), Arrow("collect", "raw"),
-              Arrow("trace", "slurm", "subset", "right"), Arrow("slurm", "agent"),
-              Arrow("agent", "raw", "", "left"), Arrow("raw", "report", "", "right"),
-              Arrow("report", "sum"), Arrow("vm", "dcgm"), Arrow("dcgm", "land", "copied back"),
-              Arrow("land", "realres"), Arrow("realres", "grafana", "metric names"),
-              Arrow("sum", "site", "", "right"), Arrow("realres", "report", "", "left")]
-    svg = render("GPU Cluster Scheduler: how the experiment is built", 1060, 880, groups, boxes, arrows, LEGEND)
+    groups = [Group(20, 76, 1030, 685, "Laptop: Docker in a colima VM, no GPU", "sim"),
+              Group(330, 112, 700, 500, "kind v0.33.0 cluster, Kubernetes v1.37.0: a control plane and 3 workers",
+                    "sim"),
+              Group(516, 148, 500, 200, "Scheduler under test (one per run): binds pods", "sim"),
+              Group(1080, 76, 400, 534, "Google Cloud g2-standard-4: one NVIDIA L4", "real"),
+              Group(20, 790, 1190, 134, "", "data")]
+    # the data stores' title sits clear of the two arrows coming down into the raw events
+    notes = ((342, 810, "gt", "Data stores: committed results, the dashboard's only input"),)
+    arrows = [
+        Line([(170, 200), (170, 234)]),  # trace -> replayer
+        Line([(300, 280), (348, 280)]),  # replayer -> API: create Jobs
+        Line([(350, 412), (302, 412)]),  # API -> collector: watch
+        Line([(516, 248), (492, 248)]),  # schedulers <-> API: watch and bind
+        Line([(490, 433), (528, 433)]),  # API -> worker nodes
+        Line([(887, 518), (887, 496)], "Prometheus scrape", (893, 510)),
+        Line([(742, 553), (770, 553)]),  # Grafana queries Prometheus
+        Line([(170, 465), (170, 818)]),  # collector -> raw events
+        Line([(350, 692), (240, 692), (240, 818)], "same event format", (246, 780)),  # SLURM agent -> raw events
+        Line([(1280, 523), (1280, 495)], "reads", (1286, 513)),  # DCGM exporter reads the L4
+        Line([(1280, 594), (1280, 684), (1032, 684)], "results folder, copied back (scp)", (1060, 676)),
+        Line([(880, 728), (880, 770), (1050, 770), (1050, 818)]),  # landing check -> real-VM results
+        Line([(300, 864), (328, 864)]),  # raw events -> report
+        Line([(560, 864), (588, 864)]),  # report -> summaries
+        Line([(1190, 864), (1238, 864)]),  # real-VM results -> dashboard
+        Line([(735, 908), (735, 944), (1360, 944), (1360, 927)]),  # summaries -> dashboard
+    ]
+    subtitle = (("For engineers: what runs where, how the parts connect, and the versions the repo pins. The laptop "
+                 "has no GPU: its cluster's GPUs are simulated."),
+                ("Each scheduling policy ran on its own fresh cluster; SLURM ran the same trace's training and "
+                 "experiment jobs beside it."))
+    svg = render("How it is built: components, interfaces and data stores", 1500, 990, groups, boxes, arrows,
+                 ARCH_LEGEND, subtitle, ARCH_STYLE, notes)
     return svg, boxes
 
 
