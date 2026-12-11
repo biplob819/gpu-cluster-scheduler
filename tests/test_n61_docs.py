@@ -209,11 +209,14 @@ def portfolio() -> dict:
 STORY = ["overview", "impact", "pain", "bet", "priorities", "evals", "improvements", "monitoring", "learnings", "next"]
 
 
-def test_portfolio_has_the_site_shape_and_kind_open_source():
+def test_portfolio_has_the_site_shape_and_kind_case_study():
     p = portfolio()
     for k in ("slug", "title", "tagline", "kind", "status", "year", "links", "story"):
         assert p.get(k), k
-    assert p["kind"] == "open-source" and p["status"] in ("live", "launching", "shipped", "building", "design")
+    # owner's review of 2026-12-11: an "AI builds" card like the other builds. The site's schema asks nothing more
+    # of case-study than of open-source (same required fields, same status list); the licence chip still shows.
+    assert p["kind"] == "case-study" and p["status"] in ("live", "launching", "shipped", "building", "design")
+    assert p["license"] == "Apache-2.0"
     assert len(p["tagline"]) < 200 and p["links"]["repo"] == "https://github.com/biplob819/gpu-cluster-scheduler"
     for k, v in p["links"].items():
         assert v.startswith("https://"), k
