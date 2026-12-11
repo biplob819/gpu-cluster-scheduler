@@ -199,8 +199,7 @@ def test_how_i_built_it_exists_is_linked_and_quotes_only_sourced_numbers():
 
 SVG_NS = "{http://www.w3.org/2000/svg}"
 SYSTEM = ROOT / "docs" / "assets" / "system-design.svg"
-LEGEND = {"built": "built and tested in this repo (simulated cluster)", "real": "run on the one real GPU VM",
-          "nb": "not built here"}
+LEGEND = {"built": "built and tested here (simulated GPUs)", "real": "the one real GPU VM", "nb": "not built here"}
 
 
 def svg_texts(svg: str) -> list[str]:
@@ -217,17 +216,17 @@ def test_the_system_design_is_generated_like_the_other_diagrams():
     svg, boxes = diagrams.BUILDERS["system-design.svg"]()
     assert SYSTEM.read_text() == svg, "stale: run make diagrams"
     assert diagrams.main(["check"]) == 0
-    # every layer of the stack and of observability, and what is not built
+    # the decision view (owner's review of 2026-12-11): teams, problems, levers, outcomes, what is not covered;
+    # tests/test_n61_views.py checks each part
     text = " ".join(svg_texts(svg))
-    for part in ("Teams", "training gangs", "inference services", "experiments", "queues", "Kueue", "quota",
-                 "priority", "preemption", "Volcano", "gang", "kube-scheduler", "pack", "spread", "node pools",
-                 "time-slicing", "device layer", "DCGM exporter", "Prometheus", "Grafana", "Dashboard",
-                 "device plugin", "MIG", "fabric", "Chargeback"):
+    for part in ("Training teams", "Inference teams", "Experiment teams", "Idle GPUs", "Half-started gangs",
+                 "latency spikes", "quotas and preemption", "gang scheduling", "pack or spread", "time-slicing",
+                 "MIG", "fabric", "Chargeback"):
         assert part in text, part
     kinds = {b.kind for b in boxes}
-    assert kinds == {"built", "real", "nb"}
-    assert {b.title for b in boxes if b.kind == "real"} >= {"One real GPU VM", "DCGM exporter on the real VM"}
-    assert all(b.kind == "nb" for b in boxes if re.search(r"device plugin|MIG|fabric|Chargeback", b.title))
+    assert kinds == {"ctx", "built", "real", "nb"}
+    assert {b.title for b in boxes if b.kind == "real"} == {"One real GPU machine"}
+    assert all(b.kind == "nb" for b in boxes if re.search(r"MIG|fabric|Chargeback", b.title))
 
 
 def test_the_system_design_labels_carry_no_numbers_and_claim_no_scale():
@@ -289,11 +288,6 @@ def test_the_svg_scan_catches_what_it_is_for():
         assert SVG_INTERNAL.search(bad), bad
     for ok in ("Report", "nvidia.com/gpu", "Landing check", "gcs_simulated metrics"):
         assert not SVG_INTERNAL.search(ok), ok
-
-
-def test_the_slurm_box_sits_under_a_column_title_that_names_it():
-    texts = svg_texts(SYSTEM.read_text())
-    assert "Observability, results and SLURM" in texts and "Observability and results" not in texts
 
 
 def test_the_inference_improvement_carries_the_gang_caveat():

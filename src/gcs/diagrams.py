@@ -30,13 +30,13 @@ class Box:
     w: float
     title: str
     lines: list[str] = field(default_factory=list)
-    kind: str = "sim"  # sim | real | data | out | group
+    kind: str = "sim"  # sim | real | data | out, or a diagram's own class
+    fill: int = 0  # at least this many body lines tall, so boxes in a row line up
+    hh: float = 0  # a fixed height, for a tall box
 
     @property
     def h(self) -> float:
-        return PAD * 2 + LINE_H * (1 + len(self.lines)) if self.kind != "group" else self._h
-
-    _h: float = 0
+        return self.hh or PAD * 2 + LINE_H * (1 + max(len(self.lines), self.fill))
 
 
 @dataclass
@@ -57,6 +57,14 @@ class Arrow:
     side: str = "down"  # down | up | right | left | up-left
 
 
+@dataclass
+class Line:
+    """An arrow along explicit points, ending at the last one; its label, if any, sits at `at`."""
+    pts: list[tuple[float, float]]
+    label: str = ""
+    at: tuple[float, float] = (0, 0)
+
+
 STYLE = """
 text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-size:13px;fill:#191919}
 .t{font-weight:600}.small{font-size:11px;fill:#555555}.gt{font-weight:700;font-size:14px}
@@ -71,8 +79,9 @@ def _esc(s: str) -> str:
     return html.escape(s, quote=True)
 
 
-def render(title: str, width: int, height: int, groups: list[Group], boxes: list[Box], arrows: list[Arrow],
-           legend: list[tuple[str, str]], subtitle: tuple[str, ...] = (), extra_style: str = "") -> str:
+def render(title: str, width: int, height: int, groups: list[Group], boxes: list[Box], arrows: list[Arrow | Line],
+           legend: list[tuple[str, str]], subtitle: tuple[str, ...] = (), extra_style: str = "",
+           notes: tuple[tuple[float, float, str, str], ...] = ()) -> str:
     by = {b.id: b for b in boxes}
     out = [(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="{width}" '
            f'height="{height}" role="img" aria-label="{_esc(title)}">'),
@@ -85,8 +94,16 @@ def render(title: str, width: int, height: int, groups: list[Group], boxes: list
         out.append(f'<text class="small" x="16" y="{42 + 15 * i}">{_esc(line)}</text>')
     for g in groups:
         out.append(f'<rect class="grp {g.kind}" x="{g.x}" y="{g.y}" width="{g.w}" height="{g.h}" rx="10"/>')
-        out.append(f'<text class="gt" x="{g.x + 12}" y="{g.y + 20}">{_esc(g.title)}</text>')
+        if g.title:
+            out.append(f'<text class="gt" x="{g.x + 12}" y="{g.y + 20}">{_esc(g.title)}</text>')
+    for x, y, cls, text in notes:  # free text: row labels in a gutter
+        out.append(f'<text class="{cls}" x="{x}" y="{y}">{_esc(text)}</text>')
     for ar in arrows:
+        if isinstance(ar, Line):
+            out.append(f'<path class="arrow" d="M{" L".join(f"{x},{y}" for x, y in ar.pts)}"/>')
+            if ar.label:
+                out.append(f'<text class="small" x="{ar.at[0]}" y="{ar.at[1]}">{_esc(ar.label)}</text>')
+            continue
         a, b = by[ar.a], by[ar.b]
         if ar.side == "down":
             x1, y1, x2, y2 = a.x + a.w / 2, a.y + a.h, b.x + b.w / 2, b.y
@@ -207,79 +224,117 @@ def dataflow() -> tuple[str, list[Box]]:
     return svg, boxes + side
 
 
-# The system design: where each evaluated policy acts on one shared GPU pool, and what is not built here.
-# Solid blue = built and tested in this repo on the simulated cluster; orange = run on the one real GPU VM;
-# dashed grey = not built here. Labels carry no numbers (tests/test_n61_page.py).
+# The system design is the decision view, for a PM or AI architect deciding how to run one shared GPU pool: who uses
+# it and what each team needs, what goes wrong with no policy, the levers as named policies grouped by the question
+# each answers, and each lever's trade-off and measured outcome in words. Each column follows one need from problem
+# to lever to outcome. No versions, ports, file or module names, no numbers (tests/test_n61_views.py); the build
+# view, with the components and versions, is architecture.svg.
 SYSTEM_STYLE = """
-.built{fill:#eef5fd;stroke:#257de0}.nb{fill:#ffffff;stroke:#8a8a8a;stroke-dasharray:6 4}
-.grp.lane{stroke:none}
+.ctx{fill:#f4f4f4;stroke:#8a8a8a}.built{fill:#eef5fd;stroke:#257de0}.nb{fill:#ffffff;stroke:#8a8a8a;stroke-dasharray:6 4}
+.grp.lane{stroke:none;fill:#f8fafc}.rl{font-weight:700;font-size:14px}.rs{font-size:12px;fill:#555555}
 """
-SYSTEM_LEGEND = [("built", "built and tested in this repo (simulated cluster)"), ("real", "run on the one real GPU VM"),
-                 ("nb", "not built here")]
+SYSTEM_LEGEND = [("ctx", "the teams and their problems"), ("built", "built and tested here (simulated GPUs)"),
+                 ("real", "the one real GPU VM"), ("nb", "not built here")]
+SD_X0, SD_COL, SD_GAP = 176, 300, 24  # a gutter of row labels, then four columns, one per lever
+
+
+def _col(i: int, span: int = 1) -> tuple[float, float]:
+    """x and width of column i, spanning `span` columns."""
+    return SD_X0 + i * (SD_COL + SD_GAP), span * SD_COL + (span - 1) * SD_GAP
 
 
 def system_design() -> tuple[str, list[Box]]:
-    main = [
-        ("teams", "Teams and their workloads", ["research-a, research-b and product teams",
-                                                "training gangs, inference services, experiments"]),
-        ("queues", "Submission into queues", ["one Job per workload, at its arrival time",
-                                              "queues: training, inference, experiments"]),
-        ("kueue", "Admission: Kueue", ["team quotas, priority and preemption",
-                                       "admits a workload or evicts a lower one"]),
-        ("volcano", "Gang scheduling: Volcano", ["all of a job's pods placed at once, or none"]),
-        ("kube", "Placement: kube-scheduler scoring", ["pack (most allocated) or spread (least)",
-                                                       "scored on GPUs only"]),
-        ("pools", "GPU node pools", ["kind workers advertising simulated GPUs",
-                                     "time-slicing: shared GPUs on one node"]),
-        ("device", "GPU device layer (simulated)", ["GPUs advertised by a node-status patch",
-                                                    "no device plugin, no GPU hardware"]),
+    rows = [  # (row label lines, fill, [(id, first column, span, title, lines, kind)])
+        (("Who uses the pool", "and what each needs"), 3, [
+            ("inf", 0, 1, "Inference teams", ["serve models to users all day;", "need: steady, low latency, so a",
+                                              "service must stay placed"], "ctx"),
+            ("train", 1, 1, "Training teams", ["multi-GPU jobs that run for hours;",
+                                               "need: every GPU of a job at once", "(a whole gang), or none"], "ctx"),
+            ("exp", 2, 2, "Experiment teams", ["many short, small jobs;",
+                                               "need: cheap and quick; a share of one GPU is often enough"], "ctx")]),
+        (("What goes wrong", "with no policy"), 3, [
+            ("p-lat", 0, 1, "Inference latency spikes", ["a service waits for GPUs behind", "batch work, and its requests",
+                                                         "queue until it is placed"], "ctx"),
+            ("p-gang", 1, 1, "Half-started gangs hold GPUs", ["part of a training job starts and",
+                                                              "holds its GPUs idle while it", "waits for the rest"],
+             "ctx"),
+            ("p-idle", 2, 2, "Idle GPUs while jobs queue", ["free GPUs left in pieces too small for the next job:",
+                                                            "capacity that is paid for but unused"], "ctx")]),
+        (("The levers", "by the question", "each answers"), 4, [
+            ("l-quota", 0, 1, "Who gets admitted?", ["Policy: team quotas and preemption",
+                                                     "each team has a GPU share; urgent", "work may evict lower-priority",
+                                                     "work, which runs again later"], "built"),
+            ("l-gang", 1, 1, "Do multi-GPU jobs start whole?", ["Policy: gang scheduling",
+                                                                "all of a job's GPUs at once, or",
+                                                                "the job waits; nothing half-starts"], "built"),
+            ("l-place", 2, 1, "Where do jobs land?", ["Policy: pack or spread", "pack fills busy nodes first to",
+                                                      "keep whole nodes free; spread", "evens the load across nodes"],
+             "built"),
+            ("l-share", 3, 1, "Can GPUs be shared?", ["Policy: time-slicing", "small jobs take turns on one",
+                                                      "GPU; each runs slower"], "built")]),
+        (("What each did", "outcome and trade-off,", "measured, in words"), 4, [
+            ("out-quota", 0, 1, "Inference stayed placed", ["latency met the pre-registered bar;",
+                                                            "trade-off: it evicts lower-priority",
+                                                            "work, which must run again, and",
+                                                            "training waited longer"], "built"),
+            ("out-gang", 1, 1, "Half-started waste gone", ["almost no GPU time held by",
+                                                           "half-started jobs; inference", "latency also under the bar;",
+                                                           "but barely moved training wait"], "built"),
+            ("out-place", 2, 1, "Small, mixed effect", ["pack: utilisation about the same,",
+                                                        "inference latency worse;", "spread: inference latency better,",
+                                                        "still well above the bar"], "built"),
+            ("out-share", 3, 1, "Worst on this trace", ["lowest utilisation, longest",
+                                                        "training waits and highest", "inference latency of every",
+                                                        "policy tried"], "built")]),
+        (("Overall",), 1, [
+            ("overall", 0, 4, "No policy moved utilisation the pre-registered amount",
+             [("the largest gain, under quotas and preemption, counted GPU time spent on work that was evicted and "
+               "run again")], "built")]),
+        (("Not covered", "and the one real", "GPU machine"), 3, [
+            ("fabric", 0, 1, "Real GPU fabric between nodes", ["no fast links between GPU nodes;",
+                                                               "one simulated pool on a laptop"], "nb"),
+            ("mig", 1, 1, "MIG partitions", ["hardware slices of one GPU;", "no meaning on simulated GPUs"], "nb"),
+            ("charge", 2, 1, "Chargeback per team", ["cost per team from the usage", "data; not built"], "nb"),
+            ("vm", 3, 1, "One real GPU machine", ["set up by hand to check the", "simulated GPU metrics: utilisation",
+                                                  "was close, memory use was not"], "real")]),
     ]
     boxes: list[Box] = []
-    y = 104
-    for bid, title, lines in main:
-        b = Box(bid, 40, y, 380, title, lines, "built")
-        boxes.append(b)
-        y += b.h + 26
-    row = {b.id: b.y for b in boxes}
-    mid, right = 460, 820
-    boxes += [
-        Box("slurm", mid, row["teams"], 320, "SLURM in containers", ["the training and experiment jobs,",
-                                                                    "compared beside this stack"], "built"),
-        Box("site", mid, row["kueue"], 320, "Dashboard (GitHub Pages)", ["static page from committed results",
-                                                                        "every number traced to its file"], "built"),
-        Box("collect", mid, row["volcano"], 320, "Event collector", ["pod and queue events from the API,",
-                                                                    "every metric re-derived from them"], "built"),
-        Box("grafana", mid, row["kube"], 320, "Grafana", ["simulated GPUs dashboard",
-                                                          "real-VM DCGM dashboard (JSON)"], "built"),
-        Box("prom", mid, row["pools"], 320, "Prometheus", ["scrapes the simulated exporter"], "built"),
-        Box("simexp", mid, row["device"], 320, "Simulated DCGM-style exporter", ["per-GPU utilisation and memory,",
-                                                                                "labelled simulated in every metric"],
-            "built"),
-        Box("fabric", right, row["teams"], 340, "Multi-node GPU fabric", ["NVLink or InfiniBand between nodes"], "nb"),
-        Box("charge", right, row["queues"], 340, "Chargeback per team", ["cost per team from the usage data"], "nb"),
-        Box("topo", right, row["kueue"], 340, "Topology-aware placement", ["needs racks and links modelled"], "nb"),
-        Box("plugin", right, row["volcano"], 340, "Real GPU device plugin", ["the NVIDIA plugin on real nodes"], "nb"),
-        Box("mig", right, row["kube"], 340, "MIG partitions", ["cut: no meaning on simulated GPUs"], "nb"),
-        Box("dcgm", right, row["pools"], 340, "DCGM exporter on the real VM", ["read once a second, compared with",
-                                                                             "the simulated exporter"], "real"),
-        Box("vm", right, row["device"], 340, "One real GPU VM", ["driver, CUDA, container toolkit by hand",
-                                                                 "synthetic training and inference load"], "real"),
-    ]
-    bottom = max(b.y + b.h for b in boxes)
-    height = int(bottom + 60)
-    groups = [Group(24, 66, 412, bottom - 52, "Built here: the scheduling stack", "lane"),
-              Group(mid - 16, 66, 352, bottom - 52, "Observability, results and SLURM", "lane"),
-              Group(right - 16, 66, 372, bottom - 52, "Not built here, and the one real VM", "lane")]
-    arrows = [Arrow("teams", "queues", "submit"), Arrow("queues", "kueue", "admit"), Arrow("kueue", "volcano"),
-              Arrow("volcano", "kube", "place"), Arrow("kube", "pools", "bind"), Arrow("pools", "device"),
-              Arrow("device", "simexp", "", "right"), Arrow("simexp", "prom", "", "up"),
-              Arrow("prom", "grafana", "", "up"), Arrow("kube", "collect", "", "right"),
-              Arrow("collect", "site", "", "up"), Arrow("vm", "dcgm", "", "up"), Arrow("dcgm", "grafana", "", "left")]
-    subtitle = (("Where each evaluated policy acts on one shared pool of simulated GPUs on a laptop. Each policy ran "
-                 "alone on a fresh cluster:"),
-                "the stack shows where each one acts, not a tested combination.")
-    svg = render("GPU Cluster Scheduler: system design on a shared GPU pool", 1180, height, groups, boxes, arrows,
-                 SYSTEM_LEGEND, subtitle, SYSTEM_STYLE)
+    groups: list[Group] = []
+    notes: list[tuple[float, float, str, str]] = []
+    width = SD_X0 + 4 * SD_COL + 3 * SD_GAP + 24
+    y = 84
+    for labels, fill, items in rows:
+        row = [Box(bid, *_col(c, span)[:1], y + 14, _col(c, span)[1], title, lines, kind, fill)
+               for bid, c, span, title, lines, kind in items]
+        h = max(b.h for b in row)
+        groups.append(Group(12, y, width - 24, h + 28, "", "lane"))
+        for i, text in enumerate(labels):
+            notes.append((28, y + 34 + 17 * i, "rl" if i == 0 else "rs", text))
+        boxes += row
+        y += h + 28 + 16
+    by = {b.id: b for b in boxes}
+
+    def down(a: str, b: str, bx: float | None = None) -> Line:
+        """From a's bottom centre to b's top, at b's centre (an elbow when they differ)."""
+        A, B = by[a], by[b]
+        x1, x2, y1, y2 = A.x + A.w / 2, (B.x + B.w / 2) if bx is None else bx, A.y + A.h, B.y - 2
+        if abs(x1 - x2) < 1:
+            return Line([(x1, y1), (x2, y2)])
+        mid = (y1 + B.y) / 2
+        return Line([(x1, y1), (x1, mid), (x2, mid), (x2, y2)])
+
+    arrows = [down("inf", "p-lat"), down("train", "p-gang"), down("exp", "p-idle"),
+              down("p-lat", "l-quota"), down("p-gang", "l-gang"), down("p-idle", "l-place"), down("p-idle", "l-share"),
+              down("l-quota", "out-quota"), down("l-gang", "out-gang"), down("l-place", "out-place"),
+              down("l-share", "out-share")]
+    for o in ("out-quota", "out-gang", "out-place", "out-share"):
+        arrows.append(down(o, "overall", by[o].x + by[o].w / 2))
+    subtitle = (("For a PM or AI architect deciding how to run one GPU pool shared by three kinds of team. Each column "
+                 "follows a need from the problem to the lever that answers it and what that lever did."),
+                ("Measured on simulated GPUs with a synthetic trace. Each policy ran alone on a fresh cluster, so the "
+                 "levers were not tested in combination."))
+    svg = render("System design: deciding how to run a shared GPU pool", width, int(y + 34), groups, boxes, arrows,
+                 SYSTEM_LEGEND, subtitle, SYSTEM_STYLE, tuple(notes))
     return svg, boxes
 
 
