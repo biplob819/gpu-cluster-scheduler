@@ -167,3 +167,71 @@ def test_the_architecture_is_titled_as_the_build_view():
     svg, _, _ = built("architecture.svg")
     title = svg_texts(svg)[-1]
     assert title.startswith("How it is built") and "engineers" in " ".join(svg_texts(svg)).lower()
+
+
+# ---- step 6: the two views stay apart, and no diagram shows internals -----------------------------------------------
+
+STOP = {"the", "and", "for", "with", "from", "its", "one", "per", "are", "not", "all", "any", "but", "each", "into",
+        "here", "this", "that", "what", "who", "how", "was", "can", "may", "too", "out", "own", "set", "has"}
+
+
+def words(texts: list[str]) -> set[str]:
+    """The content words of a diagram's visible text: lowercase, three letters or more, common words dropped."""
+    return {w for w in re.findall(r"[a-z][a-z.-]*[a-z]", " ".join(texts).lower()) if len(w) > 2 and w not in STOP}
+
+
+def jaccard(a: set[str], b: set[str]) -> float:
+    return len(a & b) / len(a | b)
+
+
+# The bound. The pair the owner found alike (system design and architecture at 689f0bb) scored 0.265 on this
+# measure: they shared 60 content words, most of them component names (Kueue, Volcano, Prometheus, Grafana,
+# collector, exporter, dashboard). The redrawn pair scores 0.124. Two pictures of one system must share its domain
+# words (GPU, training, inference, simulated, trace and the policy names), so zero is not the aim; 0.18 leaves room
+# for a reworded label and still fails well before the pair drifts back towards the old overlap.
+MAX_OVERLAP = 0.18
+
+
+def test_the_two_views_share_little_visible_text():
+    sd = words(svg_texts((ASSETS / "system-design.svg").read_text()))
+    arch = words(svg_texts((ASSETS / "architecture.svg").read_text()))
+    score = jaccard(sd, arch)
+    assert score < MAX_OVERLAP, (round(score, 3), sorted(sd & arch))
+    # the measure catches what it is for: a system design that took over the build view's labels fails it
+    assert jaccard(sd | arch, arch) > MAX_OVERLAP and jaccard(arch, arch) == 1
+
+
+def internals(snake_case: bool = True) -> re.Pattern:
+    """Ids, commands, repo paths, file and module names, and the Makefile's hyphenated targets. snake_case also
+    catches identifiers such as trace field names; the data-flow diagram names the trace's fields (job_id, submit_s)
+    and stays as it was, so it is checked without that part."""
+    mk = (ROOT / "Makefile").read_text()
+    targets = sorted({t for t in re.findall(r"^([a-z][\w-]*):", mk, re.MULTILINE) if "-" in t}, key=len, reverse=True)
+    modules = [p.stem for p in (ROOT / "src" / "gcs").glob("*.py") if not p.stem.startswith("_")]
+    not_words = [m for m in modules if "_" in m or m in ("simgpu", "landvm", "realvm", "kube")]
+    names = "|".join(map(re.escape, targets + not_words))
+    return re.compile(r"\b[DL]-\d+\b|\bmake |\b(?:results|traces|docs|runbook|site|specs|src|tests|cluster|slurm)/"
+                      r"|\bgcs\b|\b\w+\.(?:py|sh|ya?ml|json|jsonl|env|md|tsv)\b"
+                      + (r"|\b[a-z]+_[a-z_]+\b" if snake_case else "")
+                      + rf"|(?<![\w-])(?:{names})(?![\w-])")  # whole names: kube is not kube-scheduler
+
+
+def test_no_diagram_shows_an_id_a_command_a_path_a_file_or_a_module_name():
+    found = {name: [t for t in svg_texts((ASSETS / name).read_text())
+                    if internals(snake_case=name != "dataflow.svg").search(t)] for name in diagrams.BUILDERS}
+    assert found == {name: [] for name in diagrams.BUILDERS}
+    pat = internals()
+    for bad in ("D-21", "make site", "results/raw", "gcs.collect", "simgpu", "slurm_agent", "versions.env",
+                "site-check", "land-vm", "kind-config", "replay.py", "realvm", "kube", "submit_s"):
+        assert pat.search(bad), bad
+    for ok in ("nvidia.com/gpu", "nvidia.com/gpu.shared", "kube-scheduler", "node-status patch", "Landing check",
+               "Qwen2.5-0.5B-Instruct", "g2-standard-4", "real-VM results", "time-slicing", "Raw events"):
+        assert not pat.search(ok), ok
+
+
+def test_both_views_regenerate_byte_identically():
+    for name in ("system-design.svg", "architecture.svg"):
+        first, _ = diagrams.BUILDERS[name]()
+        second, _ = diagrams.BUILDERS[name]()
+        assert first == second == (ASSETS / name).read_text(), name
+    assert diagrams.main(["check"]) == 0
