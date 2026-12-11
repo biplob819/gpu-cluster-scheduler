@@ -99,15 +99,18 @@ $0.00 in cloud spend.
 
 ## Architecture
 
-System design: where each evaluated policy acts on one shared pool of simulated GPUs. Blue is built and tested here
-on the simulated cluster, orange ran on the one real GPU VM, and dashed boxes are not built here. Each policy ran
-alone on a fresh cluster, so the stack shows where each acts, not a tested combination.
+System design, the decision view, for a PM or AI architect choosing how to run a shared GPU pool: who uses the pool
+and what each team needs, what goes wrong with no policy, the four levers grouped by the question each answers, and
+each lever's trade-off and measured outcome in words. Each policy ran alone on a fresh cluster with SIMULATED GPUs
+and a SYNTHETIC trace, so the levers were not tested in combination.
 
-![System design: Kueue admission, Volcano gang scheduling, kube-scheduler pack and spread, time-slicing and observability on one shared pool of SIMULATED GPUs, the one real GPU VM, and what is not built here](docs/assets/system-design.svg)
+![System design, the decision view: teams and their needs, the problems, the levers by question and each lever's measured outcome on SIMULATED GPUs](docs/assets/system-design.svg)
 
-How the experiment is built:
+How it is built, the build view, for engineers: each component by where it runs (the laptop's kind cluster with
+SIMULATED GPUs, SLURM in containers, the one real Google Cloud L4 VM), the interfaces between them, the data stores
+and the pinned versions.
 
-![Architecture: the SIMULATED laptop cluster, the policies, SLURM in containers, the collector and the real-VM path](docs/assets/architecture.svg)
+![How it is built: the laptop's kind cluster with SIMULATED GPUs, the schedulers under test, SLURM in containers, the one real L4 VM, the interfaces and the data stores](docs/assets/architecture.svg)
 
 ![Scheduling flow: a trace job through admission, placement, pending and eviction to the collector and the prereg verdicts](docs/assets/dataflow.svg)
 

@@ -260,12 +260,14 @@ def test_the_page_and_readme_show_the_system_design_first():
     assert first["src"] == "docs/assets/system-design.svg" and first["kind"] == "system"  # labelled "System design" on the page
     for words in ("simulated", "real", "not built"):
         assert words in first["alt"] + " " + first["caption"], words
+    # owner's review of 2026-12-11: the system design is the decision view, the architecture the build view
+    assert first["caption"].startswith("The decision view, for a PM or AI architect")
     (exp,) = [im for im in p["images"] if im["src"] == "docs/assets/architecture.svg"]
-    assert exp["alt"].startswith("How the experiment is built") and exp["caption"].startswith(
-        "How the experiment is built")
+    assert exp["alt"].startswith("How it is built") and exp["caption"].startswith("The build view, for engineers")
     readme = (ROOT / "README.md").read_text()
     arch = readme[readme.index("## Architecture"):readme.index("## Walkthrough")]
     assert arch.index("docs/assets/system-design.svg") < arch.index("docs/assets/architecture.svg")
+    assert "decision view" in arch and "build view" in arch and "How the experiment is built" not in arch
 
 
 # ---- review of 2026-12-11: the diagrams' visible text, and the minors ------------------------------------------------
