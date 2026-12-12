@@ -74,8 +74,15 @@ ALLOWED_CI_STEPS = [
 ]
 
 
-def test_ci_runs_ruff_and_pytest_on_every_push():
-    lines = _live_lines((ROOT / ".github" / "workflows" / "ci.yml").read_text())
+# The one input any step may take: the checkout's full history and tags. The results tests read the prereg at each
+# run's commit and check that commit is in main's history (tests/test_n21_results.py, tests/test_n41_results.py),
+# which a one-commit clone cannot do (CI run 48762713084). This input only adds history; it cannot skip, filter or
+# change a step.
+CHECKOUT_INPUT = ["with:", "fetch-depth: 0"]
+
+
+def _check_ci(text: str) -> None:
+    lines = _live_lines(text)
     on = [ln for ln in lines if ln.startswith("on:")]
     assert len(on) == 1, "ci.yml needs a single top-level on: line"
     triggers = on[0].split(":", 1)[1].strip()
@@ -90,8 +97,42 @@ def test_ci_runs_ruff_and_pytest_on_every_push():
     assert [ln.strip() for ln in lines if ln.strip().startswith("runs-on:")] == ["runs-on: ubuntu-latest"]
     steps = [ln.strip() for ln in lines if ln.strip().startswith("- ")]
     assert steps == ALLOWED_CI_STEPS, f"ci.yml steps must be exactly the allowed list, got {steps}"
-    assert not any(ln.strip().startswith(("env:", "with:", "run: |", "run: >")) for ln in lines), \
-        "no env, inputs or multi-line scripts in ci.yml"
+    assert not any(ln.strip().startswith(("env:", "run: |", "run: >")) for ln in lines), \
+        "no env or multi-line scripts in ci.yml"
+    # Inputs: exactly `with:` / `fetch-depth: 0` under the checkout step, and no other `with:` anywhere.
+    assert sum(1 for ln in lines if ln.strip().startswith("with:")) == 1, "only the checkout step may take an input"
+    at = [ln.strip() for ln in lines].index(ALLOWED_CI_STEPS[0])
+    block = lines[at:at + 4]
+    assert [ln.strip() for ln in block] == [ALLOWED_CI_STEPS[0], *CHECKOUT_INPUT, ALLOWED_CI_STEPS[1]], \
+        f"the checkout step's only input must be fetch-depth: 0, got {block}"
+    indent = [len(ln) - len(ln.lstrip()) for ln in block]
+    assert indent[1] == indent[0] + 2 and indent[2] > indent[1] and indent[3] == indent[0], \
+        f"fetch-depth: 0 must sit under the checkout step's with:, got {block}"
+
+
+def test_ci_runs_ruff_and_pytest_on_every_push():
+    _check_ci((ROOT / ".github" / "workflows" / "ci.yml").read_text())
+
+
+@pytest.mark.parametrize("change", [
+    ("      - uses: astral-sh/setup-uv@v3\n", "      - uses: astral-sh/setup-uv@v3\n        with:\n          version: x\n"),
+    ("          fetch-depth: 0\n", "          fetch-depth: 1\n"),
+    ("          fetch-depth: 0\n", "          fetch-depth: 0\n          ref: some-branch\n"),
+    ("          fetch-depth: 0\n", "          ref: some-branch\n"),
+    ("          fetch-depth: 0\n", "          fetch-depth: 0\n          fetch-tags: false\n"),
+    ("        with:\n          fetch-depth: 0\n", ""),
+    ("        with:\n          fetch-depth: 0\n", "    with:\n      fetch-depth: 0\n"),
+    ("      - run: uv sync\n", "      - run: uv sync\n        env:\n          X: y\n"),
+    ("      - run: uv run ruff check .\n", ""),
+    ("    runs-on: ubuntu-latest\n", "    runs-on: ubuntu-latest\n    continue-on-error: true\n"),
+])
+def test_the_ci_guard_refuses_any_other_input_or_change(change):
+    """The guard allows the checkout's fetch-depth: 0 and nothing else: each change here must still fail it."""
+    text = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    old, new = change
+    assert old in text, f"the fixture no longer matches ci.yml: {old!r}"
+    with pytest.raises(AssertionError):
+        _check_ci(text.replace(old, new, 1))
 
 
 ALLOWED_PYTEST_OPTIONS = {"testpaths", "asyncio_mode", "asyncio_default_fixture_loop_scope"}
