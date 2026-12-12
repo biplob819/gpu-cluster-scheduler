@@ -148,6 +148,26 @@ IN="$(cd "$IN" && pwd)"
 
 say() { printf '==> %s\n' "$*"; }
 utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+# The laptop's date is BSD's (macOS); a CI runner's is GNU's or uutils'. BSD_DATE=1 picks the BSD forms, which are what
+# the laptop runs. The other forms give the same epoch for the same stamp and refuse what the BSD forms refuse: the
+# stamp's exact shape is checked first, since `date -d ''` gives today's midnight, not an error (L-26).
+BSD_DATE=0
+if date -j -f %s 0 +%s > /dev/null 2>&1; then BSD_DATE=1; fi
+# utc_epoch FMT TS: TS read as FMT ('%Y-%m-%dT%H:%M:%SZ' or '%Y-%m-%dT%H:%M:%S%z') in epoch seconds; empty if unreadable.
+utc_epoch() {
+  local shape='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}'
+  case "$1" in
+    '%Y-%m-%dT%H:%M:%SZ') shape="${shape}Z\$" ;;
+    '%Y-%m-%dT%H:%M:%S%z') shape="${shape}[+-][0-9]{4}\$" ;;
+    *) return 0 ;;
+  esac
+  if [ "$BSD_DATE" = 1 ]; then
+    date -j -u -f "$1" "$2" +%s 2> /dev/null || true
+    return 0
+  fi
+  [[ "$2" =~ $shape ]] || return 0
+  date -u -d "$2" +%s 2> /dev/null || true
+}
 log_line() { printf '%s %s\n' "$(utc)" "$*" >> "$LOG"; }
 stop() {  # stop CODE WHY
   printf 'STOPPED: %s\n' "$2" >&2
@@ -293,7 +313,7 @@ ts_epoch() {
     *[+-][0-9][0-9]:[0-9][0-9]) off="${t: -6}"; off="${off%:*}${off#*:}" ;;
     *) return 0 ;;
   esac
-  date -j -u -f '%Y-%m-%dT%H:%M:%S%z' "$base$off" +%s 2> /dev/null || true
+  utc_epoch '%Y-%m-%dT%H:%M:%S%z' "$base$off"
 }
 
 # list_vms: VMS is what instances list shows for gcs-n51 (name, zone, creationTimestamp a line); returns 1 if the
@@ -545,7 +565,11 @@ on_created() {
   inflight "$zone" "${FIRST_TRY:-0}" created  # a kill before the guard runs is the watchdog's to finish
   region="$(region_of "$zone")"
   subnet="$(subnet_of "$region")"
-  KEY_EXP="$(date -u -v+8H +%Y-%m-%dT%H:%M:%SZ)"
+  if [ "$BSD_DATE" = 1 ]; then
+    KEY_EXP="$(date -u -v+8H +%Y-%m-%dT%H:%M:%SZ)"
+  else
+    KEY_EXP="$(date -u -d "@$(($(date +%s) + 8 * 3600))" +%Y-%m-%dT%H:%M:%SZ)"
+  fi
   printf 'ZONE=%s\nVM=%s\nREGION=%s\nSUBNET=%s\nKEY_EXP=%s\nIN=%s\n' "$zone" "$VM" "$region" "$subnet" "$KEY_EXP" "$IN" > "$SESSION_FILE"
   f="$(mktemp "${TMPDIR:-/tmp}/gcs-retry-ts.XXXXXX")"
   while [ "$tries" -lt 5 ]; do

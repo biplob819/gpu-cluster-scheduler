@@ -68,6 +68,26 @@ SESSION_FILE="$HOME/gcs-n51-session.env"
 # and its GUARD-ABORTED line must still reach the log.
 exec 3>&1
 utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+# The laptop's date is BSD's (macOS); a CI runner's is GNU's or uutils'. BSD_DATE=1 picks the BSD forms, which are what
+# the laptop runs. The other forms give the same epoch for the same stamp and refuse what the BSD forms refuse: the
+# stamp's exact shape is checked first, since `date -d ''` gives today's midnight, not an error (L-26).
+BSD_DATE=0
+if date -j -f %s 0 +%s > /dev/null 2>&1; then BSD_DATE=1; fi
+# utc_epoch FMT TS: TS read as FMT ('%Y-%m-%dT%H:%M:%SZ' or '%Y-%m-%dT%H:%M:%S%z') in epoch seconds; empty if unreadable.
+utc_epoch() {
+  local shape='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}'
+  case "$1" in
+    '%Y-%m-%dT%H:%M:%SZ') shape="${shape}Z\$" ;;
+    '%Y-%m-%dT%H:%M:%S%z') shape="${shape}[+-][0-9]{4}\$" ;;
+    *) return 0 ;;
+  esac
+  if [ "$BSD_DATE" = 1 ]; then
+    date -j -u -f "$1" "$2" +%s 2> /dev/null || true
+    return 0
+  fi
+  [[ "$2" =~ $shape ]] || return 0
+  date -u -d "$2" +%s 2> /dev/null || true
+}
 log_line() { printf '%s %s\n' "$(utc)" "$*" >> "$LOG"; }
 # shellcheck disable=SC2329  # run by the EXIT trap
 on_exit() {
@@ -252,7 +272,7 @@ ts_epoch() {
     *[+-][0-9][0-9]:[0-9][0-9]) off="${t: -6}"; off="${off%:*}${off#*:}" ;;
     *) return 0 ;;
   esac
-  date -j -u -f '%Y-%m-%dT%H:%M:%S%z' "$base$off" +%s 2> /dev/null || true
+  utc_epoch '%Y-%m-%dT%H:%M:%S%z' "$base$off"
 }
 
 # is_ours TS: 0 if TS is the creationTimestamp saved at CREATED (or, with --created-before, at or before that time).
@@ -265,7 +285,7 @@ is_ours() {
   fi
   [ -n "$CREATED_BEFORE" ] || return 1  # no stamp was saved: the VM must predate the bound
   e="$(ts_epoch "$1")"
-  b="$(date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "$CREATED_BEFORE" +%s 2> /dev/null || true)"
+  b="$(utc_epoch '%Y-%m-%dT%H:%M:%SZ' "$CREATED_BEFORE")"
   [ -n "$e" ] && [ -n "$b" ] && [ "$e" -le $((b + 60)) ]
 }
 
@@ -302,7 +322,7 @@ expected_gone() {
   if [ -n "$CREATED" ]; then
     e="$(ts_epoch "$CREATED")"
   else
-    e="$(date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "$CREATED_BEFORE" +%s 2> /dev/null || true)"
+    e="$(utc_epoch '%Y-%m-%dT%H:%M:%SZ' "$CREATED_BEFORE")"
   fi
   if [ -n "$e" ] && [ "$(date +%s)" -ge $((e + CAP_S - 60)) ]; then
     WHY_GONE="the 4 h cap has passed"

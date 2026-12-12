@@ -21,7 +21,11 @@ set -euo pipefail
 
 INFLIGHT_FILE="$HOME/.gcs-n51-inflight"
 rc=0
-out="$(pgrep -lf 'runbook/(retry-create|idle-guard)[.]sh' 2> /dev/null)" || rc=$?
+# Each match with its full command line: -lf on macOS; procps pgrep (Linux) prints only the process name with -l and
+# needs -a, which on macOS means "match the ancestors too" (L-26).
+list=-lf
+case "$(uname -s 2> /dev/null || true)" in Linux) list=-af ;; esac
+out="$(pgrep "$list" 'runbook/(retry-create|idle-guard)[.]sh' 2> /dev/null)" || rc=$?
 case "$rc" in
   0) ;;
   1) out="" ;;

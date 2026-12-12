@@ -2397,6 +2397,9 @@ def test_run_state_records_the_owners_answers_and_the_fourth_review():
 
 QCHECK = RB / "question-check.sh"
 QCHECK_PATTERN = "runbook/(retry-create|idle-guard)[.]sh"
+# The flag that makes pgrep print each match's full command line: -l with -f on macOS; procps pgrep (Linux, the CI
+# runner) prints only the process name with -l and needs -a, which on macOS means "match the ancestors too" (L-26).
+QCHECK_LIST = "-af" if os.uname().sysname == "Linux" else "-lf"
 FAKE_PGREP_Q = r'''#!/bin/bash
 printf '%s\n' "$*" >> "$QF/pgrep.log"
 [ -e "$QF/pgrep.out" ] && cat "$QF/pgrep.out"
@@ -2446,7 +2449,7 @@ def test_shellcheck_is_clean_on_the_question_check_when_installed():
 def test_the_question_check_says_questions_ok_when_nothing_runs_and_nothing_is_in_flight(qfake):
     r = qrun(qfake)
     assert r.returncode == 0 and r.stdout == "QUESTIONS-OK\n", r.stdout + r.stderr
-    assert (qfake["dir"] / "pgrep.log").read_text() == f"-lf {QCHECK_PATTERN}\n"
+    assert (qfake["dir"] / "pgrep.log").read_text() == f"{QCHECK_LIST} {QCHECK_PATTERN}\n"
     assert not (qfake["dir"] / "gcloud.log").exists()
     assert sorted(p.name for p in qfake["home"].iterdir()) == []  # it wrote nothing
 
@@ -2587,3 +2590,55 @@ def test_the_readme_failures_and_fixes_has_both_lost_sessions():
     for text in ("2026-12-08", "2026-12-09", "IDLE-DELETED", "question widget", "L-19", "L-24",
                  "runbook/question-check.sh"):
         assert text in sec, text
+
+
+# ---- portability: the laptop is macOS (BSD date, BSD pgrep), the CI runner Linux (uutils date, procps pgrep) -------
+# CI run 48762713084 (L-26): `date -v` and `date -j -f` are BSD-only, so on the runner every create ended as
+# CREATED-UNGUARDED and every stamp read came back empty. The BSD forms stay what the laptop runs; the others must give
+# the same answers and refuse what the BSD forms refuse.
+
+def _stamp_helpers(script: Path) -> str:
+    text = script.read_text()
+    probe = re.search(r"^BSD_DATE=0\nif date -j -f %s 0 \+%s > /dev/null 2>&1; then BSD_DATE=1; fi\n", text, re.MULTILINE)
+    assert probe, f"{script.name} has no BSD-date probe"
+    funcs = [re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", text, re.MULTILINE | re.DOTALL) for name in ("utc_epoch", "ts_epoch")]
+    assert all(funcs), f"{script.name} lacks utc_epoch or ts_epoch"
+    return probe.group(0) + "".join(f.group(0) for f in funcs)
+
+
+def _call(script: Path, fn: str, *args: str) -> str:
+    r = subprocess.run(["bash", "-c", "set -euo pipefail\n" + _stamp_helpers(script) + f'{fn} "$@"', "_", *args],
+                       capture_output=True, text=True, check=False, timeout=30)
+    assert r.returncode == 0, r.stderr
+    return r.stdout.strip()
+
+
+def test_both_scripts_carry_the_same_stamp_helpers():
+    assert _stamp_helpers(SCRIPT) == _stamp_helpers(GUARD)
+
+
+@pytest.mark.parametrize("script", [SCRIPT, GUARD], ids=["retry", "guard"])
+def test_the_stamp_reads_give_the_true_epoch_and_refuse_a_bad_stamp_on_this_platform(script):
+    utc = lambda y, mo, d, h, mi, s: str(calendar.timegm((y, mo, d, h, mi, s, 0, 0, 0)))
+    assert _call(script, "ts_epoch", TS) == utc(2026, 12, 9, 13, 10, 0)  # -08:00
+    assert _call(script, "ts_epoch", "2026-12-09T05:10:00.000+05:30") == utc(2026, 12, 8, 23, 40, 0)
+    assert _call(script, "ts_epoch", "2026-12-09T05:10:00Z") == utc(2026, 12, 9, 5, 10, 0)
+    assert _call(script, "utc_epoch", "%Y-%m-%dT%H:%M:%SZ", "2026-12-09T20:00:00Z") == utc(2026, 12, 9, 20, 0, 0)
+    # unreadable is empty, never "now" or midnight (GNU and uutils `date -d ''` give today's midnight)
+    for bad in ("", "yesterday", "2026-12-09T05:10:00", "2026-13-09T05:10:00.000-08:00", "now"):
+        assert _call(script, "ts_epoch", bad) == "", bad
+    for bad in ("", "yesterday", "2026-12-09T20:00:00", "2026-13-09T20:00:00Z", "@0", "now"):
+        assert _call(script, "utc_epoch", "%Y-%m-%dT%H:%M:%SZ", bad) == "", bad
+    assert _call(script, "utc_epoch", "%s", "0") == ""  # only the two stamp formats the scripts read
+
+
+def test_the_bsd_forms_are_what_the_laptop_runs():
+    text = SCRIPT.read_text()
+    branch = re.search(r'if \[ "\$BSD_DATE" = 1 \]; then\n\s*KEY_EXP="\$\(date -u -v\+8H \+%Y-%m-%dT%H:%M:%SZ\)"\n'
+                       r'\s*else\n\s*KEY_EXP="\$\(date -u -d "@\$\(\(\$\(date \+%s\) \+ 8 \* 3600\)\)" '
+                       r'\+%Y-%m-%dT%H:%M:%SZ\)"\n\s*fi\n', text)
+    assert branch, "KEY_EXP: the README's BSD line when BSD_DATE=1, else the same time with date -d"
+    if os.uname().sysname == "Darwin":
+        r = subprocess.run(["bash", "-c", _stamp_helpers(SCRIPT) + 'echo "$BSD_DATE"'], capture_output=True,
+                           text=True, check=True, timeout=30)
+        assert r.stdout.strip() == "1", "on macOS the BSD forms must run"
